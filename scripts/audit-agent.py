@@ -488,6 +488,28 @@ def ps_sh_herestrings(cmd):
     return out
 
 
+PS_PCT = re.compile(r"(?<!\S)--%(?!\S)")
+
+
+def ps_pct_regions(cmd):
+    """Phần sau mỗi `--%` (stop-parsing) tới hết dòng hay `|`: PowerShell chuyển nguyên văn cho lệnh native, kể cả qua
+    `;`, `&&` (about_Parsing), nên đoạn trong đó không phải lệnh PowerShell (reviewer PR #127 vòng bốn). `--%` trong phần
+    đã gom là chữ. Tuyến tính: nhớ vị trí `\n`, `|` kế tiếp đã tìm."""
+    out, pos, nxt = [], 0, {"\n": -1, "|": -1}
+    for m in PS_PCT.finditer(cmd):
+        if m.start() < pos:
+            continue
+        e = len(cmd)
+        for ch in nxt:
+            if nxt[ch] != len(cmd) and nxt[ch] < m.end():
+                k = cmd.find(ch, m.end())
+                nxt[ch] = k if k >= 0 else len(cmd)
+            e = min(e, nxt[ch])
+        out.append(cmd[m.end():e])
+        pos = e
+    return out
+
+
 # Đoạn PowerShell chạy bởi wsl (`wsl rm -rf …`, `wsl.exe -- …`): văn bản bash, benign_delete đọc cả theo TOKEN.
 WSL_SEG = re.compile(r"\s*wsl(?:\.exe)?(?:\s|$)", re.IGNORECASE)
 
@@ -2027,8 +2049,10 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
     sh = ShBodies(cmd) if tool == "PowerShell" else None
-    hs = ps_sh_herestrings(cmd) if tool == "PowerShell" and "@" in cmd else []
-    hs_left = [64]  # số lần tra đoạn trong thân here-string; hết thì coi mọi đoạn có phẩy như trong thân (như main)
+    hs = (ps_sh_herestrings(cmd) if "@" in cmd else []) + (ps_pct_regions(cmd) if "--%" in cmd else []) \
+        if tool == "PowerShell" else []
+    # Số lần tra đoạn trong thân here-string hay phần sau `--%`; hết thì coi mọi đoạn có phẩy như trong đó (như main).
+    hs_left = [64]
 
     def in_hs(full):
         if not hs or "," not in full:
