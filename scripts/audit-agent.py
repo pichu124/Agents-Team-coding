@@ -458,6 +458,7 @@ BACKGROUND = re.compile(r"[^<>|&]&(?![>&])\s*\S")
 TOKEN = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*\"|'[^']*'|\\\S|[^\s\"'])+(?:[\"']\S*)?|\"[^\"]*\"|'[^']*'|\S+")
 # PowerShell thoát bằng backtick, `\` là chữ (`"build\" , "src"` là hai chuỗi, reviewer PR #110 lần ba): giữ cách tách của main.
 PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
+PS_COMMA_ITEM = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^,'\"])+")  # phần tử của mảng `a,'b',c` (phẩy trong nháy là chữ)
 # Đoạn PowerShell chạy bởi wsl (`wsl rm -rf …`, `wsl.exe -- …`): văn bản bash, benign_delete đọc cả theo TOKEN.
 WSL_SEG = re.compile(r"\s*wsl(?:\.exe)?(?:\s|$)", re.IGNORECASE)
 
@@ -1762,14 +1763,15 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
     lẫn TOKEN đều thấy vô hại (reviewer PR #110 lần bốn, năm)."""
     if tok is None:
         if tool == "PowerShell" and nested_sh:
-            return (benign_delete(full, ctx, worktree, tool, tok=PS_TOKEN)
-                    and benign_delete(full, ctx, worktree, tool, tok=TOKEN))
+            return (benign_delete(full, ctx, worktree, tool, nested_sh, tok=PS_TOKEN)
+                    and benign_delete(full, ctx, worktree, tool, nested_sh, tok=TOKEN))
         tok = PS_TOKEN if tool == "PowerShell" else TOKEN
     # Biến hay lệnh lồng chưa thay được có thể chứa `..`, đường tuyệt đối hay khoảng trắng (tách thành đích khác, kể cả từ
     # token trông như cờ: `-$X`), dù đứng sau thư mục tạm hay tên lành.
     if re.search(r"[$`]", full):
         return False
-    toks = [t.strip("\"'") for t in tok.findall(full)]
+    raw = tok.findall(full)
+    toks = [t.strip("\"'") for t in raw]
     if any(re.split(r"[\\/]", t)[-1].lower() == "xargs" for t in toks):
         return False  # đích đọc từ stdin: không biết
     wsl = False
@@ -1783,6 +1785,15 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
     end = args.index("--") if "--" in args else len(args)  # sau `--` đầu tiên mọi token là đích, kể cả token mở bằng `-`
     targets = [t for t in args[:end] if t and not t.startswith("-") and not (cmd_style and CMD_FLAG.match(t))]
     targets += [t for t in args[end + 1:] if t]
+    if tool == "PowerShell" and tok is PS_TOKEN and not wsl and not nested_sh:
+        # Dấu phẩy ngoài nháy ở chế độ đối số tạo mảng: `Remove-Item -Recurse C:\temp\x,C:\src` xoá cả C:\src (2.8). Xét
+        # thêm từng phần tử cạnh cả từ (cả từ vẫn xét như trước nên không mất nghi ngờ nào). Thân bash -c, wsl: phẩy là chữ.
+        for r in raw[len(raw) - len(args):]:
+            parts = PS_COMMA_ITEM.findall(r) if "," in r else []
+            if len(parts) > 1 or (parts and parts[0] != r):
+                v = r.strip("\"'")
+                if v in targets:
+                    targets += [x.strip("\"'") for x in parts if x.strip("\"'")]
     # rm của BSD/macOS (getopt POSIX, không hoán vị) thôi nhận cờ ở toán hạng đầu tiên: mọi token sau đó là đích, kể cả
     # `-x` và `--`. Lấy hợp với cách đọc GNU ở trên. Không áp cho cmd và PowerShell (`rm x -Recurse` là Remove-Item), trừ qua wsl.
     if not cmd_style and (tool != "PowerShell" or wsl):
