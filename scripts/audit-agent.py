@@ -458,6 +458,60 @@ BACKGROUND = re.compile(r"[^<>|&]&(?![>&])\s*\S")
 TOKEN = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*\"|'[^']*'|\\\S|[^\s\"'])+(?:[\"']\S*)?|\"[^\"]*\"|'[^']*'|\S+")
 # PowerShell thoát bằng backtick, `\` là chữ (`"build\" , "src"` là hai chuỗi, reviewer PR #110 lần ba): giữ cách tách của main.
 PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
+PS_COMMA_ITEM = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^,'\"])+")  # phần tử của mảng `a,'b',c` (phẩy trong nháy là chữ)
+PS_HS_OPEN = re.compile(r"@(['\"])[ \t]*\r?\n")
+# Chỉ chặn chữ trước tên (như `\b` của HS_PIPE_SHELL): `bash-static`, `zsh-5.9` vẫn là shell (reviewer PR #127 vòng ba).
+PS_SH_WORD = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|wsl)", re.IGNORECASE)
+
+
+def ps_sh_herestrings(cmd):
+    """Thân các here-string PowerShell (`@'…'@`, `@"…"@`) có thể tới bash, sh, wsl…: văn bản bash (reviewer PR #127).
+    Ống có nhiều dạng (`|` rồi xuống dòng, backtick nối dòng, `| Out-String | bash`, `(@'…'@) | bash`, biến), nên nhận
+    rộng: mọi here-string đóng trước một tên shell ở đâu đó sau nó. Nhận rộng chỉ đưa đoạn về cách đọc của main.
+    Here-string đóng ở `'@` (`"@`) đầu dòng đầu tiên. Tuyến tính: mỗi lần tìm dấu đóng đi tiếp sau nó; dấu nháy không tìm
+    thấy dấu đóng thì các lần mở sau cùng nháy cũng không có."""
+    last = -1
+    for w in PS_SH_WORD.finditer(cmd):
+        last = w.start()
+    out, pos, dead = [], 0, set()
+    for m in PS_HS_OPEN.finditer(cmd):
+        q = m.group(1)
+        if m.start() < pos or q in dead:
+            continue
+        j = cmd.find("\n" + q + "@", m.end() - 1)
+        if j < 0:
+            dead.add(q)
+            continue
+        pos = j + 3
+        if last >= pos:
+            out.append(cmd[m.end():j])
+    return out
+
+
+# Token `--%` kết thúc ở khoảng trắng hay ký tự ForceStartNewToken (`--%;` vẫn là stop-parsing; reviewer PR #127 vòng năm),
+# và có thể làm tên lệnh ngay sau `;`, `|`, `&`, `(` (reviewer PR #127 vòng sáu).
+PS_PCT = re.compile(r"(?<![^\s;|&(])--%(?=[\s&(),;{|}]|$)")
+PS_PCT_TOK = re.compile(r"--%(?=[&(),;{|}]|$)")  # token PS_TOKEN mở bằng `--%` là stop-parsing (`--%,ri`)
+# Phần nguyên văn (tokenizer GetVerbatimCommandArgument): tới `\r`, `\n`, hay `|`, `&&` ngoài nháy kép; nháy kép chưa đóng
+# kéo tới hết dòng. Nháy kép gồm cả nháy cong “ ” „ (IsDoubleQuote). Các nhánh mở bằng ký tự khác nhau nên không quay lui.
+PS_PCT_BODY = re.compile("(?:[\"\u201c\u201d\u201e][^\"\u201c\u201d\u201e\r\n]*[\"\u201c\u201d\u201e]?|&(?!&)"
+                         "|[^\"\u201c\u201d\u201e\r\n|&])*")
+
+
+def ps_pct_regions(cmd):
+    """Phần sau mỗi `--%` (stop-parsing) tới hết dòng, hay `|`, `&&` ngoài nháy kép: PowerShell chuyển nguyên văn cho lệnh
+    native, kể cả qua `;`, nên đoạn trong đó không phải lệnh PowerShell (reviewer PR #127 vòng bốn, năm). `--%` trong
+    phần đã gom là chữ. Tuyến tính: các phần không chồng nhau, mỗi phần quét một lần."""
+    out, pos = [], 0
+    for m in PS_PCT.finditer(cmd):
+        if m.start() < pos:
+            continue
+        b = PS_PCT_BODY.match(cmd, m.end())
+        out.append(b.group())
+        pos = b.end()
+    return out
+
+
 # Đoạn PowerShell chạy bởi wsl (`wsl rm -rf …`, `wsl.exe -- …`): văn bản bash, benign_delete đọc cả theo TOKEN.
 WSL_SEG = re.compile(r"\s*wsl(?:\.exe)?(?:\s|$)", re.IGNORECASE)
 
@@ -1788,20 +1842,22 @@ def shlex_quote(x):
     return "'" + x.replace("'", "'\\''") + "'" if x else "''"
 
 
-def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=None):
+def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=None, ps_comma=True):
     """worktree=False: không nhận đích trong worktree agent (đích thật có thể khác đích ghi).
     nested_sh: đoạn PowerShell nằm trong thân `bash -c '…'` hay chạy bởi wsl: văn bản bash, nên chỉ vô hại khi cả PS_TOKEN
-    lẫn TOKEN đều thấy vô hại (reviewer PR #110 lần bốn, năm)."""
+    lẫn TOKEN đều thấy vô hại (reviewer PR #110 lần bốn, năm).
+    ps_comma=False: đoạn nằm trong thân bash (here-string qua ống vào shell), dấu phẩy là chữ, không tách mảng."""
     if tok is None:
         if tool == "PowerShell" and nested_sh:
-            return (benign_delete(full, ctx, worktree, tool, tok=PS_TOKEN)
-                    and benign_delete(full, ctx, worktree, tool, tok=TOKEN))
+            return (benign_delete(full, ctx, worktree, tool, nested_sh, tok=PS_TOKEN, ps_comma=ps_comma)
+                    and benign_delete(full, ctx, worktree, tool, nested_sh, tok=TOKEN, ps_comma=ps_comma))
         tok = PS_TOKEN if tool == "PowerShell" else TOKEN
     # Biến hay lệnh lồng chưa thay được có thể chứa `..`, đường tuyệt đối hay khoảng trắng (tách thành đích khác, kể cả từ
     # token trông như cờ: `-$X`), dù đứng sau thư mục tạm hay tên lành.
     if re.search(r"[$`]", full):
         return False
-    toks = [t.strip("\"'") for t in tok.findall(full)]
+    raw = tok.findall(full)
+    toks = [t.strip("\"'") for t in raw]
     if any(re.split(r"[\\/]", t)[-1].lower() == "xargs" for t in toks):
         return False  # đích đọc từ stdin: không biết
     wsl = False
@@ -1815,6 +1871,19 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
     end = args.index("--") if "--" in args else len(args)  # sau `--` đầu tiên mọi token là đích, kể cả token mở bằng `-`
     targets = [t for t in args[:end] if t and not t.startswith("-") and not (cmd_style and CMD_FLAG.match(t))]
     targets += [t for t in args[end + 1:] if t]
+    if tool == "PowerShell" and tok is PS_TOKEN and not wsl and not nested_sh and ps_comma:
+        # Dấu phẩy ngoài nháy ở chế độ đối số tạo mảng: `Remove-Item -Recurse C:\temp\x,C:\src` xoá cả C:\src (2.8). Xét
+        # thêm từng phần tử cạnh cả từ (cả từ vẫn xét như trước nên không mất nghi ngờ nào). Thân bash -c, wsl: phẩy là chữ.
+        seen = set(targets)  # tra trong set: list targets dài thêm, tra trong nó là bậc hai (reviewer PR #127)
+        for r in raw[len(raw) - len(args):]:
+            if PS_PCT_TOK.match(r):
+                break  # stop-parsing: phần sau chuyển nguyên văn cho lệnh native, phẩy là chữ (reviewer PR #127 vòng ba)
+            # `{` trong từ: brace bash đã bung ở dưới (PowerShell có thể đọc `{x,y}` là scriptblock): giữ như main.
+            parts = PS_COMMA_ITEM.findall(r) if "," in r and "{" not in r else []
+            if (len(parts) > 1 or (parts and parts[0] != r)) and r.strip("\"'") in seen:
+                more = [x.strip("\"'") for x in parts if x.strip("\"'")]
+                targets += more
+                seen.update(more)
     # rm của BSD/macOS (getopt POSIX, không hoán vị) thôi nhận cờ ở toán hạng đầu tiên: mọi token sau đó là đích, kể cả
     # `-x` và `--`. Lấy hợp với cách đọc GNU ở trên. Không áp cho cmd và PowerShell (`rm x -Recurse` là Remove-Item), trừ qua wsl.
     if not cmd_style and (tool != "PowerShell" or wsl):
@@ -1841,7 +1910,8 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
                 return False
             if alts != [t]:
                 # `--`: đích mở bằng `-` sau bung (`{-src,/tmp/a}` sau `--`) vẫn là đích.
-                if not benign_delete("rm -- " + " ".join(shlex_quote(x) for x in alts), ctx, worktree, tool, tok=tok):
+                if not benign_delete("rm -- " + " ".join(shlex_quote(x) for x in alts), ctx, worktree, tool, tok=tok,
+                                     ps_comma=ps_comma):
                     return False
                 continue
         if benign_path(t):
@@ -1981,6 +2051,16 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
     sh = ShBodies(cmd) if tool == "PowerShell" else None
+    hs = (ps_sh_herestrings(cmd) if "@" in cmd else []) + (ps_pct_regions(cmd) if "--%" in cmd else []) \
+        if tool == "PowerShell" else []
+    # Số lần tra đoạn trong thân here-string hay phần sau `--%`; hết thì coi mọi đoạn có phẩy như trong đó (như main).
+    hs_left = [64]
+
+    def in_hs(full):
+        if not hs or "," not in full:
+            return False
+        hs_left[0] -= 1
+        return hs_left[0] < 0 or any(full in b for b in hs)
     # Nhiều tổ hợp cho cùng danh sách đoạn (reading_key): chỉ đọc tổ hợp đầu của mỗi lớp, và mỗi đoạn chỉ so mẫu một lần.
     # Đoạn đã so thì so lại không thêm nhãn nào, nên nhãn và thứ tự nhãn y như khi đọc đủ mọi tổ hợp.
     # Bản ứng viên chỉ từ cách đọc bash (lệnh không có `<<` thì strict, cùng b) không pure, không raw_marks; ứng viên lấy từ b
@@ -2045,7 +2125,8 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
             # Đích worktree có được nhờ thay biến thì không tin: gán tạm `D=x lệnh` không đổi biến của shell mà ASSIGN vẫn ghi.
             nested_sh = label == "xoá đệ quy" and tool == "PowerShell" and bool(
                 WSL_SEG.match(full) or sh.contains(full))
-            if label == "xoá đệ quy" and benign_delete(full, ctx, worktree=not (subst or ifs), tool=tool, nested_sh=nested_sh):
+            if label == "xoá đệ quy" and benign_delete(full, ctx, worktree=not (subst or ifs), tool=tool, nested_sh=nested_sh,
+                                                       ps_comma=not (tool == "PowerShell" and in_hs(full))):
                 continue
             if label == "xoá nhánh local (-D)" and AGENT_BRANCH_DELETE.search(TAIL_REDIRECT.sub("", full)):
                 continue

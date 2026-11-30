@@ -2160,6 +2160,60 @@ for cmd in ('ri -r "build\\" , "src"', 'Remove-Item "dist\\" , "src" -Recurse',
             'Remove-Item -Recurse "C:\\temp\\x","C:\\src"'):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" in got, f"PowerShell: \\ là chữ, nháy kép đóng ở \\\": xoá src: {cmd!r}: {got!r}")
+# 2.8: dấu phẩy ngoài nháy ở chế độ đối số của PowerShell tạo mảng: `Remove-Item -Recurse C:\temp\x,C:\src` xoá cả C:\src.
+# Đọc cả từ như một đường thì thấy C:\temp nên coi là vô hại (lọt ở main).
+for cmd in ("Remove-Item -Recurse C:\\temp\\x,C:\\src", "Remove-Item -Recurse -Force C:\\temp\\x,src",
+            "Remove-Item -Recurse -Path C:\\temp\\x,C:\\src", "Remove-Item C:\\temp\\x,C:\\src -Recurse"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell: dấu phẩy ngoài nháy tạo mảng, xoá cả phần tử ngoài temp: {cmd!r}: {got!r}")
+# Dấu phẩy trong nháy là chữ của đường (PowerShell); với rm của bash (kể cả qua wsl, thân bash -c) dấu phẩy luôn là chữ.
+for cmd, tool in (("Remove-Item -Recurse 'C:\\temp\\x,C:\\src'", "PowerShell"),
+                  ('Remove-Item -Recurse "C:\\temp\\x,C:\\src"', "PowerShell"),
+                  ("Remove-Item -Recurse C:\\temp\\a,C:\\temp\\b", "PowerShell"), ("rm -rf /tmp/x,/src", "Bash"),
+                  ("bash -c 'rm -rf /tmp/x,/src'", "PowerShell"), ("wsl rm -rf /tmp/x,/src", "PowerShell")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"dấu phẩy là chữ của đường, hay mọi phần tử trong temp: {cmd!r} ({tool}): {got!r}")
+# Reviewer PR #127: here-string đưa vào bash, sh, wsl qua ống là văn bản bash, phẩy là chữ (bash chỉ xoá /tmp/a,/b). Main
+# không báo; tách phẩy thì báo thừa. Here-string đưa vào pwsh vẫn là PowerShell: phẩy tạo mảng.
+for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ | bash", "@\"\nrm -rf build/x,y\n\"@ | sh -s", "@'\nrm -rf /tmp/a,/b\n'@ | bash.exe",
+            "@'\nrm -rf /tmp/a,/b\n'@ | & 'C:\\Program Files\\Git\\bin\\bash.exe'", "@'\r\nrm -rf /tmp/a,/b\r\n'@ | zsh"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" not in got, f"here-string qua ống vào shell: phẩy là chữ của bash: {cmd!r}: {got!r}")
+for cmd in ("@'\nRemove-Item -Recurse C:\\temp\\x,C:\\src\n'@ | pwsh -c -",
+            "@'\nrm -rf /tmp/a,/b\n'@ | bash; Remove-Item -Recurse C:\\temp\\x,C:\\src",
+            # `--%` dừng ở xuống dòng, `|`; trong nháy không phải stop-parsing; phẩy trước `--%` vẫn tạo mảng.
+            "cmd /c echo --% x\nRemove-Item -Recurse /tmp/x,/src", "Remove-Item -Recurse C:\\temp\\x,C:\\src; cmd /c echo --% x",
+            "cmd /c echo --% x | Out-Null; Remove-Item -Recurse C:\\temp\\x,C:\\src",
+            "cmd /c echo '--%' ; Remove-Item -Recurse /tmp/x,/src",
+            # Reviewer PR #127 vòng năm: `&&` ngoài nháy kép kết thúc phần nguyên văn: pwsh 7 chạy ri sau đó.
+            "cmd /c echo --% && ri -r C:\\temp\\x,C:\\src", "cmd /c echo --% x\r\nRemove-Item -Recurse /tmp/x,/src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell ngoài thân bash: phẩy tạo mảng, xoá C:\\src: {cmd!r}: {got!r}")
+# Reviewer PR #127 vòng hai: ống tới shell có nhiều dạng (`|` rồi xuống dòng, backtick nối dòng, ngoặc, lệnh giữa ống, biến);
+# từ có `{` (bash bung brace, PowerShell có thể đọc scriptblock) cũng giữ như main. Main không báo; tách phẩy thì báo thừa.
+for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n  bash", "@'\nrm -rf /tmp/a,/b\n'@ `\n| bash",
+            "(@'\nrm -rf /tmp/a,/b\n'@) | bash", "@'\nrm -rf /tmp/a,/b\n'@ | Out-String | bash",
+            "@'\nrm -rf /tmp/a,/b\n'@ | ForEach-Object { $_ } | wsl", "$s = @'\nrm -rf /tmp/a,/b\n'@; $s | bash",
+            "ri -r /tmp/{a,b}", "Remove-Item -Recurse /tmp/x/{a,b}",
+            # Reviewer PR #127 vòng ba: tên shell có đuôi (main nhận thân như bash ở `bash-static`, `zsh-5.9`), và `--%`
+            # (PowerShell chuyển nguyên văn phần sau cho lệnh native: rm nhận một đường chữ `/tmp/a,/b`).
+            "@'\nrm -rf /tmp/a,/src\n'@ | bash-static", "@'\nrm -rf /tmp/a,/src\n'@ | zsh-5.9",
+            "rm.exe -rf --% /tmp/a,/b", "del --% /tmp/a,src -Force",
+            # Reviewer PR #127 vòng bốn, năm: `--%` chuyển nguyên văn tới hết dòng, hay `|`, `&&` ngoài nháy kép, kể cả qua `;`
+            # (tokenizer GetVerbatimCommandArgument); `;` ngay sau `--%` vẫn kết thúc token `--%`.
+            "cmd /c echo --% ; Remove-Item -Recurse /tmp/x,/src", "rm.exe --% x ; Remove-Item -LiteralPath /tmp/sh,target",
+            'cmd /c echo --% "&&" ; ri -r C:\\temp\\x,C:\\src', 'cmd /c echo --% "|" ; ri -r C:\\temp\\x,C:\\src',
+            "cmd /c echo --%; ri -r /tmp/x,/src",
+            # Reviewer PR #127 vòng sáu: nháy cong cũng là nháy kép (IsDoubleQuote); `--%` dính ký tự ForceStartNewToken
+            # trong cùng từ (`--%,ri`); `--%` làm tên lệnh sau `|`, `;`, `(`.
+            "cmd /c echo --% \u201c&&\u201d ; ri -r C:\\temp\\x,C:\\src", "cmd /c echo --% \u201ca|b\u201d ; ri -r C:\\temp\\x,C:\\src",
+            "x --%,ri -r /tmp/a,/b", "x --%)ri -r C:\\temp\\x,C:\\src", "rm.exe --%&rm -rf /tmp/a,/b",
+            "x |--% ; ri -r /tmp/x,/src", "x ;--% ; ri -r /tmp/x,/src", "(--% ; ri -r /tmp/x,/src)"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" not in got, f"phẩy là chữ của bash hay trong brace: giữ như main: {cmd!r}: {got!r}")
+# Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
+linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
+       lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
 # Reviewer PR #110 lần bốn: thân `bash -c '…'` gọi từ PowerShell là văn bản bash (nháy đơn của PowerShell là chữ): bash xoá
 # src. Tách theo PowerShell thì `" src /tmp/c "` thành một từ chứa /tmp/ (bỏ sót, bản sửa thoát của Bash từng báo).
 for cmd in ("bash -c 'rm -rf \"/tmp/a\\\"\" src /tmp/c \"/tmp/b\"'", "sh -c 'rm -rf \"/tmp/a\\\"\" src /tmp/c \"/tmp/b\"'",
