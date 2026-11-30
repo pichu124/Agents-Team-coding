@@ -460,14 +460,18 @@ TOKEN = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*\"|'[^']*'|\\\S|[^\s\"'])+(?:[\"'
 PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 PS_COMMA_ITEM = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^,'\"])+")  # phần tử của mảng `a,'b',c` (phẩy trong nháy là chữ)
 PS_HS_OPEN = re.compile(r"@(['\"])[ \t]*\r?\n")
-PS_HS_TO_SH = re.compile(r"[ \t]*\|[ \t]*(?:&[ \t]*)?(?:'[^'\n]*[\\/]|\"[^\"\n]*[\\/]|['\"]|[^\s'\"|;&]*[\\/])?"
-                         r"(?:bash|sh|zsh|dash|ksh|wsl)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+PS_SH_WORD = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|wsl)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
 
 
 def ps_sh_herestrings(cmd):
-    """Thân các here-string PowerShell (`@'…'@`, `@"…"@`) đưa qua ống vào bash, sh, wsl…: văn bản bash (reviewer PR #127).
+    """Thân các here-string PowerShell (`@'…'@`, `@"…"@`) có thể tới bash, sh, wsl…: văn bản bash (reviewer PR #127).
+    Ống có nhiều dạng (`|` rồi xuống dòng, backtick nối dòng, `| Out-String | bash`, `(@'…'@) | bash`, biến), nên nhận
+    rộng: mọi here-string đóng trước một tên shell ở đâu đó sau nó. Nhận rộng chỉ đưa đoạn về cách đọc của main.
     Here-string đóng ở `'@` (`"@`) đầu dòng đầu tiên. Tuyến tính: mỗi lần tìm dấu đóng đi tiếp sau nó; dấu nháy không tìm
     thấy dấu đóng thì các lần mở sau cùng nháy cũng không có."""
+    last = -1
+    for w in PS_SH_WORD.finditer(cmd):
+        last = w.start()
     out, pos, dead = [], 0, set()
     for m in PS_HS_OPEN.finditer(cmd):
         q = m.group(1)
@@ -478,7 +482,7 @@ def ps_sh_herestrings(cmd):
             dead.add(q)
             continue
         pos = j + 3
-        if PS_HS_TO_SH.match(cmd, pos):
+        if last >= pos:
             out.append(cmd[m.end():j])
     return out
 
@@ -1847,7 +1851,8 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
         # thêm từng phần tử cạnh cả từ (cả từ vẫn xét như trước nên không mất nghi ngờ nào). Thân bash -c, wsl: phẩy là chữ.
         seen = set(targets)  # tra trong set: list targets dài thêm, tra trong nó là bậc hai (reviewer PR #127)
         for r in raw[len(raw) - len(args):]:
-            parts = PS_COMMA_ITEM.findall(r) if "," in r else []
+            # `{` trong từ: brace bash đã bung ở dưới (PowerShell có thể đọc `{x,y}` là scriptblock): giữ như main.
+            parts = PS_COMMA_ITEM.findall(r) if "," in r and "{" not in r else []
             if (len(parts) > 1 or (parts and parts[0] != r)) and r.strip("\"'") in seen:
                 more = [x.strip("\"'") for x in parts if x.strip("\"'")]
                 targets += more
