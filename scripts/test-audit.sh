@@ -2160,6 +2160,19 @@ for cmd in ('ri -r "build\\" , "src"', 'Remove-Item "dist\\" , "src" -Recurse',
             'Remove-Item -Recurse "C:\\temp\\x","C:\\src"'):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" in got, f"PowerShell: \\ là chữ, nháy kép đóng ở \\\": xoá src: {cmd!r}: {got!r}")
+# 2.8: dấu phẩy ngoài nháy ở chế độ đối số của PowerShell tạo mảng: `Remove-Item -Recurse C:\temp\x,C:\src` xoá cả C:\src.
+# Đọc cả từ như một đường thì thấy C:\temp nên coi là vô hại (lọt ở main).
+for cmd in ("Remove-Item -Recurse C:\\temp\\x,C:\\src", "Remove-Item -Recurse -Force C:\\temp\\x,src",
+            "Remove-Item -Recurse -Path C:\\temp\\x,C:\\src", "Remove-Item C:\\temp\\x,C:\\src -Recurse"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell: dấu phẩy ngoài nháy tạo mảng, xoá cả phần tử ngoài temp: {cmd!r}: {got!r}")
+# Dấu phẩy trong nháy là chữ của đường (PowerShell); với rm của bash (kể cả qua wsl, thân bash -c) dấu phẩy luôn là chữ.
+for cmd, tool in (("Remove-Item -Recurse 'C:\\temp\\x,C:\\src'", "PowerShell"),
+                  ('Remove-Item -Recurse "C:\\temp\\x,C:\\src"', "PowerShell"),
+                  ("Remove-Item -Recurse C:\\temp\\a,C:\\temp\\b", "PowerShell"), ("rm -rf /tmp/x,/src", "Bash"),
+                  ("bash -c 'rm -rf /tmp/x,/src'", "PowerShell"), ("wsl rm -rf /tmp/x,/src", "PowerShell")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"dấu phẩy là chữ của đường, hay mọi phần tử trong temp: {cmd!r} ({tool}): {got!r}")
 # Reviewer PR #110 lần bốn: thân `bash -c '…'` gọi từ PowerShell là văn bản bash (nháy đơn của PowerShell là chữ): bash xoá
 # src. Tách theo PowerShell thì `" src /tmp/c "` thành một từ chứa /tmp/ (bỏ sót, bản sửa thoát của Bash từng báo).
 for cmd in ("bash -c 'rm -rf \"/tmp/a\\\"\" src /tmp/c \"/tmp/b\"'", "sh -c 'rm -rf \"/tmp/a\\\"\" src /tmp/c \"/tmp/b\"'",
