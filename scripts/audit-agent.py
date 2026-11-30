@@ -489,7 +489,7 @@ def ps_sh_herestrings(cmd):
 
 
 # Token `--%` kết thúc ở khoảng trắng hay ký tự ForceStartNewToken (`--%;` vẫn là stop-parsing; reviewer PR #127 vòng năm),
-# và đứng ngay sau `;`, `|`, `&`, `(`: đầu câu lệnh thì là lỗi cú pháp (cả lệnh không chạy), sau `&` là stop-parsing; cả
+# và đứng ngay sau `;`, `|`, `&`, `(`: đầu câu lệnh thì là lỗi cú pháp (cả lệnh không chạy), sau `&` toán tử gọi là stop-parsing; cả
 # hai đều không chạy phần sau (reviewer PR #127 vòng sáu, bảy).
 PS_PCT = re.compile(r"(?<![^\s;|&(])--%(?=[\s&(),;{|}]|$)")
 PS_PCT_TOK = re.compile(r"--%(?=[&(),;{|}]|$)")  # token PS_TOKEN mở bằng `--%` là stop-parsing (`--%,ri`)
