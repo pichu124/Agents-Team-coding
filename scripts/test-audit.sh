@@ -2180,7 +2180,11 @@ for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ | bash", "@\"\nrm -rf build/x,y\n\"@ | sh 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" not in got, f"here-string qua ống vào shell: phẩy là chữ của bash: {cmd!r}: {got!r}")
 for cmd in ("@'\nRemove-Item -Recurse C:\\temp\\x,C:\\src\n'@ | pwsh -c -",
-            "@'\nrm -rf /tmp/a,/b\n'@ | bash; Remove-Item -Recurse C:\\temp\\x,C:\\src"):
+            "@'\nrm -rf /tmp/a,/b\n'@ | bash; Remove-Item -Recurse C:\\temp\\x,C:\\src",
+            # `--%` dừng ở xuống dòng, `|`; trong nháy không phải stop-parsing; phẩy trước `--%` vẫn tạo mảng.
+            "cmd /c echo --% x\nRemove-Item -Recurse /tmp/x,/src", "Remove-Item -Recurse C:\\temp\\x,C:\\src; cmd /c echo --% x",
+            "cmd /c echo --% x | Out-Null; Remove-Item -Recurse C:\\temp\\x,C:\\src",
+            "cmd /c echo '--%' ; Remove-Item -Recurse /tmp/x,/src"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" in got, f"PowerShell ngoài thân bash: phẩy tạo mảng, xoá C:\\src: {cmd!r}: {got!r}")
 # Reviewer PR #127 vòng hai: ống tới shell có nhiều dạng (`|` rồi xuống dòng, backtick nối dòng, ngoặc, lệnh giữa ống, biến);
@@ -2192,7 +2196,10 @@ for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n 
             # Reviewer PR #127 vòng ba: tên shell có đuôi (main nhận thân như bash ở `bash-static`, `zsh-5.9`), và `--%`
             # (PowerShell chuyển nguyên văn phần sau cho lệnh native: rm nhận một đường chữ `/tmp/a,/b`).
             "@'\nrm -rf /tmp/a,/src\n'@ | bash-static", "@'\nrm -rf /tmp/a,/src\n'@ | zsh-5.9",
-            "rm.exe -rf --% /tmp/a,/b", "del --% /tmp/a,src -Force"):
+            "rm.exe -rf --% /tmp/a,/b", "del --% /tmp/a,src -Force",
+            # Reviewer PR #127 vòng bốn: `--%` chuyển nguyên văn tới hết dòng hay `|`, kể cả qua `;`, `&&` (about_Parsing).
+            "cmd /c echo --% ; Remove-Item -Recurse /tmp/x,/src", "rm.exe --% x ; Remove-Item -LiteralPath /tmp/sh,target",
+            "cmd /c echo --% && ri -r C:\\temp\\x,C:\\src"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" not in got, f"phẩy là chữ của bash hay trong brace: giữ như main: {cmd!r}: {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
