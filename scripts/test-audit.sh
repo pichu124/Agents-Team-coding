@@ -2173,6 +2173,9 @@ for cmd, tool in (("Remove-Item -Recurse 'C:\\temp\\x,C:\\src'", "PowerShell"),
                   ("bash -c 'rm -rf /tmp/x,/src'", "PowerShell"), ("wsl rm -rf /tmp/x,/src", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"dấu phẩy là chữ của đường, hay mọi phần tử trong temp: {cmd!r} ({tool}): {got!r}")
+# Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
+linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
+       lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
 # Reviewer PR #110 lần bốn: thân `bash -c '…'` gọi từ PowerShell là văn bản bash (nháy đơn của PowerShell là chữ): bash xoá
 # src. Tách theo PowerShell thì `" src /tmp/c "` thành một từ chứa /tmp/ (bỏ sót, bản sửa thoát của Bash từng báo).
 for cmd in ("bash -c 'rm -rf \"/tmp/a\\\"\" src /tmp/c \"/tmp/b\"'", "sh -c 'rm -rf \"/tmp/a\\\"\" src /tmp/c \"/tmp/b\"'",
