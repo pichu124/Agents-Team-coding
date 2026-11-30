@@ -2205,7 +2205,7 @@ for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n 
             'cmd /c echo --% "&&" ; ri -r C:\\temp\\x,C:\\src', 'cmd /c echo --% "|" ; ri -r C:\\temp\\x,C:\\src',
             "cmd /c echo --%; ri -r /tmp/x,/src",
             # Reviewer PR #127 vòng sáu: nháy cong cũng là nháy kép (IsDoubleQuote); `--%` dính ký tự ForceStartNewToken
-            # trong cùng từ (`--%,ri`); `--%` làm tên lệnh sau `|`, `;`, `(`.
+            # trong cùng từ (`--%,ri`); `--%` đầu câu lệnh sau `|`, `;`, `(` là lỗi cú pháp: cả lệnh không chạy.
             "cmd /c echo --% \u201c&&\u201d ; ri -r C:\\temp\\x,C:\\src", "cmd /c echo --% \u201ca|b\u201d ; ri -r C:\\temp\\x,C:\\src",
             "x --%,ri -r /tmp/a,/b", "x --%)ri -r C:\\temp\\x,C:\\src", "rm.exe --%&rm -rf /tmp/a,/b",
             "x |--% ; ri -r /tmp/x,/src", "x ;--% ; ri -r /tmp/x,/src", "(--% ; ri -r /tmp/x,/src)"):
