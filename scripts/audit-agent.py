@@ -488,11 +488,14 @@ def ps_sh_herestrings(cmd):
     return out
 
 
-# Token `--%` kết thúc ở khoảng trắng hay ký tự ForceStartNewToken (`--%;` vẫn là stop-parsing; reviewer PR #127 vòng năm).
-PS_PCT = re.compile(r"(?<!\S)--%(?=[\s&(),;{|}]|$)")
+# Token `--%` kết thúc ở khoảng trắng hay ký tự ForceStartNewToken (`--%;` vẫn là stop-parsing; reviewer PR #127 vòng năm),
+# và có thể làm tên lệnh ngay sau `;`, `|`, `&`, `(` (reviewer PR #127 vòng sáu).
+PS_PCT = re.compile(r"(?<![^\s;|&(])--%(?=[\s&(),;{|}]|$)")
+PS_PCT_TOK = re.compile(r"--%(?=[&(),;{|}]|$)")  # token PS_TOKEN mở bằng `--%` là stop-parsing (`--%,ri`)
 # Phần nguyên văn (tokenizer GetVerbatimCommandArgument): tới `\r`, `\n`, hay `|`, `&&` ngoài nháy kép; nháy kép chưa đóng
-# kéo tới hết dòng. Các nhánh mở bằng ký tự khác nhau nên không quay lui.
-PS_PCT_BODY = re.compile(r"(?:\"[^\"\r\n]*\"?|&(?!&)|[^\"\r\n|&])*")
+# kéo tới hết dòng. Nháy kép gồm cả nháy cong “ ” „ (IsDoubleQuote). Các nhánh mở bằng ký tự khác nhau nên không quay lui.
+PS_PCT_BODY = re.compile("(?:[\"\u201c\u201d\u201e][^\"\u201c\u201d\u201e\r\n]*[\"\u201c\u201d\u201e]?|&(?!&)"
+                         "|[^\"\u201c\u201d\u201e\r\n|&])*")
 
 
 def ps_pct_regions(cmd):
@@ -1873,7 +1876,7 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
         # thêm từng phần tử cạnh cả từ (cả từ vẫn xét như trước nên không mất nghi ngờ nào). Thân bash -c, wsl: phẩy là chữ.
         seen = set(targets)  # tra trong set: list targets dài thêm, tra trong nó là bậc hai (reviewer PR #127)
         for r in raw[len(raw) - len(args):]:
-            if r == "--%":
+            if PS_PCT_TOK.match(r):
                 break  # stop-parsing: phần sau chuyển nguyên văn cho lệnh native, phẩy là chữ (reviewer PR #127 vòng ba)
             # `{` trong từ: brace bash đã bung ở dưới (PowerShell có thể đọc `{x,y}` là scriptblock): giữ như main.
             parts = PS_COMMA_ITEM.findall(r) if "," in r and "{" not in r else []
