@@ -2473,6 +2473,24 @@ for cmd in ("bash '-c' 'rm -rf src'", 'bash "-c" \'rm -rf src\'', "bash '-lc' 'r
             "bash '-c' 'echo ''a''; rm -rf src'", "bash '-c' @'\nrm -rf src\n'@"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" in got, f"PowerShell: cờ shell trong nháy: xoá src: {cmd!r}: {got!r}")
+# Reviewer PR #123 (tuỳ chọn): cờ trong nháy sau phép gán, qua launcher, cờ kèm tên trong nháy và cờ dài trong nháy: bash xoá
+# src, main và bản #123 trả [].
+for cmd in ("$r = bash '-c' 'rm -rf src'", "& 'C:\\Git\\bin\\bash.exe' '-c' 'rm -rf src'",
+            "bash '-o' 'pipefail' '-c' 'rm -rf src'", "bash '--login' '-c' 'rm -rf src'",
+            "bash -o 'pipefail' '-c' 'rm -rf src'", "$b = 'C:\\Git\\bin\\bash.exe'; & $b '-c' 'rm -rf src'",
+            "& 'C:\\Git\\bin\\bash.exe' '-lc' 'echo ''a''; rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell: cờ trong nháy sau phép gán, launcher, cờ kèm tên: xoá src: {cmd!r}: {got!r}")
+# Reviewer PR #126: bản ps_quoted_flags của main (token cờ ngắn, không nhận `=`) đọc cạnh bản mở rộng, không bị thay: bản mở rộng
+# bỏ thêm nháy của tên và của cờ sau tên, các cách đọc che nháy ghép khác đi và mất nhãn main báo ở các ca dưới.
+for cmd in ("sh -C '-O' \"extglob\" rm '-c' $cmd", "bash \"+o\" nomatch -co \"-o\" rm \"x\" $cmd",
+            "'x; zsh \"-co\" \"pipefail\" \"rm -r '-o'",
+            "Write-Host \"x; sh -C '-O' \"extglob\" +o nomatch -o x -co '-x' \"-o\" rm -oc pipefail '-c' $cmd }"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell: bản ps_quoted_flags của main đọc cạnh bản mở rộng: {cmd!r}: {got!r}")
+for cmd in ("bash '-o' 'pipefail' '-c' 'rm -rf /tmp/x'", "& 'C:\\Git\\bin\\bash.exe' '-c' 'rm -rf /tmp/x'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" not in got, f"PowerShell: cờ trong nháy kèm tên hay qua launcher, vô hại: {cmd!r}: {got!r}")
 # Thân chỉ xoá trong /tmp, hay shell không ở vị trí lệnh: main cũng trả [].
 for cmd in ("bash '-c' 'rm -rf /tmp/x'", "Write-Host bash '-c' 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
