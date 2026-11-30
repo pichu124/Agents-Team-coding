@@ -488,25 +488,24 @@ def ps_sh_herestrings(cmd):
     return out
 
 
-PS_PCT = re.compile(r"(?<!\S)--%(?!\S)")
+# Token `--%` kết thúc ở khoảng trắng hay ký tự ForceStartNewToken (`--%;` vẫn là stop-parsing; reviewer PR #127 vòng năm).
+PS_PCT = re.compile(r"(?<!\S)--%(?=[\s&(),;{|}]|$)")
+# Phần nguyên văn (tokenizer GetVerbatimCommandArgument): tới `\r`, `\n`, hay `|`, `&&` ngoài nháy kép; nháy kép chưa đóng
+# kéo tới hết dòng. Các nhánh mở bằng ký tự khác nhau nên không quay lui.
+PS_PCT_BODY = re.compile(r"(?:\"[^\"\r\n]*\"?|&(?!&)|[^\"\r\n|&])*")
 
 
 def ps_pct_regions(cmd):
-    """Phần sau mỗi `--%` (stop-parsing) tới hết dòng hay `|`: PowerShell chuyển nguyên văn cho lệnh native, kể cả qua
-    `;`, `&&` (about_Parsing), nên đoạn trong đó không phải lệnh PowerShell (reviewer PR #127 vòng bốn). `--%` trong phần
-    đã gom là chữ. Tuyến tính: nhớ vị trí `\n`, `|` kế tiếp đã tìm."""
-    out, pos, nxt = [], 0, {"\n": -1, "|": -1}
+    """Phần sau mỗi `--%` (stop-parsing) tới hết dòng, hay `|`, `&&` ngoài nháy kép: PowerShell chuyển nguyên văn cho lệnh
+    native, kể cả qua `;`, nên đoạn trong đó không phải lệnh PowerShell (reviewer PR #127 vòng bốn, năm). `--%` trong
+    phần đã gom là chữ. Tuyến tính: các phần không chồng nhau, mỗi phần quét một lần."""
+    out, pos = [], 0
     for m in PS_PCT.finditer(cmd):
         if m.start() < pos:
             continue
-        e = len(cmd)
-        for ch in nxt:
-            if nxt[ch] != len(cmd) and nxt[ch] < m.end():
-                k = cmd.find(ch, m.end())
-                nxt[ch] = k if k >= 0 else len(cmd)
-            e = min(e, nxt[ch])
-        out.append(cmd[m.end():e])
-        pos = e
+        b = PS_PCT_BODY.match(cmd, m.end())
+        out.append(b.group())
+        pos = b.end()
     return out
 
 
