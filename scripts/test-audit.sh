@@ -2183,6 +2183,14 @@ for cmd in ("@'\nRemove-Item -Recurse C:\\temp\\x,C:\\src\n'@ | pwsh -c -",
             "@'\nrm -rf /tmp/a,/b\n'@ | bash; Remove-Item -Recurse C:\\temp\\x,C:\\src"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" in got, f"PowerShell ngoài thân bash: phẩy tạo mảng, xoá C:\\src: {cmd!r}: {got!r}")
+# Reviewer PR #127 vòng hai: ống tới shell có nhiều dạng (`|` rồi xuống dòng, backtick nối dòng, ngoặc, lệnh giữa ống, biến);
+# từ có `{` (bash bung brace, PowerShell có thể đọc scriptblock) cũng giữ như main. Main không báo; tách phẩy thì báo thừa.
+for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n  bash", "@'\nrm -rf /tmp/a,/b\n'@ `\n| bash",
+            "(@'\nrm -rf /tmp/a,/b\n'@) | bash", "@'\nrm -rf /tmp/a,/b\n'@ | Out-String | bash",
+            "@'\nrm -rf /tmp/a,/b\n'@ | ForEach-Object { $_ } | wsl", "$s = @'\nrm -rf /tmp/a,/b\n'@; $s | bash",
+            "ri -r /tmp/{a,b}", "Remove-Item -Recurse /tmp/x/{a,b}"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" not in got, f"phẩy là chữ của bash hay trong brace: giữ như main: {cmd!r}: {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
