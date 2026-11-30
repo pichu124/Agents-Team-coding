@@ -693,9 +693,16 @@ def ps_flag_norm(cmd):
 
 # Cờ của shell viết trong nháy (`bash '-c' '…'`, `bash "-lc" "…"`): PowerShell bỏ nháy rồi đưa cờ cho shell. Tối đa 8 cờ, mỗi
 # cờ một token không khoảng trắng: mỗi chỗ mở quét một đoạn ngắn, tuyến tính.
-PS_QFLAGS = re.compile(r"(?<![\w-])((?:bash|sh|zsh|dash)(?:\.exe)?)((?:[ \t]+(?:'[-+][A-Za-z]+'|\"[-+][A-Za-z]+\"|[-+][A-Za-z]+)){1,8})"
-                       r"(?=[ \t])", re.IGNORECASE)
-PS_QFLAG = re.compile(r"'([-+][A-Za-z]+)'|\"([-+][A-Za-z]+)\"")
+# Mỗi token cờ: cờ ngắn `-x`, cờ dài `--login`, hay cờ kết thúc bằng o kèm tên (`-o pipefail`, `+O extglob`); cờ và tên trần hay
+# trong nháy (reviewer PR #123: `'-o' 'pipefail'`, `'--login'` từng lọt). Tên là một từ không khoảng trắng: thân `'rm -rf src'` không
+# bị nuốt làm tên.
+_QF = r"(?:[-+][A-Za-z]+|--\w[\w-]*)"
+_QFO = r"[-+][A-Za-z]*[oO]"
+_QN = r"\w[\w-]*"
+_QTOK = (r"(?:(?:'" + _QFO + r"'|\"" + _QFO + r"\"|" + _QFO + r")[ \t]+(?:'" + _QN + r"'|\"" + _QN + r"\"|" + _QN + r")"
+         r"|'" + _QF + r"'|\"" + _QF + r"\"|" + _QF + r")")
+PS_QFLAGS = re.compile(r"(?<![\w-])((?:bash|sh|zsh|dash)(?:\.exe)?)((?:[ \t]+" + _QTOK + r"){1,8})(?=[ \t])", re.IGNORECASE)
+PS_QFLAG = re.compile(r"'([-+\w][\w-]*)'|\"([-+\w][\w-]*)\"")
 
 
 def ps_quoted_flags(cmd):
@@ -706,7 +713,8 @@ def ps_quoted_flags(cmd):
         return None
     out, last = [], 0
     for m in PS_QFLAGS.finditer(cmd):
-        if not PS_QFLAG.search(m.group(2)) or not ps_cmd_pos(cmd, m.start()):
+        # Vị trí lệnh cả sau `=` của phép gán (`$r = bash '-c' …`, reviewer PR #123).
+        if not PS_QFLAG.search(m.group(2)) or not (ps_cmd_pos(cmd, m.start()) or ps_cmd_pos(cmd, m.start(), True)):
             continue
         out += [cmd[last:m.start(2)], PS_QFLAG.sub(lambda x: x.group(1) or x.group(2), m.group(2))]
         last = m.end()
@@ -2024,15 +2032,18 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
     for rx, plain in [(r, p) for p in (False, True) for r in (PS_LAUNCH, PS_LAUNCH_AMP, PS_LAUNCH_NS, PS_LAUNCH_AMP_NS)] \
             if tool == "PowerShell" and launch else ():
         cmd3 = ps_launcher(cmd, rx, plain)
-        if cmd3 is not None and cmd3 not in done3:
-            done3.add(cmd3)
-            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=False) if x not in labels]
+        # Launcher rồi cờ trong nháy (`& '…bash.exe' '-c' '…'`, reviewer PR #123): đọc thêm bản bỏ nháy quanh cờ của bản viết lại.
+        for c in (cmd3, ps_quoted_flags(cmd3)) if cmd3 is not None else ():
+            if c is not None and c not in done3:
+                done3.add(c)
+                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Bản của main (ps_launcher_var_main) và bản mở rộng (phạm vi, `${…}`, sau `&&`), đọc cả hai: chỉ cộng thêm (reviewer PR #122).
     for f in (ps_launcher_var_main, ps_launcher_var) if tool == "PowerShell" and launch else ():
         cmd3 = f(cmd)
-        if cmd3 is not None and cmd3 not in done3:
-            done3.add(cmd3)
-            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=False) if x not in labels]
+        for c in (cmd3, ps_quoted_flags(cmd3)) if cmd3 is not None else ():
+            if c is not None and c not in done3:
+                done3.add(c)
+                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Cờ mà SHELL_C không nhận trước -c (ps_flag_norm, 2.8): đọc thêm bản viết lại phần đầu thành `<shell> -c`. Cờ trong nháy
     # (ps_quoted_flags): đọc thêm bản bỏ nháy quanh cờ.
     for f in (ps_flag_norm, ps_quoted_flags) if tool == "PowerShell" and launch else ():
