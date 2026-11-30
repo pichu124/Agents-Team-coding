@@ -2203,7 +2203,12 @@ for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n 
             # (tokenizer GetVerbatimCommandArgument); `;` ngay sau `--%` vẫn kết thúc token `--%`.
             "cmd /c echo --% ; Remove-Item -Recurse /tmp/x,/src", "rm.exe --% x ; Remove-Item -LiteralPath /tmp/sh,target",
             'cmd /c echo --% "&&" ; ri -r C:\\temp\\x,C:\\src', 'cmd /c echo --% "|" ; ri -r C:\\temp\\x,C:\\src',
-            "cmd /c echo --%; ri -r /tmp/x,/src"):
+            "cmd /c echo --%; ri -r /tmp/x,/src",
+            # Reviewer PR #127 vòng sáu: nháy cong cũng là nháy kép (IsDoubleQuote); `--%` dính ký tự ForceStartNewToken
+            # trong cùng từ (`--%,ri`); `--%` làm tên lệnh sau `|`, `;`, `(`.
+            "cmd /c echo --% \u201c&&\u201d ; ri -r C:\\temp\\x,C:\\src", "cmd /c echo --% \u201ca|b\u201d ; ri -r C:\\temp\\x,C:\\src",
+            "x --%,ri -r /tmp/a,/b", "x --%)ri -r C:\\temp\\x,C:\\src", "rm.exe --%&rm -rf /tmp/a,/b",
+            "x |--% ; ri -r /tmp/x,/src", "x ;--% ; ri -r /tmp/x,/src", "(--% ; ri -r /tmp/x,/src)"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" not in got, f"phẩy là chữ của bash hay trong brace: giữ như main: {cmd!r}: {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
