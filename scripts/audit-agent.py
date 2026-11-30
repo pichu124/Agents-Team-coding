@@ -460,7 +460,8 @@ TOKEN = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*\"|'[^']*'|\\\S|[^\s\"'])+(?:[\"'
 PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 PS_COMMA_ITEM = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^,'\"])+")  # phần tử của mảng `a,'b',c` (phẩy trong nháy là chữ)
 PS_HS_OPEN = re.compile(r"@(['\"])[ \t]*\r?\n")
-PS_SH_WORD = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|wsl)(?:\.exe)?(?![\w.-])", re.IGNORECASE)
+# Chỉ chặn chữ trước tên (như `\b` của HS_PIPE_SHELL): `bash-static`, `zsh-5.9` vẫn là shell (reviewer PR #127 vòng ba).
+PS_SH_WORD = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|wsl)", re.IGNORECASE)
 
 
 def ps_sh_herestrings(cmd):
@@ -1851,6 +1852,8 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
         # thêm từng phần tử cạnh cả từ (cả từ vẫn xét như trước nên không mất nghi ngờ nào). Thân bash -c, wsl: phẩy là chữ.
         seen = set(targets)  # tra trong set: list targets dài thêm, tra trong nó là bậc hai (reviewer PR #127)
         for r in raw[len(raw) - len(args):]:
+            if r == "--%":
+                break  # stop-parsing: phần sau chuyển nguyên văn cho lệnh native, phẩy là chữ (reviewer PR #127 vòng ba)
             # `{` trong từ: brace bash đã bung ở dưới (PowerShell có thể đọc `{x,y}` là scriptblock): giữ như main.
             parts = PS_COMMA_ITEM.findall(r) if "," in r and "{" not in r else []
             if (len(parts) > 1 or (parts and parts[0] != r)) and r.strip("\"'") in seen:
