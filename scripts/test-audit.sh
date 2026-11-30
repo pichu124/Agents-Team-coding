@@ -2188,7 +2188,11 @@ for cmd in ("@'\nRemove-Item -Recurse C:\\temp\\x,C:\\src\n'@ | pwsh -c -",
 for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n  bash", "@'\nrm -rf /tmp/a,/b\n'@ `\n| bash",
             "(@'\nrm -rf /tmp/a,/b\n'@) | bash", "@'\nrm -rf /tmp/a,/b\n'@ | Out-String | bash",
             "@'\nrm -rf /tmp/a,/b\n'@ | ForEach-Object { $_ } | wsl", "$s = @'\nrm -rf /tmp/a,/b\n'@; $s | bash",
-            "ri -r /tmp/{a,b}", "Remove-Item -Recurse /tmp/x/{a,b}"):
+            "ri -r /tmp/{a,b}", "Remove-Item -Recurse /tmp/x/{a,b}",
+            # Reviewer PR #127 vòng ba: tên shell có đuôi (main nhận thân như bash ở `bash-static`, `zsh-5.9`), và `--%`
+            # (PowerShell chuyển nguyên văn phần sau cho lệnh native: rm nhận một đường chữ `/tmp/a,/b`).
+            "@'\nrm -rf /tmp/a,/src\n'@ | bash-static", "@'\nrm -rf /tmp/a,/src\n'@ | zsh-5.9",
+            "rm.exe -rf --% /tmp/a,/b", "del --% /tmp/a,src -Force"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" not in got, f"phẩy là chữ của bash hay trong brace: giữ như main: {cmd!r}: {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
