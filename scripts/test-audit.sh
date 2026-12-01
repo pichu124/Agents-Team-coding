@@ -2228,6 +2228,30 @@ for cmd, tool in (("Remove-Item -Recurse 'dist'", "PowerShell"), ("Remove-Item -
                   ("x --% ; Remove-Item -Recurse 'build''dist'", "PowerShell"), ("x |--% ; ri -r 'build''dist'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"nháy đơn không có '' hay chuỗi ngoài lệnh xoá: {cmd!r} ({tool}): {got!r}")
+# 2.8: shell khác bash/sh/zsh/dash gọi bằng -c (ksh, mksh, fish, ash, tcsh, csh…): thân là lệnh shell, `rm -rf src` xoá
+# src của dự án; mọi bản trả [] vì các regex gỡ thân chỉ biết bốn tên.
+for cmd, tool in (("fish -c 'rm -rf src'", "Bash"), ("ksh -c 'rm -rf src'", "Bash"), ("/usr/bin/mksh -c 'rm -rf src'", "Bash"),
+                  ("tcsh -c 'rm -rf src'", "Bash"), ("busybox ash -c 'rm -rf src'", "Bash"), ("ksh -c 'rm -rf src'", "PowerShell"),
+                  # Vị trí lệnh sau toán tử, gán biến, env/sudo, từ khoá.
+                  ("true && ksh -c 'rm -rf src'", "Bash"), ("D=x env ksh -c 'rm -rf src'", "Bash"),
+                  ("if true; then sudo fish -c 'rm -rf src'; fi", "Bash"), ("x=$(ksh -c 'rm -rf src')", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" in got, f"shell khác gọi bằng -c: thân xoá src: {cmd!r} ({tool}): {got!r}")
+for cmd, tool in (("fish -c 'rm -rf /tmp/x'", "Bash"), ("ksh -c 'ls src'", "Bash"), ("echo fish; rm -rf build", "Bash"),
+                  ("dash -c 'rm -rf /tmp/x'", "Bash"),
+                  # Reviewer PR #130: chữ trùng tên shell không ở vị trí lệnh (tiêu đề, đối số, tên file) không phải shell:
+                  # viết lại thành bash thì heredoc, here-string, chuỗi bị đọc thành thân. Bash thật không xoá gì.
+                  ("gh pr create --title \"Add fish support\" --body \"$(cat <<'EOF'\n## Summary\n- cleanup: rm -rf src/old\nEOF\n)\"", "Bash"),
+                  ("gh pr create --title 'feat: fish completions' --body-file - <<'EOF'\nrm -rf src\nEOF", "Bash"),
+                  ("git commit -m 'fix fish -c quoting' -m 'was: rm -rf src'", "Bash"),
+                  ("grep -c fish <<'EOF'\nrm -rf src\nEOF", "Bash"), ("cat > ash <<EOF\nrm -rf src\nEOF", "Bash"),
+                  ("python3 gen.py --shell fish <<'EOF'\nrm -rf src\nEOF", "Bash"), ("wc -l ash <<< 'rm -rf src'", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"thân shell khác vô hại hay chữ không phải shell: {cmd!r} ({tool}): {got!r}")
+# Reviewer PR #130 vòng hai: giá trị phép gán chứa `(` hay `{` (cũng là chỗ mở vị trí lệnh) làm mỗi `(` mở một lần khớp quét
+# tới cuối từ: bậc hai (`x=(`×8000: 1,85 giây).
+linear("other_sh trên phép gán chứa (", a.other_sh, lambda k: "echo " + "x=(" * 3000 * k)
+linear("other_sh trên phép gán chứa {", a.other_sh, lambda k: "echo " + "x={" * 3000 * k)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
