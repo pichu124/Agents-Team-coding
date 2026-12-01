@@ -2216,7 +2216,9 @@ for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n 
 for cmd in ("Remove-Item -Recurse 'build''dist'", "ri -r 'build''dist' -Force", "Remove-Item -Recurse 'dist''build'",
             "Remove-Item -Recurse 'node_modules''.cache'",
             # Here-string vào bash: bash ghép `'build''dist'` thành builddist của dự án (reviewer PR #129: lọt ở main).
-            "@'\nrm -rf 'build''dist'\n'@ | bash", "x --% a\nRemove-Item -Recurse 'build''dist'"):
+            "@'\nrm -rf 'build''dist'\n'@ | bash", "x --% a\nRemove-Item -Recurse 'build''dist'",
+            # Reviewer PR #129 vòng hai: `"` trong một chuỗi nháy đơn đứng trước không mở nháy kép nuốt `'build''dist'`.
+            "Remove-Item -Recurse 'C:\\temp\\x\"y' 'build''dist' \"C:\\temp\\z\""):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" in got, f"PowerShell: '' trong nháy đơn là nháy chữ, đích ngoài tên lành: {cmd!r}: {got!r}")
 for cmd, tool in (("Remove-Item -Recurse 'dist'", "PowerShell"), ("Remove-Item -Recurse 'C:\\temp\\a b'", "PowerShell"),
