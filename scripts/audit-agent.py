@@ -532,14 +532,21 @@ OTHER_SH = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*(?:(?:then|do|else|elif|if|wh
 # Launcher distro WSL (2.8): `ubuntu run '…'`, `ubuntu2204.exe run …`, `debian -c …` chạy dòng lệnh sau bằng shell Linux; viết lại
 # thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh (đầu lệnh hay sau `;|&\n({`, qua `&` gọi lệnh và đường), như
 # OTHER_SH: chữ `ubuntu run` trong chuỗi hay đối số không phải lệnh. Đường không chứa ký tự mở vị trí lệnh nên tuyến tính.
-DISTRO_RUN = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*)(?:&[ \t]*)?(?:[\w.~/\\:-]*[\\/])?"
+DISTRO_RUN = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*)(?:(?<![&|>])&[ \t]*)?(?:[\w.~/\\:-]*[\\/])?"
                         r"(?:ubuntu[\d.]*|debian|kali(?:-linux)?|alpine|fedoraremix|archlinux|oraclelinux\w*|opensuse[\w.-]*"
                         r"|sles[\w.-]*)(?:\.exe)?[ \t]+(?:run|-c)(?=[ \t])", re.IGNORECASE)
 
 
 def other_sh(cmd):
-    out = OTHER_SH.sub(r"\1bash", DISTRO_RUN.sub(r"\1bash -c", cmd))
+    out = OTHER_SH.sub(r"\1bash", cmd)
     return out if out != cmd else None
+
+
+def distro_run(cmd):
+    """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
+    hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
+    out = DISTRO_RUN.sub(r"\1bash -c", cmd)
+    return OTHER_SH.sub(r"\1bash", out) if out != cmd else None
 
 
 # Đoạn PowerShell chạy bởi wsl (`wsl rm -rf …`, `wsl.exe -- …`): văn bản bash, benign_delete đọc cả theo TOKEN.
@@ -2201,10 +2208,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
             done3.add(cmd3)
             labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
-    cmd3 = other_sh(cmd) if launch else None
-    if cmd3 is not None and cmd3 not in done3:
-        done3.add(cmd3)
-        labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=True) if x not in labels]
+    for f in (other_sh, distro_run) if launch else ():
+        cmd3 = f(cmd)
+        if cmd3 is not None and cmd3 not in done3:
+            done3.add(cmd3)
+            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=True) if x not in labels]
     return labels
 
 
