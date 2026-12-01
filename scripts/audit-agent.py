@@ -516,6 +516,16 @@ def ps_pct_regions(cmd):
     return out
 
 
+# Shell khác bash/sh/zsh/dash (2.8): `ksh -c 'rm -rf src'` xoá src nhưng các regex gỡ thân chỉ biết bốn tên. other_sh viết lại
+# tên thành bash để đọc thêm; chỉ cộng nhãn (bản gốc vẫn đọc như trước).
+OTHER_SH = re.compile(r"(?<![\w.-])(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)(?:\.exe)?(?=\s)", re.IGNORECASE)
+
+
+def other_sh(cmd):
+    out = OTHER_SH.sub("bash", cmd)
+    return out if out != cmd else None
+
+
 # Đoạn PowerShell chạy bởi wsl (`wsl rm -rf …`, `wsl.exe -- …`): văn bản bash, benign_delete đọc cả theo TOKEN.
 WSL_SEG = re.compile(r"\s*wsl(?:\.exe)?(?:\s|$)", re.IGNORECASE)
 
@@ -2174,6 +2184,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
         if cmd3 is not None and cmd3 not in done3:
             done3.add(cmd3)
             labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=False) if x not in labels]
+    # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
+    cmd3 = other_sh(cmd) if launch else None
+    if cmd3 is not None and cmd3 not in done3:
+        done3.add(cmd3)
+        labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=True) if x not in labels]
     return labels
 
 
