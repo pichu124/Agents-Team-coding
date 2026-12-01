@@ -517,12 +517,19 @@ def ps_pct_regions(cmd):
 
 
 # Shell khác bash/sh/zsh/dash (2.8): `ksh -c 'rm -rf src'` xoá src nhưng các regex gỡ thân chỉ biết bốn tên. other_sh viết lại
-# tên thành bash để đọc thêm; chỉ cộng nhãn (bản gốc vẫn đọc như trước).
-OTHER_SH = re.compile(r"(?<![\w.-])(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)(?:\.exe)?(?=\s)", re.IGNORECASE)
+# tên thành bash để đọc thêm; chỉ cộng nhãn (bản gốc vẫn đọc như trước). Chỉ ở vị trí lệnh: đầu lệnh hay sau `;`, `|`, `&`,
+# `(`, `{`, xuống dòng, qua tối đa 8 phép gán, 4 lệnh tiền tố (env, sudo…) và từ khoá (then, do…), cả theo đường. Chữ trùng
+# tên ở chỗ khác (tiêu đề, đối số, tên file: `--title "Add fish support"`, `grep -c fish`, `cat > ash`) không phải shell:
+# viết lại thì heredoc, here-string, chuỗi bị đọc thành thân (reviewer PR #130). Số lần lặp có trần nên không quay lui bậc hai.
+OTHER_SH = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
+                      r"(?:\w+=[^\s;|&]*[ \t]+){0,8}"
+                      r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&]*[ \t]+){0,4}){0,4}"
+                      r"(?:[\w.~/-]*/)?)(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)(?:\.exe)?(?=[ \t])",
+                      re.IGNORECASE)
 
 
 def other_sh(cmd):
-    out = OTHER_SH.sub("bash", cmd)
+    out = OTHER_SH.sub(r"\1bash", cmd)
     return out if out != cmd else None
 
 
