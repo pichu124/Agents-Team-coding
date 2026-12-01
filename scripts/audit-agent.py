@@ -458,6 +458,7 @@ BACKGROUND = re.compile(r"[^<>|&]&(?![>&])\s*\S")
 TOKEN = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*\"|'[^']*'|\\\S|[^\s\"'])+(?:[\"']\S*)?|\"[^\"]*\"|'[^']*'|\S+")
 # PowerShell thoát bằng backtick, `\` là chữ (`"build\" , "src"` là hai chuỗi, reviewer PR #110 lần ba): giữ cách tách của main.
 PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
+PS_SQ_WORD = re.compile(r"'[^']*'(?:'[^']*')+")  # nháy đơn có `''` (một nháy chữ): `'build''dist'` là build'dist
 PS_COMMA_ITEM = re.compile(r"(?:'[^']*'|\"[^\"]*\"|[^,'\"])+")  # phần tử của mảng `a,'b',c` (phẩy trong nháy là chữ)
 PS_HS_OPEN = re.compile(r"@(['\"])[ \t]*\r?\n")
 # Chỉ chặn chữ trước tên (như `\b` của HS_PIPE_SHELL): `bash-static`, `zsh-5.9` vẫn là shell (reviewer PR #127 vòng ba).
@@ -1885,6 +1886,11 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
                 more = [x.strip("\"'") for x in parts if x.strip("\"'")]
                 targets += more
                 seen.update(more)
+    if tool == "PowerShell" and tok is PS_TOKEN and not wsl and not nested_sh:
+        # `''` trong nháy đơn là một nháy chữ: `Remove-Item -Recurse 'build''dist'` xoá build'dist, PS_TOKEN tách thành hai
+        # đích lành (2.8). Xét thêm cả chuỗi đã gộp cạnh các đích như trước nên không mất nghi ngờ nào.
+        targets += [m.group()[1:-1].replace("''", "'") for m in PS_SQ_WORD.finditer(full)
+                    if m.start() == 0 or full[m.start() - 1].isspace() or full[m.start() - 1] == ","]
     # rm của BSD/macOS (getopt POSIX, không hoán vị) thôi nhận cờ ở toán hạng đầu tiên: mọi token sau đó là đích, kể cả
     # `-x` và `--`. Lấy hợp với cách đọc GNU ở trên. Không áp cho cmd và PowerShell (`rm x -Recurse` là Remove-Item), trừ qua wsl.
     if not cmd_style and (tool != "PowerShell" or wsl):
