@@ -2252,6 +2252,18 @@ for cmd, tool in (("fish -c 'rm -rf /tmp/x'", "Bash"), ("ksh -c 'ls src'", "Bash
 # tới cuối từ: bậc hai (`x=(`×8000: 1,85 giây).
 linear("other_sh trên phép gán chứa (", a.other_sh, lambda k: "echo " + "x=(" * 3000 * k)
 linear("other_sh trên phép gán chứa {", a.other_sh, lambda k: "echo " + "x={" * 3000 * k)
+# 2.8: launcher distro WSL (`ubuntu run '…'`, `ubuntu2204.exe run …`, `debian -c …`) chạy dòng lệnh sau bằng shell Linux: thân
+# trong nháy xoá src của dự án; mọi bản trả [] (`ubuntu.exe run rm -rf src` không nháy thì đã báo).
+for cmd, tool in (("ubuntu run 'rm -rf src'", "PowerShell"), ("ubuntu2204.exe run 'rm -rf src'", "PowerShell"),
+                  ("debian run \"rm -rf src\"", "PowerShell"), ("kali -c 'rm -rf src'", "PowerShell"),
+                  ("cd C:\\x; & ubuntu run 'rm -rf src'", "PowerShell"), ("ubuntu.exe run 'rm -rf src'", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" in got, f"launcher distro WSL chạy thân: xoá src: {cmd!r} ({tool}): {got!r}")
+for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'", "PowerShell"), ("ubuntu run 'ls src'", "PowerShell"),
+                  ("Write-Host \"use ubuntu run 'rm -rf src' to reset\"", "PowerShell"),
+                  ("git commit -m 'docs: ubuntu run rm -rf src example'", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"launcher distro thân vô hại hay chữ không ở vị trí lệnh: {cmd!r} ({tool}): {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
