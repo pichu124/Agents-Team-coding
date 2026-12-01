@@ -2261,9 +2261,15 @@ for cmd, tool in (("ubuntu run 'rm -rf src'", "PowerShell"), ("ubuntu2204.exe ru
     check("xoá đệ quy" in got, f"launcher distro WSL chạy thân: xoá src: {cmd!r} ({tool}): {got!r}")
 for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'", "PowerShell"), ("ubuntu run 'ls src'", "PowerShell"),
                   ("Write-Host \"use ubuntu run 'rm -rf src' to reset\"", "PowerShell"),
-                  ("git commit -m 'docs: ubuntu run rm -rf src example'", "Bash")):
+                  ("git commit -m 'docs: ubuntu run rm -rf src example'", "Bash"),
+                  # Reviewer PR #131: `&&` không phải `&` gọi lệnh (viết thành `&` thì chạy nền, cd không áp vào thân).
+                  ("cd /tmp/w && ubuntu run 'rm -rf src'", "Bash"), ("ubuntu run 'rm -rf /tmp/x' && ubuntu run 'ls'", "Bash")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"launcher distro thân vô hại hay chữ không ở vị trí lệnh: {cmd!r} ({tool}): {got!r}")
+# Reviewer PR #131: bản viết lại launcher phải đọc cạnh bản ksh/fish của main, không thay nó (main báo, kể cả báo thừa).
+for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'; ksh -c ls", "Bash"), ("ksh -c ls | ubuntu run 'rm -rf /tmp/x'", "PowerShell")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" in got, f"launcher distro cùng shell khác: giữ nhãn của main: {cmd!r} ({tool}): {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
