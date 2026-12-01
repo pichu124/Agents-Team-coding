@@ -529,8 +529,16 @@ OTHER_SH = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*(?:(?:then|do|else|elif|if|wh
                       re.IGNORECASE)
 
 
+# Launcher distro WSL (2.8): `ubuntu run '…'`, `ubuntu2204.exe run …`, `debian -c …` chạy dòng lệnh sau bằng shell Linux; viết lại
+# thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh (đầu lệnh hay sau `;|&\n({`, qua `&` gọi lệnh và đường), như
+# OTHER_SH: chữ `ubuntu run` trong chuỗi hay đối số không phải lệnh. Đường không chứa ký tự mở vị trí lệnh nên tuyến tính.
+DISTRO_RUN = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*)(?:&[ \t]*)?(?:[\w.~/\\:-]*[\\/])?"
+                        r"(?:ubuntu[\d.]*|debian|kali(?:-linux)?|alpine|fedoraremix|archlinux|oraclelinux\w*|opensuse[\w.-]*"
+                        r"|sles[\w.-]*)(?:\.exe)?[ \t]+(?:run|-c)(?=[ \t])", re.IGNORECASE)
+
+
 def other_sh(cmd):
-    out = OTHER_SH.sub(r"\1bash", cmd)
+    out = OTHER_SH.sub(r"\1bash", DISTRO_RUN.sub(r"\1bash -c", cmd))
     return out if out != cmd else None
 
 
