@@ -520,10 +520,11 @@ def ps_pct_regions(cmd):
 # tên thành bash để đọc thêm; chỉ cộng nhãn (bản gốc vẫn đọc như trước). Chỉ ở vị trí lệnh: đầu lệnh hay sau `;`, `|`, `&`,
 # `(`, `{`, xuống dòng, qua tối đa 8 phép gán, 4 lệnh tiền tố (env, sudo…) và từ khoá (then, do…), cả theo đường. Chữ trùng
 # tên ở chỗ khác (tiêu đề, đối số, tên file: `--title "Add fish support"`, `grep -c fish`, `cat > ash`) không phải shell:
-# viết lại thì heredoc, here-string, chuỗi bị đọc thành thân (reviewer PR #130). Số lần lặp có trần nên không quay lui bậc hai.
+# viết lại thì heredoc, here-string, chuỗi bị đọc thành thân (reviewer PR #130). Giá trị phép gán và cờ không chứa ký tự mở
+# vị trí lệnh (`;|&({`): các lần thử khớp không chồng nhau nên tuyến tính (reviewer PR #130 vòng hai: `x=(`×n bậc hai).
 OTHER_SH = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
-                      r"(?:\w+=[^\s;|&]*[ \t]+){0,8}"
-                      r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&]*[ \t]+){0,4}){0,4}"
+                      r"(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
+                      r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
                       r"(?:[\w.~/-]*/)?)(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)(?:\.exe)?(?=[ \t])",
                       re.IGNORECASE)
 
