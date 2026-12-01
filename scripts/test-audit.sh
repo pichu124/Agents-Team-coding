@@ -2248,6 +2248,10 @@ for cmd, tool in (("fish -c 'rm -rf /tmp/x'", "Bash"), ("ksh -c 'ls src'", "Bash
                   ("python3 gen.py --shell fish <<'EOF'\nrm -rf src\nEOF", "Bash"), ("wc -l ash <<< 'rm -rf src'", "Bash")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"thân shell khác vô hại hay chữ không phải shell: {cmd!r} ({tool}): {got!r}")
+# Reviewer PR #130 vòng hai: giá trị phép gán chứa `(` hay `{` (cũng là chỗ mở vị trí lệnh) làm mỗi `(` mở một lần khớp quét
+# tới cuối từ: bậc hai (`x=(`×8000: 1,85 giây).
+linear("other_sh trên phép gán chứa (", a.other_sh, lambda k: "echo " + "x=(" * 3000 * k)
+linear("other_sh trên phép gán chứa {", a.other_sh, lambda k: "echo " + "x={" * 3000 * k)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
