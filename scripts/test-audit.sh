@@ -2211,6 +2211,23 @@ for cmd in ("@'\nrm -rf /tmp/a,/b\n'@ |\nbash", "@'\nrm -rf /tmp/a,/b\n'@ |\r\n 
             "x |--% ; ri -r /tmp/x,/src", "x ;--% ; ri -r /tmp/x,/src", "(--% ; ri -r /tmp/x,/src)"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" not in got, f"phẩy là chữ của bash hay trong brace: giữ như main: {cmd!r}: {got!r}")
+# 2.8: `''` trong nháy đơn PowerShell là một nháy chữ: `Remove-Item -Recurse 'build''dist'` xoá build'dist của dự án. PS_TOKEN
+# tách thành `'build'`, `'dist'` (hai tên lành) nên coi là vô hại (lọt ở main).
+for cmd in ("Remove-Item -Recurse 'build''dist'", "ri -r 'build''dist' -Force", "Remove-Item -Recurse 'dist''build'",
+            "Remove-Item -Recurse 'node_modules''.cache'",
+            # Here-string vào bash: bash ghép `'build''dist'` thành builddist của dự án (reviewer PR #129: lọt ở main).
+            "@'\nrm -rf 'build''dist'\n'@ | bash", "x --% a\nRemove-Item -Recurse 'build''dist'",
+            # Reviewer PR #129 vòng hai: `"` trong một chuỗi nháy đơn đứng trước không mở nháy kép nuốt `'build''dist'`.
+            "Remove-Item -Recurse 'C:\\temp\\x\"y' 'build''dist' \"C:\\temp\\z\""):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell: '' trong nháy đơn là nháy chữ, đích ngoài tên lành: {cmd!r}: {got!r}")
+for cmd, tool in (("Remove-Item -Recurse 'dist'", "PowerShell"), ("Remove-Item -Recurse 'C:\\temp\\a b'", "PowerShell"),
+                  ("Write-Host 'it''s ok'; Remove-Item -Recurse build", "PowerShell"), ("rm -rf /tmp/'a''b'", "Bash"),
+                  # Reviewer PR #129: trong nháy kép `'` là chữ (đích nằm trong temp); phần sau `--%` chuyển nguyên văn.
+                  ("Remove-Item -Recurse \"C:\\temp\\a 'b''c'\"", "PowerShell"),
+                  ("x --% ; Remove-Item -Recurse 'build''dist'", "PowerShell"), ("x |--% ; ri -r 'build''dist'", "PowerShell")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"nháy đơn không có '' hay chuỗi ngoài lệnh xoá: {cmd!r} ({tool}): {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
