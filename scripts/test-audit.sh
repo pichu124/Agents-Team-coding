@@ -2303,7 +2303,11 @@ for cmd, tool in (("'rm' -rf /tmp/x", "Bash"), ("'rm' -rf node_modules", "Bash")
                   # heredoc đóng sớm và phần thân còn lại thành lệnh. Bash thật không xoá gì.
                   ("git commit -F - <<'EOF'\nfix\n\"EOF\"\nrm -rf src\nEOF", "Bash"),
                   ("cat <<'EOF' | wc -l\nfix\n'EOF'\nrm -rf src\nEOF", "Bash"),
-                  ("cat <<-END\nfix\n'END'\nrm -rf src\nEND", "Bash")):
+                  ("cat <<-END\nfix\n'END'\nrm -rf src\nEND", "Bash"),
+                  # Reviewer PR #133 lần hai: delimiter nháy một phần (`<<E'OF'`, `<<'E'OF`) là `EOF` sau khi bỏ nháy.
+                  ("git commit -F - <<E'OF'\nfix\n'EOF'\nrm -rf src\nEOF", "Bash"),
+                  ("cat <<'E'OF\nfix\n\"EOF\"\nrm -rf src\nEOF", "Bash"),
+                  ("cat <<\"E\"O'F'\nfix\n'EOF'\nrm -rf src\nEOF", "Bash")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"tên lệnh có nháy: đích vô hại, không ở vị trí lệnh hay PowerShell: {cmd!r} ({tool}): {got!r}")
 linear("quoted_cmd trên nhiều tên có nháy", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";'a'" * 20000 * k)
@@ -2313,6 +2317,8 @@ linear("quoted_cmd trên nháy không đóng", lambda c: a.quoted_cmd(c) if hasa
 for what, unit in (("'a'", "'a'"), ("a'b'", "a'b'"), ("\"a\"'b'", "\"a\"'b'")):
     linear(f"quoted_cmd trên dãy {what} liền nhau", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
            lambda k, unit=unit: ";" + unit * 4000 * k + "(")
+linear("quoted_cmd với delimiter heredoc nháy một phần dài", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
+       lambda k: "'x' <<" + "a'b'" * 4000 * k + "(")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
