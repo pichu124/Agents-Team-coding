@@ -556,16 +556,26 @@ def other_sh_win(cmd):
 # Tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`, 2.8): shell bỏ nháy rồi
 # chạy đúng lệnh đó, mà các luật của SUSPICIOUS khớp tên trần. Vị trí lệnh và phần tiền tố như OTHER_SH; từ lệnh chỉ gồm chữ,
 # số, `._/~-` và các đoạn nháy đơn hay kép của chúng (không `$`, không khoảng trắng trong nháy), có ít nhất một nháy.
+# Nhóm 2 không mơ hồ (mỗi ký tự đầu chỉ mở được một nhánh): `(tok)*(quoted)(tok)*` thử mọi cách chọn đoạn nháy "bắt buộc" khi
+# lookahead hỏng, bậc hai trên dãy `'a'` dài (reviewer PR #133). Từ không có nháy thì lambda trả nguyên.
 QUOTED_CMD = re.compile(OTHER_SH.pattern[:OTHER_SH.pattern.index(r"(?:[\w.~/-]*/)?)")] + r")"
-                        r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")*(?:'[\w.~/-]*'|\"[\w.~/-]*\")(?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")*)"
+                        r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)"
                         r"(?=[ \t;|&)\n]|$)", re.IGNORECASE)
+HEREDOC_DELIM = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?([\w.~/-]+))")
 
 
 def quoted_cmd(cmd):
     """Bản bỏ nháy ở tên lệnh có nháy tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn."""
     if "'" not in cmd and '"' not in cmd:
         return None
-    out = QUOTED_CMD.sub(lambda m: m.group(1) + m.group(2).replace("'", "").replace('"', ""), cmd)
+    # Dòng `'EOF'` trong thân heredoc không đóng heredoc (bash so đúng chữ); bỏ nháy nó thì heredoc đóng sớm và phần thân còn lại
+    # thành lệnh (reviewer PR #133): không bỏ nháy từ trùng một delimiter heredoc của lệnh.
+    delims = {"".join(g) for g in HEREDOC_DELIM.findall(cmd)} if "<<" in cmd else ()
+
+    def unquote(m):
+        word = m.group(2).replace("'", "").replace('"', "")
+        return m.group(0) if word == m.group(2) or word in delims else m.group(1) + word
+    out = QUOTED_CMD.sub(unquote, cmd)
     return out if out != cmd else None
 
 
