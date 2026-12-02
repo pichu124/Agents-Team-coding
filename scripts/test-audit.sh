@@ -2316,12 +2316,13 @@ for cmd, tool in (("'rm' -rf /tmp/x", "Bash"), ("'rm' -rf node_modules", "Bash")
 linear("quoted_cmd trên nhiều tên có nháy", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";'a'" * 20000 * k)
 linear("quoted_cmd trên nháy không đóng", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";a'b" * 20000 * k)
 # Reviewer PR #133: một dãy dài đoạn có nháy liền nhau ở một vị trí lệnh rồi ký tự không được phép (`(`): regex thử mọi cách chọn
-# đoạn nháy "bắt buộc" (N=8000: 2,5 giây, gấp 16 lần N=2000).
+# đoạn nháy "bắt buộc" (N=8000: 2,5 giây, gấp 16 lần N=2000). Độ dài lớn: dưới khoảng 100000 đoạn, ngăn xếp backtrack của re lớn
+# dần ra khỏi cache nên tỉ lệ gấp 4 lên 7–8 dù vẫn tuyến tính (macOS, Python 3.9: 0,001 s → 0,037 s ở 4000 đoạn).
 for what, unit in (("'a'", "'a'"), ("a'b'", "a'b'"), ("\"a\"'b'", "\"a\"'b'")):
     linear(f"quoted_cmd trên dãy {what} liền nhau", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
-           lambda k, unit=unit: ";" + unit * 4000 * k + "(")
+           lambda k, unit=unit: ";" + unit * 200000 * k + "(")
 linear("quoted_cmd với delimiter heredoc nháy một phần dài", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
-       lambda k: "'x' <<" + "a'b'" * 4000 * k + "(")
+       lambda k: "'x' <<" + "a'b'" * 200000 * k + "(")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
