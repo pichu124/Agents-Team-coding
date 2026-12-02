@@ -2307,7 +2307,10 @@ for cmd, tool in (("'rm' -rf /tmp/x", "Bash"), ("'rm' -rf node_modules", "Bash")
                   # Reviewer PR #133 lần hai: delimiter nháy một phần (`<<E'OF'`, `<<'E'OF`) là `EOF` sau khi bỏ nháy.
                   ("git commit -F - <<E'OF'\nfix\n'EOF'\nrm -rf src\nEOF", "Bash"),
                   ("cat <<'E'OF\nfix\n\"EOF\"\nrm -rf src\nEOF", "Bash"),
-                  ("cat <<\"E\"O'F'\nfix\n'EOF'\nrm -rf src\nEOF", "Bash")):
+                  ("cat <<\"E\"O'F'\nfix\n'EOF'\nrm -rf src\nEOF", "Bash"),
+                  # Reviewer PR #133 lần ba: bộ dò heredoc coi `<<'EOF'x` là EOF (bash: EOFx), nên giữ cả cách đọc cũ; `<<E\OF`.
+                  ("cat <<'EOF'x\nfix\n'EOF'\nrm -rf src\nEOFx", "Bash"), ("cat <<\"EOF\"x\nfix\n'EOF'\nrm -rf src\nEOFx", "Bash"),
+                  ("cat <<E\\OF\nfix\n'EOF'\nrm -rf src\nEOF", "Bash")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"tên lệnh có nháy: đích vô hại, không ở vị trí lệnh hay PowerShell: {cmd!r} ({tool}): {got!r}")
 linear("quoted_cmd trên nhiều tên có nháy", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";'a'" * 20000 * k)
