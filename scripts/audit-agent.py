@@ -553,6 +553,22 @@ def other_sh_win(cmd):
     return out if out != cmd else None
 
 
+# Tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`, 2.8): shell bỏ nháy rồi
+# chạy đúng lệnh đó, mà các luật của SUSPICIOUS khớp tên trần. Vị trí lệnh và phần tiền tố như OTHER_SH; từ lệnh chỉ gồm chữ,
+# số, `._/~-` và các đoạn nháy đơn hay kép của chúng (không `$`, không khoảng trắng trong nháy), có ít nhất một nháy.
+QUOTED_CMD = re.compile(OTHER_SH.pattern[:OTHER_SH.pattern.index(r"(?:[\w.~/-]*/)?)")] + r")"
+                        r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")*(?:'[\w.~/-]*'|\"[\w.~/-]*\")(?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")*)"
+                        r"(?=[ \t;|&)\n]|$)", re.IGNORECASE)
+
+
+def quoted_cmd(cmd):
+    """Bản bỏ nháy ở tên lệnh có nháy tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn."""
+    if "'" not in cmd and '"' not in cmd:
+        return None
+    out = QUOTED_CMD.sub(lambda m: m.group(1) + m.group(2).replace("'", "").replace('"', ""), cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2236,7 +2252,10 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
                     labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
     # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
-    for f in (other_sh, distro_run, other_sh_win) if launch else ():
+    for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
+        # PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp; gọi phải qua `&`, ps_launcher đọc).
+        if f is quoted_cmd and tool == "PowerShell":
+            continue
         cmd3 = f(cmd)
         if cmd3 is not None and cmd3 not in done3:
             done3.add(cmd3)
