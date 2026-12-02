@@ -561,7 +561,10 @@ def other_sh_win(cmd):
 QUOTED_CMD = re.compile(OTHER_SH.pattern[:OTHER_SH.pattern.index(r"(?:[\w.~/-]*/)?)")] + r")"
                         r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)"
                         r"(?=[ \t;|&)\n]|$)", re.IGNORECASE)
-HEREDOC_DELIM = re.compile(r"<<-?[ \t]*\\?((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)")  # cả từ: `<<E'OF'` là EOF
+# Delimiter heredoc theo cả từ của bash (`<<E'OF'`, `<<E\OF` là EOF), cùng cách đọc chỉ đoạn đầu (`<<'EOF'x` thành EOF) mà bộ dò
+# heredoc của audit dùng: dòng khớp một trong hai cách đọc đều giữ nháy (reviewer PR #133).
+HEREDOC_DELIM = re.compile(r"<<-?[ \t]*((?:\\?[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)")
+HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?([\w.~/-]+))")
 
 
 def quoted_cmd(cmd):
@@ -570,7 +573,8 @@ def quoted_cmd(cmd):
         return None
     # Dòng `'EOF'` trong thân heredoc không đóng heredoc (bash so đúng chữ); bỏ nháy nó thì heredoc đóng sớm và phần thân còn lại
     # thành lệnh (reviewer PR #133): không bỏ nháy từ trùng một delimiter heredoc của lệnh.
-    delims = {d.replace("'", "").replace('"', "") for d in HEREDOC_DELIM.findall(cmd)} if "<<" in cmd else ()
+    delims = ({d.replace("'", "").replace('"', "").replace("\\", "") for d in HEREDOC_DELIM.findall(cmd)}
+              | {"".join(g) for g in HEREDOC_DELIM_HEAD.findall(cmd)}) if "<<" in cmd else ()
 
     def unquote(m):
         word = m.group(2).replace("'", "").replace('"', "")
