@@ -2270,6 +2270,25 @@ for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'", "PowerShell"), ("ubuntu run 'ls
 for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'; ksh -c ls", "Bash"), ("ksh -c ls | ubuntu run 'rm -rf /tmp/x'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" in got, f"launcher distro cùng shell khác: giữ nhãn của main: {cmd!r} ({tool}): {got!r}")
+# 2.8: shell khác hay launcher distro gọi qua đường trong nháy (`& 'C:\tools\ksh.exe' -c …`, `& 'C:\…\ubuntu.exe' run …`) và
+# đường kiểu Windows không nháy (`C:\tools\ksh.exe -c …`), `\ksh` của bash (bỏ qua alias, vẫn chạy ksh): thân xoá src; mọi bản trả [].
+for cmd, tool in (("& 'C:\\tools\\ksh.exe' -c 'rm -rf src'", "PowerShell"), ('& "C:\\tools\\mksh.exe" -c "rm -rf src"', "PowerShell"),
+                  ("&'C:\\tools\\ksh.exe' -c 'rm -rf src'", "PowerShell"), ("& 'C:\\tools\\ksh.exe' '-c' 'rm -rf src'", "PowerShell"),
+                  ("& 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\ubuntu.exe' run 'rm -rf src'", "PowerShell"),
+                  ("cd C:\\x; & 'C:\\x\\debian.exe' -c 'rm -rf src'", "PowerShell"), ("C:\\tools\\ksh.exe -c 'rm -rf src'", "PowerShell"),
+                  ("& C:\\tools\\ksh.exe -c 'rm -rf src'", "PowerShell"), ("\\ksh -c 'rm -rf src'", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" in got, f"shell khác theo đường trong nháy hay đường Windows: xoá src: {cmd!r} ({tool}): {got!r}")
+for cmd, tool in (("& 'C:\\tools\\ksh.exe' -c 'rm -rf /tmp/x'", "PowerShell"), ("& 'C:\\tools\\ksh.exe' -c 'ls src'", "PowerShell"),
+                  ("Write-Host \"& 'C:\\tools\\ksh.exe' -c 'rm -rf src'\"", "PowerShell"), ("Get-Content 'C:\\tools\\ksh.exe'", "PowerShell"),
+                  ("C:\\tools\\ksh.exe -c 'rm -rf /tmp/x'", "PowerShell"), ("type C:\\tools\\ksh -c 'rm -rf src'", "PowerShell"),
+                  ("& 'C:\\tools\\ksh.exe' -c 'rm -rf /tmp/x'; & 'C:\\tools\\ubuntu.exe' run 'ls'", "PowerShell")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"shell khác theo đường: thân vô hại hay chữ không ở vị trí lệnh: {cmd!r} ({tool}): {got!r}")
+linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
+       lambda k: ";" + "a\\" * 20000 * k)
+linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
+       lambda k: "; C:\\x\\y" * 8000 * k)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
