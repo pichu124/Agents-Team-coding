@@ -2289,6 +2289,20 @@ linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh_win(c) 
        lambda k: ";" + "a\\" * 20000 * k)
 linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
        lambda k: "; C:\\x\\y" * 8000 * k)
+# 2.8: tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`): bash bỏ nháy rồi chạy
+# đúng lệnh đó; mọi bản trả [] (guard vẫn hỏi). PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp).
+for cmd in ("'rm' -rf src", '"rm" -rf src', "r'm' -rf src", "'/bin/bash' -c 'rm -rf src'", '"/bin/bash" -c "rm -rf src"',
+            "'bash' -c 'rm -rf src'", "b'as'h -c 'rm -rf src'", "'/usr/bin/ksh' -c 'rm -rf src'", "cd x && 'bash' -c 'rm -rf src'",
+            "sudo 'bash' -c 'rm -rf src'", "env 'rm' -rf src", "true; 'rm' -rf src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"tên lệnh có nháy: xoá src: {cmd!r}: {got!r}")
+for cmd, tool in (("'rm' -rf /tmp/x", "Bash"), ("'rm' -rf node_modules", "Bash"), ("printf '%s' 'rm' -rf src", "Bash"),
+                  ("git commit -m 'rm -rf src'", "Bash"), ("x='rm' -rf src", "Bash"), ("grep -r 'rm' -e src", "Bash"),
+                  ("'bash' -c 'rm -rf /tmp/x'", "Bash"), ("'bash' -c 'rm -rf src'", "PowerShell")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" not in got, f"tên lệnh có nháy: đích vô hại, không ở vị trí lệnh hay PowerShell: {cmd!r} ({tool}): {got!r}")
+linear("quoted_cmd trên nhiều tên có nháy", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";'a'" * 20000 * k)
+linear("quoted_cmd trên nháy không đóng", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";a'b" * 20000 * k)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
