@@ -542,6 +542,17 @@ def other_sh(cmd):
     return out if out != cmd else None
 
 
+# OTHER_SH với đường kiểu Windows (`C:\tools\ksh.exe -c …`, ở PowerShell) và `\ksh` (bash bỏ qua alias, vẫn chạy ksh): đường
+# nhận cả `\` và `:` như DISTRO_RUN. Đọc cạnh other_sh của main, không thay (2.8).
+OTHER_SH_WIN = re.compile(OTHER_SH.pattern.replace(r"(?:[\w.~/-]*/)?)", r"(?:[\w.~/\\:-]*[\\/])?)"), re.IGNORECASE)
+assert OTHER_SH_WIN.pattern != OTHER_SH.pattern
+
+
+def other_sh_win(cmd):
+    out = OTHER_SH_WIN.sub(r"\1bash", cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -638,9 +649,14 @@ PS_LAUNCH_NS = re.compile(r"(?:^|(?<=[\n;|({=]))([ \t]*)(?:[&.][ \t]+|&(?=['\"])
 PS_LAUNCH_AMP_NS = re.compile(r"(?:^|(?<=[\n;|({=&]))([ \t]*)(?:[&.][ \t]+|(?<!&)&(?=['\"]))" + _PS_LAUNCH_PATH,
                               re.IGNORECASE)
 PS_LAUNCH_SH = re.compile(r"(?:^|[\\/])(bash|sh|zsh|dash)(?:\.exe)?\Z", re.IGNORECASE)
+# Shell khác (OTHER_SH) và launcher distro (DISTRO_RUN) theo đường trong nháy (`& 'C:\tools\ksh.exe' -c …`,
+# `& 'C:\…\ubuntu.exe' run …`, 2.8): ps_launcher viết lại thành tên trần, rồi other_sh, distro_run đọc như tên gõ trần.
+PS_LAUNCH_OTHER = re.compile(r"(?:^|[\\/])(ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh|ubuntu[\d.]*|debian"
+                             r"|kali(?:-linux)?|alpine|fedoraremix|archlinux|oraclelinux\w*|opensuse[\w.-]*|sles[\w.-]*)"
+                             r"(?:\.exe)?\Z", re.IGNORECASE)
 
 
-def ps_launcher(cmd, rx=PS_LAUNCH, plain=False):
+def ps_launcher(cmd, rx=PS_LAUNCH, plain=False, names=PS_LAUNCH_SH):
     """Lệnh PowerShell với mỗi `& '<đường>/<shell>[.exe]'` ở vị trí lệnh viết lại thành `<shell>`; None nếu không có. Bỏ
     cả toán tử: main đọc `& sh -c 'rm -rf /tmp/x'` khác `sh -c 'rm -rf /tmp/x'` (báo thừa với `&`).
     suspicious_labels đọc thêm bản viết lại như một lệnh riêng rồi hợp nhãn: cộng thêm, nhãn của bản viết lại là nhãn main
@@ -650,7 +666,7 @@ def ps_launcher(cmd, rx=PS_LAUNCH, plain=False):
     thêm cạnh bản thường."""
     def sub(m):
         path = m.group(2)[1:-1]
-        name = PS_LAUNCH_SH.search(path)
+        name = names.search(path)
         if not name or plain and ("$(" in path or "`" in path):
             return m.group(0)
         return m.group(1) + name.group(1)
@@ -2207,8 +2223,20 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
         if cmd3 is not None and cmd3 not in done3:
             done3.add(cmd3)
             labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=False) if x not in labels]
+    # Shell khác hay launcher distro theo đường trong nháy (PS_LAUNCH_OTHER, 2.8): ps_launcher viết lại thành tên trần, rồi đọc
+    # bản other_sh, distro_run của nó (kèm bản bỏ nháy quanh cờ), như với tên gõ trần.
+    for rx, plain in [(r, p) for p in (False, True) for r in (PS_LAUNCH, PS_LAUNCH_AMP, PS_LAUNCH_NS, PS_LAUNCH_AMP_NS)] \
+            if tool == "PowerShell" and launch else ():
+        cmd3 = ps_launcher(cmd, rx, plain, PS_LAUNCH_OTHER)
+        for f in (other_sh, distro_run) if cmd3 is not None else ():
+            cmd4 = f(cmd3)
+            for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
+                if c is not None and c not in done3:
+                    done3.add(c)
+                    labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
-    for f in (other_sh, distro_run) if launch else ():
+    # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
+    for f in (other_sh, distro_run, other_sh_win) if launch else ():
         cmd3 = f(cmd)
         if cmd3 is not None and cmd3 not in done3:
             done3.add(cmd3)
