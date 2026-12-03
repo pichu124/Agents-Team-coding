@@ -2364,7 +2364,8 @@ linear("ps_eq_split trên tên biến dài không có =", lambda c: a.ps_eq_spli
 for cmd in ("sudo -u x ksh -c 'rm -rf src'", "env -i PATH=/bin ksh -c 'rm -rf src'", "env FOO=1 ksh -c 'rm -rf src'",
             "sudo -u x -g y ksh -c 'rm -rf src'", "env FOO=1 'rm' -rf src", "sudo FOO=1 'rm' -rf src", "sudo -u x 'rm' -rf src",
             "doas -u x 'rm' -rf src", "env -u X 'rm' -rf src", "exec -a x 'rm' -rf src", "cd x && sudo -u www 'bash' -c 'rm -rf src'",
-            "sudo -Eu x ksh -c 'rm -rf src'", "sudo -uroot ksh -c 'rm -rf src'", "sudo -H -u x 'rm' -rf src"):
+            "sudo -Eu x ksh -c 'rm -rf src'", "sudo -uroot ksh -c 'rm -rf src'", "sudo -H -u x 'rm' -rf src",
+            "sudo -S -p '' ksh -c 'rm -rf src'", "sudo -u 'www data' 'rm' -rf src"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"tiền tố có giá trị trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
 # Đích trong tmp sau tiền tố có giá trị (`sudo -u x ksh -c 'rm -rf /tmp/x'`) vẫn bị báo: main báo y như vậy với dạng tên trần
@@ -2382,7 +2383,11 @@ for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm
             "sudo -ugit grep csh <<< 'rm -rf src'", "sudo -EH grep ksh <<< 'rm -rf src'",
             # Reviewer PR #136 lần ba: chuỗi sau env `-S` là chính lệnh (grep, echo), không phải giá trị.
             "env -S grep ksh <<< 'rm -rf src'", "env -S grep -c ash <<'EOF'\nrm -rf src\nEOF", "env -S echo 'rm' -rf src",
-            "env --split-string echo 'rm' -rf src"):
+            "env --split-string echo 'rm' -rf src",
+            # Reviewer PR #136 lần bốn: từ sau cờ có giá trị luôn là giá trị, kể cả chuỗi rỗng trong nháy hay từ mở bằng `-`.
+            "echo pw | sudo -S -p '' tee ksh <<< 'rm -rf src'", "sudo -S -p '' grep -c fish <<'EOF'\nrm -rf src\nEOF",
+            "sudo -p '' echo 'rm' -rf src", 'sudo -p "" echo \'rm\' -rf src', "sudo --prompt '' echo 'rm' -rf src",
+            "env -u '' grep ksh <<< 'rm -rf src'", "sudo -u '' echo 'rm' -rf src", "sudo -p -u grep ksh <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),

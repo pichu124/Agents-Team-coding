@@ -574,18 +574,24 @@ HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?
 # Phần cờ có giá trị phân biệt hoa thường (`(?-i:…)`: `-H`, `-P` của sudo không nhận giá trị) và phải hết từ ngay sau chữ cờ
 # (`-uroot` là giá trị dính liền, từ sau là lệnh). Cờ không nhận giá trị không ăn từ sau: nhận bừa thì tên lệnh thật thành
 # "giá trị" và đối số trùng tên shell bị đọc là shell (`time -p wc -l ash <<< …`, `sudo -H grep ksh <<< …`; reviewer PR #136).
-# Giá trị không mở bằng nháy hay `-`, không có `=`, không phải tên tiền tố khác: tuyến tính. Bản của main (OTHER_SH,
+# Bản của main (OTHER_SH,
 # QUOTED_CMD) đọc cạnh bản mở rộng, không bị thay: chỉ cộng nhãn.
 _PREFIX_MAIN = r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
 _PREFIX_NAMES = r"(?:env|sudo|doas|exec|command|nohup|time|busybox)"
 _PFX_OPT = r"-[^\s;|&({]*"
-_PFX_VAL = r"[ \t]+(?!" + _PREFIX_NAMES + r"[ \t])[^\s;|&({'\"=-][^\s;|&({=]*"
+# Giá trị sau cờ có giá trị: như getopt, từ kế tiếp luôn là giá trị, kể cả chuỗi rỗng trong nháy hay từ mở bằng `-` (`sudo -p ''
+# grep …`, `sudo -p -u grep …`); cờ có giá trị không được rơi về nhánh cờ trần (reviewer PR #136 lần bốn). Từ: chữ hay chuỗi nháy
+# đóng trên cùng dòng, mỗi ký tự đầu một nhánh (tuyến tính).
+_PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
 def _pfx(names, valopt, assign):
-    item = (r"(?:(?-i:" + valopt + r")" + _PFX_VAL + r"|" if valopt else r"(?:") + _PFX_OPT \
-        + (r"|" + _PFX_ASSIGN if assign else "") + r")"
+    if valopt:
+        item = (r"(?:(?-i:" + valopt + r")" + _PFX_VAL + r"|(?!(?-i:" + valopt + r")[ \t])" + _PFX_OPT)
+    else:
+        item = r"(?:" + _PFX_OPT
+    item += (r"|" + _PFX_ASSIGN if assign else "") + r")"
     return r"(?:" + names + r")[ \t]+(?:" + item + r"[ \t]+){0,6}"
 
 
@@ -2195,7 +2201,7 @@ def reading_combos(cmd, tool="Bash"):
     return combos
 
 
-def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
+def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
@@ -2352,11 +2358,13 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
         cmd3 = f(cmd)
         if cmd3 is not None and cmd3 not in done3:
             done3.add(cmd3)
-            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=True) if x not in labels]
+            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tiền tố có giá trị (`sudo -u x ksh -c …`, `env FOO=1 'rm' …`, 2.8): other_sh_ext, quoted_cmd_ext đọc cạnh bản của main theo
     # một chuỗi cố định (bỏ nháy tối đa hai lượt, như `sudo -u 'x' 'rm'`, rồi shell khác), launch=False: đặt chúng vào vòng
     # launch=True ở trên nhân số lần đọc lại (lệnh 70 KB: 37 lên 537 lần, 9 lên 131 giây; reviewer PR #136).
-    if launch:
+    # Chỉ ở tầng đầu (ext): bản quoted_cmd của main bỏ nháy cả chuỗi rỗng là giá trị cờ (`sudo -p '' grep ksh` thành `sudo -p  grep
+    # ksh`), đọc tiền tố mở rộng trên đó thì `-p` ăn grep và ksh thành shell (reviewer PR #136 lần bốn).
+    if launch and ext:
         q1 = quoted_cmd_ext(cmd) if tool != "PowerShell" else None
         q2 = quoted_cmd_ext(q1) if q1 is not None else None
         for c in (other_sh_ext(cmd), q1, q1 and other_sh_ext(q1), q2, q2 and other_sh_ext(q2)):
