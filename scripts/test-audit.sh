@@ -2358,6 +2358,20 @@ linear("ps_eq_split trên nhiều phép gán", lambda c: a.ps_eq_split(c) if has
        lambda k: "$r = 1; " * 20000 * k)
 linear("ps_eq_split trên tên biến dài không có =", lambda c: a.ps_eq_split(c) if hasattr(a, "ps_eq_split") else None,
        lambda k: ";$" + "a" * 20000 * k + " -eq 1 =")
+# 2.8: tiền tố mà OTHER_SH (và QUOTED_CMD dựng từ nó) không nhận: gán biến sau env/sudo, cờ có giá trị (`sudo -u x`, `doas -u x`,
+# `env -u X`, `exec -a x`, `env -i PATH=/bin`). Bash chạy shell hay lệnh đó, thân xoá src; mọi bản trả [] (main báo dạng
+# `sudo -u x bash -c …`, `sudo -u x rm -rf src`).
+for cmd in ("sudo -u x ksh -c 'rm -rf src'", "env -i PATH=/bin ksh -c 'rm -rf src'", "env FOO=1 ksh -c 'rm -rf src'",
+            "sudo -u x -g y ksh -c 'rm -rf src'", "env FOO=1 'rm' -rf src", "sudo FOO=1 'rm' -rf src", "sudo -u x 'rm' -rf src",
+            "doas -u x 'rm' -rf src", "env -u X 'rm' -rf src", "exec -a x 'rm' -rf src", "cd x && sudo -u www 'bash' -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"tiền tố có giá trị trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
+# Đích trong tmp sau tiền tố có giá trị (`sudo -u x ksh -c 'rm -rf /tmp/x'`) vẫn bị báo: main báo y như vậy với dạng tên trần
+# (`sudo -u x rm -rf /tmp/x`, `env FOO=1 rm -rf /tmp/x`: benign_delete không biết các tiền tố này), không phải lớp mới.
+for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm -rf src'\"", "sudo -u x ksh -c 'ls src'",
+            "printf '%s' sudo -u x 'rm' -rf src", "env FOO=1 'ls' src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
