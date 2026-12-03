@@ -568,7 +568,8 @@ HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?
 
 
 # Tiền tố có giá trị (2.8): sau sudo/doas/env/exec nhận thêm một giá trị sau cờ thật sự nhận giá trị (sudo `-u x`, `-g`, `-C`,
-# `-D`, `-p`, `-r`, `-t`, `-U`, `-T`, `-R`, `-c` và cờ dài tương ứng; doas `-u`, `-C`; env `-u`, `-C`, `-S`; exec `-a`), cờ gộp chỉ
+# `-D`, `-p`, `-r`, `-t`, `-T`, `-R`, `-c` và cờ dài tương ứng; doas `-u`; env `-u`, `-C`; exec `-a`). Không nhận env `-S` (chuỗi
+# sau nó là chính lệnh), sudo `-U`, doas `-C` (chỉ liệt kê hay kiểm cấu hình, không chạy lệnh) (reviewer PR #136 lần ba). Cờ gộp chỉ
 # khi các chữ đứng trước đều là cờ không nhận giá trị (`-Eu x`), và phép gán sau sudo/env (`env FOO=1`, `env -i PATH=/bin`).
 # Phần cờ có giá trị phân biệt hoa thường (`(?-i:…)`: `-H`, `-P` của sudo không nhận giá trị) và phải hết từ ngay sau chữ cờ
 # (`-uroot` là giá trị dính liền, từ sau là lệnh). Cờ không nhận giá trị không ăn từ sau: nhận bừa thì tên lệnh thật thành
@@ -589,10 +590,10 @@ def _pfx(names, valopt, assign):
 
 
 _PREFIX_EXT = (r"(?:(?:" + "|".join((
-    _pfx("sudo", r"-[AbBEHiKklLnNPSsVv]*[ugCDprtUTRc]|--(?:user|group|chdir|prompt|role|type|other-user|close-from"
+    _pfx("sudo", r"-[AbBEHiKklNnPSsVv]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from"
                  r"|command-timeout|login-class)", True),
-    _pfx("doas", r"-[nsL]*[uC]", False),
-    _pfx("env", r"-[i0v]*[uCS]|--(?:unset|chdir|split-string)", True),
+    _pfx("doas", r"-[nsL]*u", False),
+    _pfx("env", r"-[i0v]*[uC]|--(?:unset|chdir)", True),
     _pfx("exec", r"-[cl]*a", False),
     _pfx("command|nohup|time|busybox", "", False))) + r")){0,4}")
 assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern

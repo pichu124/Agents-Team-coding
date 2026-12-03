@@ -2379,7 +2379,10 @@ for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm
             # giá trị dính liền.
             "sudo -H grep ksh <<< 'rm -rf src'", "sudo -H grep -c ash <<'EOF'\nrm -rf src\nEOF",
             "sudo -P tee fish <<'EOF'\nrm -rf src\nEOF", "sudo -uroot grep ksh <<< 'rm -rf src'",
-            "sudo -ugit grep csh <<< 'rm -rf src'", "sudo -EH grep ksh <<< 'rm -rf src'"):
+            "sudo -ugit grep csh <<< 'rm -rf src'", "sudo -EH grep ksh <<< 'rm -rf src'",
+            # Reviewer PR #136 lần ba: chuỗi sau env `-S` là chính lệnh (grep, echo), không phải giá trị.
+            "env -S grep ksh <<< 'rm -rf src'", "env -S grep -c ash <<'EOF'\nrm -rf src\nEOF", "env -S echo 'rm' -rf src",
+            "env --split-string echo 'rm' -rf src"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
