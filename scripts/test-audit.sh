@@ -2350,7 +2350,8 @@ for cmd in ("$r = ksh -c 'rm -rf src'", "$r = & 'C:\\x\\fish.exe' -c 'rm -rf src
     check("xoá đệ quy" in got, f"shell khác sau = của phép gán: xoá src: {cmd!r}: {got!r}")
 for cmd, tool in (("$r = ksh -c 'rm -rf /tmp/x'", "PowerShell"), ("$r = 'ksh -c rm -rf src'", "PowerShell"),
                   ("Write-Host \"$r = ksh -c 'rm -rf src'\"", "PowerShell"), ("$r = ksh -c 'ls src'", "PowerShell"),
-                  ("r=ksh -c 'rm -rf src'", "Bash")):
+                  ("r=ksh -c 'rm -rf src'", "Bash"), ("& $r = ksh -c 'rm -rf src'", "PowerShell"),
+                  ("& $r = ubuntu run 'rm -rf src'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"shell khác sau = của phép gán: vô hại, chuỗi hay không phải PowerShell: {cmd!r} ({tool}): {got!r}")
 linear("ps_eq_split trên nhiều phép gán", lambda c: a.ps_eq_split(c) if hasattr(a, "ps_eq_split") else None,

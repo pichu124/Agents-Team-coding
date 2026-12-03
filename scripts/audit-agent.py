@@ -583,6 +583,20 @@ def quoted_cmd(cmd):
     return out if out != cmd else None
 
 
+# Phép gán PowerShell ở vị trí lệnh (`$r = …`, `$x += …`, `${r} = …`, `$env:X = …`): vế phải là một lệnh, nhưng `=` không mở vị
+# trí lệnh cho OTHER_SH, DISTRO_RUN. ps_eq_split xuống dòng sau `=` để vế phải đứng đầu câu lệnh (2.8); chỉ để đọc thêm bản
+# other_sh, distro_run, other_sh_win của kết quả (chỉ cộng nhãn). Không nhận sau `&`: `& $r = ksh -c …` là toán tử gọi trước
+# một biến chưa gán, PowerShell không chạy ksh (reviewer PR #135; main vẫn báo `& $b = …` như phép gán, đã ghi ở trên).
+PS_ASSIGN_EQ = re.compile(r"(?:^|(?<=[\n;|({]))([ \t]*\$(?:\{[^{}\n]{1,64}\}|(?:\w{1,16}:)?\w{1,64})[ \t]*[-+*/%]?=)(?!=)")
+
+
+def ps_eq_split(cmd):
+    if "=" not in cmd or "$" not in cmd:
+        return None
+    out = PS_ASSIGN_EQ.sub("\\1\n", cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2259,8 +2273,9 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
     for rx, plain in [(r, p) for p in (False, True) for r in (PS_LAUNCH, PS_LAUNCH_AMP, PS_LAUNCH_NS, PS_LAUNCH_AMP_NS)] \
             if tool == "PowerShell" and launch else ():
         cmd3 = ps_launcher(cmd, rx, plain, PS_LAUNCH_OTHER)
-        for f in (other_sh, distro_run) if cmd3 is not None else ():
-            cmd4 = f(cmd3)
+        # Kèm bản xuống dòng sau `=` của phép gán (`$r = & '…\fish.exe' -c …`, ps_eq_split).
+        for f, base in [(f, b) for b in (cmd3, cmd3 and ps_eq_split(cmd3)) for f in (other_sh, distro_run)] if cmd3 else ():
+            cmd4 = f(base) if base is not None else None
             for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
                 if c is not None and c not in done3:
                     done3.add(c)
@@ -2268,8 +2283,17 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
     # Launcher qua biến tới shell khác hay launcher distro (`$k = '…\ksh.exe'; & $k -c …`, 2.8): ps_launcher_var với
     # PS_LAUNCH_OTHER viết lại `& $k` thành tên trần, rồi đọc bản other_sh, distro_run của nó (kèm bản bỏ nháy quanh cờ).
     cmd3 = ps_launcher_var(cmd, PS_LAUNCH_OTHER) if tool == "PowerShell" and launch else None
-    for f in (other_sh, distro_run) if cmd3 is not None else ():
-        cmd4 = f(cmd3)
+    for f, base in [(f, b) for b in (cmd3, cmd3 and ps_eq_split(cmd3)) for f in (other_sh, distro_run)] if cmd3 else ():
+        cmd4 = f(base) if base is not None else None
+        for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
+            if c is not None and c not in done3:
+                done3.add(c)
+                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Shell khác hay launcher distro ở vế phải phép gán PowerShell (`$r = ksh -c …`, ps_eq_split, 2.8): đọc thêm bản other_sh,
+    # distro_run, other_sh_win của bản xuống dòng sau `=` (kèm bản bỏ nháy quanh cờ).
+    eq = ps_eq_split(cmd) if tool == "PowerShell" and launch else None
+    for f in (other_sh, distro_run, other_sh_win) if eq is not None else ():
+        cmd4 = f(eq)
         for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
             if c is not None and c not in done3:
                 done3.add(c)
