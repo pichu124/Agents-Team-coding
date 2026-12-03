@@ -2323,6 +2323,23 @@ for what, unit in (("'a'", "'a'"), ("a'b'", "a'b'"), ("\"a\"'b'", "\"a\"'b'")):
            lambda k, unit=unit: ";" + unit * 200000 * k + "(")
 linear("quoted_cmd với delimiter heredoc nháy một phần dài", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
        lambda k: "'x' <<" + "a'b'" * 200000 * k + "(")
+# 2.8: launcher qua biến tới shell khác hay launcher distro (`$k = 'C:\x\ksh.exe'; & $k -c …`): PowerShell chạy ksh, thân xoá src;
+# mọi bản trả [] (chỉ PS_LAUNCH_SH được đọc qua biến).
+for cmd in ("$k = 'C:\\x\\ksh.exe'; & $k -c 'rm -rf src'", '$f = "C:\\tools\\fish.exe"; & $f -c "rm -rf src"',
+            "$u = 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\ubuntu.exe'; & $u run 'rm -rf src'",
+            "$script:k = 'C:\\x\\mksh.exe'; & $k -c 'rm -rf src'", "$k = 'C:\\x\\ksh.exe'; & $k '-c' 'rm -rf src'",
+            "$k = 'C:\\x\\ksh.exe'; . $k -c 'rm -rf src'", "$K = 'C:\\x\\ksh.exe'; &$k -c 'rm -rf src'",
+            "$d = 'C:\\x\\debian.exe'; & $d -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"launcher qua biến tới shell khác: xoá src: {cmd!r}: {got!r}")
+for cmd in ("$k = 'C:\\x\\ksh.exe'; & $k -c 'rm -rf /tmp/x'", "$k = 'C:\\x\\ksh.exe'; & $k -c 'ls src'",
+            "$k = 'C:\\x\\notepad.exe'; & $k -c 'rm -rf src'", "Write-Host '$k = C:\\x\\ksh.exe'; Get-Item $k",
+            "$k = 'C:\\x\\ksh.exe'; Get-Content $k"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" not in got, f"launcher qua biến tới shell khác: thân vô hại hay không gọi: {cmd!r}: {got!r}")
+linear("ps_launcher_var tới shell khác trên nhiều lần gọi",
+       lambda c: a.ps_launcher_var(c, a.PS_LAUNCH_OTHER) if "shells" in a.ps_launcher_var.__code__.co_varnames else None,
+       lambda k: "$k = 'C:\\x\\ksh.exe'; " + "& $k -c x; " * 8000 * k)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
