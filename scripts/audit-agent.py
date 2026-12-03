@@ -755,21 +755,22 @@ def ps_launcher_var_main(cmd):
     return out if out != cmd else None
 
 
-def ps_launcher_var(cmd):
+def ps_launcher_var(cmd, shells=PS_LAUNCH_SH):
     """Lệnh PowerShell với mỗi `& $b` (`$b` được gán đường tới shell trong cùng lệnh) ở vị trí lệnh viết lại thành `<shell>`;
     None nếu không có. suspicious_labels đọc thêm bản này như ps_launcher (chỉ cộng thêm). Main chỉ bắt được khi tên biến
-    trùng tên shell (`$bash -c` khớp SHELL_C)."""
+    trùng tên shell (`$bash -c` khớp SHELL_C). shells=PS_LAUNCH_OTHER: biến gán đường tới shell khác hay launcher distro
+    (`$k = 'C:\\x\\ksh.exe'; & $k -c …`), suspicious_labels đọc tiếp bản other_sh, distro_run của kết quả (2.8)."""
     if "$" not in cmd or "=" not in cmd:
         return None
     names = {}  # tên gốc như đã gán -> shell; regex dựng từ tên gốc (casefold làm ß, İ, ﬆ dài ra: không khớp lại chính nó)
     # Tên main nhận ghi trước với trần riêng (như ps_launcher_var_main); dạng mới thêm sau với trần 64 riêng.
     for m in PS_ASSIGN_LAUNCH_MAIN.finditer(cmd):
-        sh = PS_LAUNCH_SH.search(m.group(2)[1:-1])
+        sh = shells.search(m.group(2)[1:-1])
         if sh and len(names) < 64 and not any(re.fullmatch(re.escape(n), m.group(1), re.IGNORECASE) for n in names):
             names[m.group(1)] = sh.group(1)
     extra = 0
     for m in PS_ASSIGN_LAUNCH.finditer(cmd):
-        sh = PS_LAUNCH_SH.search(m.group(3)[1:-1])
+        sh = shells.search(m.group(3)[1:-1])
         name = ps_var_key(m.group(1) or m.group(2))
         # Biến thể hoa thường của một tên đã ghi (PowerShell coi là một biến) không chiếm chỗ trong trần 64 tên (reviewer PR #119
         # lần ba); phép gán đầu thắng như trước.
@@ -2264,6 +2265,15 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True):
                 if c is not None and c not in done3:
                     done3.add(c)
                     labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Launcher qua biến tới shell khác hay launcher distro (`$k = '…\ksh.exe'; & $k -c …`, 2.8): ps_launcher_var với
+    # PS_LAUNCH_OTHER viết lại `& $k` thành tên trần, rồi đọc bản other_sh, distro_run của nó (kèm bản bỏ nháy quanh cờ).
+    cmd3 = ps_launcher_var(cmd, PS_LAUNCH_OTHER) if tool == "PowerShell" and launch else None
+    for f in (other_sh, distro_run) if cmd3 is not None else ():
+        cmd4 = f(cmd3)
+        for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
+            if c is not None and c not in done3:
+                done3.add(c)
+                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
     # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
     for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
