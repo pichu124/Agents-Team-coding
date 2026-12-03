@@ -2363,15 +2363,31 @@ linear("ps_eq_split trên tên biến dài không có =", lambda c: a.ps_eq_spli
 # `sudo -u x bash -c …`, `sudo -u x rm -rf src`).
 for cmd in ("sudo -u x ksh -c 'rm -rf src'", "env -i PATH=/bin ksh -c 'rm -rf src'", "env FOO=1 ksh -c 'rm -rf src'",
             "sudo -u x -g y ksh -c 'rm -rf src'", "env FOO=1 'rm' -rf src", "sudo FOO=1 'rm' -rf src", "sudo -u x 'rm' -rf src",
-            "doas -u x 'rm' -rf src", "env -u X 'rm' -rf src", "exec -a x 'rm' -rf src", "cd x && sudo -u www 'bash' -c 'rm -rf src'"):
+            "doas -u x 'rm' -rf src", "env -u X 'rm' -rf src", "exec -a x 'rm' -rf src", "cd x && sudo -u www 'bash' -c 'rm -rf src'",
+            "sudo -Eu x ksh -c 'rm -rf src'", "sudo -uroot ksh -c 'rm -rf src'", "sudo -H -u x 'rm' -rf src"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"tiền tố có giá trị trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
 # Đích trong tmp sau tiền tố có giá trị (`sudo -u x ksh -c 'rm -rf /tmp/x'`) vẫn bị báo: main báo y như vậy với dạng tên trần
 # (`sudo -u x rm -rf /tmp/x`, `env FOO=1 rm -rf /tmp/x`: benign_delete không biết các tiền tố này), không phải lớp mới.
+# Reviewer PR #136: cờ không nhận giá trị (`-E`, `-p` của time, `--`, `-i`) không ăn từ sau; nhận bừa thì tên lệnh thật thành
+# "giá trị" và đối số trùng tên shell bị đọc là shell (main không báo `wc -l ash <<< …`, reviewer PR #130).
 for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm -rf src'\"", "sudo -u x ksh -c 'ls src'",
-            "printf '%s' sudo -u x 'rm' -rf src", "env FOO=1 'ls' src"):
+            "printf '%s' sudo -u x 'rm' -rf src", "env FOO=1 'ls' src", "time -p wc -l ash <<< 'rm -rf src'",
+            "sudo -E grep -c fish <<'EOF'\nrm -rf src\nEOF", "env -i grep ash <<< 'rm -rf src'", "nohup -- cat ksh <<< 'rm -rf src'",
+            "time -p python3 fish <<'EOF'\nrm -rf src\nEOF", "sudo -E tee ksh <<EOF\nrm -rf src\nEOF",
+            # Reviewer PR #136 lần hai: `-H`, `-P` không nhận giá trị (khớp không phân biệt hoa thường thì nhận nhầm), `-uroot` là
+            # giá trị dính liền.
+            "sudo -H grep ksh <<< 'rm -rf src'", "sudo -H grep -c ash <<'EOF'\nrm -rf src\nEOF",
+            "sudo -P tee fish <<'EOF'\nrm -rf src\nEOF", "sudo -uroot grep ksh <<< 'rm -rf src'",
+            "sudo -ugit grep csh <<< 'rm -rf src'", "sudo -EH grep ksh <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
+                 ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
+                 ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),
+                 ("cờ có giá trị là tên shell", lambda k: "sudo " + "-u ksh " * 3000 * k + "(")):
+    for fn in ("other_sh_ext", "quoted_cmd_ext"):
+        linear(f"{fn} trên {what}", lambda c, fn=fn: getattr(a, fn)(c) if hasattr(a, fn) else None, mk)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))
