@@ -603,13 +603,13 @@ _PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
-def _pfx(names, valopt, assign):
+def _pfx(names, valopt, assign, pos=""):
     if valopt:
         item = (r"(?:(?-i:" + valopt + r")" + _PFX_VAL + r"|(?!(?-i:" + valopt + r")[ \t])" + _PFX_OPT)
     else:
         item = r"(?:" + _PFX_OPT
     item += (r"|" + _PFX_ASSIGN if assign else "") + r")"
-    return r"(?:" + names + r")[ \t]+(?:" + item + r"[ \t]+){0,6}"
+    return r"(?:" + names + r")[ \t]+(?:" + item + r"[ \t]+){0,6}" + (r"(?:" + pos + r")[ \t]+" if pos else "")
 
 
 _PREFIX_EXT = (r"(?:(?:" + "|".join((
@@ -618,7 +618,18 @@ _PREFIX_EXT = (r"(?:(?:" + "|".join((
     _pfx("doas", r"-[nsL]*u", False),
     _pfx("env", r"-[i0v]*[uC]|--(?:unset|chdir)", True),
     _pfx("exec", r"-[cl]*a", False),
-    _pfx("command|nohup|time|busybox", "", False))) + r")){0,4}")
+    _pfx("command|nohup|time|busybox", "", False),
+    # Lệnh bọc chạy lệnh sau nó (2.8): cờ có giá trị như trên; timeout, chrt, taskset còn một đối số bắt buộc trước lệnh (thời
+    # lượng, độ ưu tiên, mặt nạ CPU), chỉ nhận dạng số để tên lệnh thật không thành đối số đó (`timeout ksh -c …` không chạy gì).
+    _pfx("nice", r"-n|--adjustment", False),
+    _pfx("timeout", r"-[v]*[sk]|--(?:signal|kill-after)", False, r"(?:\d+(?:\.\d*)?|\.\d+)[smhd]?"),
+    _pfx("stdbuf", r"-[ioe]|--(?:input|output|error)", False),
+    _pfx("ionice", r"-t?[cn]|--(?:class|classdata)", False),
+    _pfx("setsid", "", False),
+    _pfx("chrt", r"-[TPD]|--sched-(?:runtime|period|deadline)", False, r"\d+"),
+    _pfx("taskset", "", False, r"0[xX][\da-fA-F]+|[\da-fA-F][\da-fA-F,-]*"),
+    _pfx("xargs", r"-[0prtx]*[adEILnPs]|--(?:arg-file|delimiter|max-lines|max-args|max-procs|max-chars|process-slot-var)",
+         False))) + r")){0,4}")
 assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)
 QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)

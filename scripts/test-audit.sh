@@ -2452,7 +2452,11 @@ if hasattr(a, "other_sh_more"):
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),
-                 ("cờ có giá trị là tên shell", lambda k: "sudo " + "-u ksh " * 3000 * k + "(")):
+                 ("cờ có giá trị là tên shell", lambda k: "sudo " + "-u ksh " * 3000 * k + "("),
+                 ("timeout lặp không thời lượng", lambda k: "; timeout -s x " * 3000 * k + "("),
+                 ("timeout cờ rồi số lặp", lambda k: "timeout " + "-k 5 " * 3000 * k + "10 ("),
+                 ("taskset mặt nạ dài", lambda k: "taskset " + "0,1-" * 5000 * k + " ("),
+                 ("xargs cờ có giá trị lặp", lambda k: "xargs " + "-n 1 " * 3000 * k + "(")):
     for fn in ("other_sh_ext", "quoted_cmd_ext"):
         linear(f"{fn} trên {what}", lambda c, fn=fn: getattr(a, fn)(c) if hasattr(a, fn) else None, mk)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
