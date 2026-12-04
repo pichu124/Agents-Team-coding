@@ -2390,6 +2390,20 @@ for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm
             "env -u '' grep ksh <<< 'rm -rf src'", "sudo -u '' echo 'rm' -rf src", "sudo -p -u grep ksh <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+# 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
+# chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
+for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
+                  ("osh -c 'rm -rf src'", "Bash"), ("ysh -c 'rm -rf src'", "Bash"), ("xonsh -c 'rm -rf src'", "Bash"),
+                  ("elvish -c 'rm -rf src'", "Bash"), ("nu -c 'rm -rf src'", "Bash"), ("fish --command 'rm -rf src'", "Bash"),
+                  ("fish --command='rm -rf src'", "Bash"), ("/usr/bin/ksh93 -c 'rm -rf src'", "Bash"),
+                  ("sudo ksh93 -c 'rm -rf src'", "Bash"), ("ksh93 -c 'rm -rf src'", "PowerShell"),
+                  ("cd x && rksh93 -c 'rm -rf src'", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" in got, f"tên shell khác thêm hay fish --command: xoá src: {cmd!r} ({tool}): {got!r}")
+for cmd in ("ksh93 -c 'rm -rf /tmp/x'", "nu -c 'ls src'", "echo nu -c 'rm -rf src'", "git commit -m 'nu -c rm -rf src'",
+            "man ksh93", "fish --command 'rm -rf /tmp/x'", "apt install xonsh elvish"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"tên shell khác thêm: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),
