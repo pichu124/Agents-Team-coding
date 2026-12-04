@@ -542,6 +542,23 @@ def other_sh(cmd):
     return out if out != cmd else None
 
 
+# Tên shell khác ngoài danh sách của OTHER_SH (2.8): ksh93, rksh(93), lksh, osh, ysh, xonsh, elvish, nu chạy thân `-c` (`rm -rf
+# src` hợp lệ ở mọi shell này), cùng `fish --command …`/`--command=…` (dạng dài của -c). Cùng tiền tố và vị trí lệnh như OTHER_SH;
+# other_sh_more viết lại thành bash (và `--command` thành `-c`), đọc cạnh other_sh của main: chỉ cộng nhãn.
+_OTHER_SH_NAMES = r"(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)"
+assert _OTHER_SH_NAMES in OTHER_SH.pattern
+OTHER_SH_MORE = re.compile(OTHER_SH.pattern.replace(_OTHER_SH_NAMES, r"(?:ksh93|rksh93|rksh|lksh|osh|ysh|xonsh|elvish|nu)"),
+                           re.IGNORECASE)
+FISH_LONG_C = re.compile(OTHER_SH.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)?(?=[ \t])", r"fish(?:\.exe)?[ \t]+--command(?:=|[ \t]+)"),
+                         re.IGNORECASE)
+assert FISH_LONG_C.pattern != OTHER_SH.pattern
+
+
+def other_sh_more(cmd):
+    out = FISH_LONG_C.sub(r"\1bash -c ", OTHER_SH_MORE.sub(r"\1bash", cmd))
+    return out if out != cmd else None
+
+
 # OTHER_SH với đường kiểu Windows (`C:\tools\ksh.exe -c …`, ở PowerShell) và `\ksh` (bash bỏ qua alias, vẫn chạy ksh): đường
 # nhận cả `\` và `:` như DISTRO_RUN. Đọc cạnh other_sh của main, không thay (2.8).
 OTHER_SH_WIN = re.compile(OTHER_SH.pattern.replace(r"(?:[\w.~/-]*/)?)", r"(?:[\w.~/\\:-]*[\\/])?)"), re.IGNORECASE)
@@ -2351,7 +2368,7 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
     # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
-    for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
+    for f in (other_sh, distro_run, other_sh_win, quoted_cmd, other_sh_more) if launch else ():
         # PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp; gọi phải qua `&`, ps_launcher đọc).
         if f is quoted_cmd and tool == "PowerShell":
             continue
