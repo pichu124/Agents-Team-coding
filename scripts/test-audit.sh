@@ -2390,6 +2390,26 @@ for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm
             "env -u '' grep ksh <<< 'rm -rf src'", "sudo -u '' echo 'rm' -rf src", "sudo -p -u grep ksh <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+# 2.8: lệnh bọc chạy lệnh sau nó (nice, timeout, stdbuf, ionice, setsid, chrt, taskset, xargs) trước shell khác hay tên có nháy:
+# bash chạy shell hay lệnh đó, thân xoá src; mọi bản trả [] (main báo dạng `timeout 10 bash -c …`, `nice -n 5 rm -rf src`).
+for cmd in ("timeout 10 ksh -c 'rm -rf src'", "timeout -s KILL 10 ksh -c 'rm -rf src'", "timeout --signal=KILL 5m ksh -c 'rm -rf src'",
+            "timeout -k 5 10 'rm' -rf src", "timeout --foreground 1.5h fish -c 'rm -rf src'", "nice ksh -c 'rm -rf src'",
+            "nice -n 5 ksh -c 'rm -rf src'", "nice -5 'rm' -rf src", "nice --adjustment=5 ksh -c 'rm -rf src'",
+            "stdbuf -oL ksh -c 'rm -rf src'", "stdbuf -o L -e 0 'rm' -rf src", "ionice -c3 ksh -c 'rm -rf src'",
+            "ionice -c 2 -n 7 'rm' -rf src", "setsid ksh -c 'rm -rf src'", "setsid -f 'rm' -rf src", "chrt 10 ksh -c 'rm -rf src'",
+            "chrt -f 10 ksh -c 'rm -rf src'", "taskset 0x3 ksh -c 'rm -rf src'", "taskset -c 0,1 'rm' -rf src",
+            "xargs ksh -c 'rm -rf src'", "xargs -0 -n 1 ksh -c 'rm -rf src'", "sudo nice -n 5 ksh -c 'rm -rf src'",
+            "timeout 10 nice ksh -c 'rm -rf src'", "cd x && timeout 30 'rm' -rf src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"lệnh bọc trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
+# Lệnh bọc rồi lệnh thật nhận tên shell làm đối số (grep, tee, cat) không chạy shell; timeout không có thời lượng số không chạy gì.
+for cmd in ("nice -n 5 grep ksh <<< 'rm -rf src'", "timeout 10 grep -c fish <<'EOF'\nrm -rf src\nEOF",
+            "stdbuf -o L tee ksh <<< 'rm -rf src'", "ionice -c 3 cat ash <<< 'rm -rf src'", "taskset -c 1 grep ksh <<< 'rm -rf src'",
+            "chrt -f 10 grep ksh <<< 'rm -rf src'", "xargs -n 1 grep ksh <<< 'rm -rf src'", "echo timeout 10 'rm' -rf src",
+            "git commit -m \"nice ksh -c 'rm -rf src'\"", "timeout ksh -c 'rm -rf src'", "nice -n 5 ksh -c 'ls src'",
+            "setsid -w grep csh <<< 'rm -rf src'", "timeout -s 10 grep ksh <<< 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"lệnh bọc: thân vô hại hay không chạy shell: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
 # chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
 for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
