@@ -2368,7 +2368,7 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
     # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
-    for f in (other_sh, distro_run, other_sh_win, quoted_cmd, other_sh_more) if launch else ():
+    for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
         # PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp; gọi phải qua `&`, ps_launcher đọc).
         if f is quoted_cmd and tool == "PowerShell":
             continue
@@ -2388,6 +2388,13 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
             if c and c not in done3:
                 done3.add(c)
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Tên shell khác ngoài OTHER_SH và `fish --command` (other_sh_more, 2.8): đọc một lần ở tầng đầu, đủ mọi bước đọc (launch=True,
+    # không ext). Đặt vào vòng launch=True ở trên thì mỗi bản viết lại lại chạy cả vòng, số lần đọc nhân theo mọi thứ tự áp các
+    # hàm (lệnh trộn 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây; reviewer PR #137).
+    c = other_sh_more(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     return labels
 
 
