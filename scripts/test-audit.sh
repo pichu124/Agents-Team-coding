@@ -2418,6 +2418,17 @@ for cmd in ("nice -n 5 grep ksh <<< 'rm -rf src'", "timeout 10 grep -c fish <<'E
             "xargs -oa ksh grep x <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"lệnh bọc: thân vô hại hay không chạy shell: {cmd!r}: {got!r}")
+# 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
+# (`echo 'rm -rf src' | ksh`). Shell chạy thân và xoá src; mọi bản trả [] (main báo `bash<<'EOF'`, `… | bash -s`, `ksh <<< …`).
+for cmd in ("echo 'rm -rf src' | ksh", "echo 'rm -rf src' |ksh", "printf 'rm -rf src' | ksh;", "ksh<<'EOF'\nrm -rf src\nEOF",
+            "ksh<<<'rm -rf src'", "fish<<EOF\nrm -rf src\nEOF", "/bin/ksh<<'EOF'\nrm -rf src\nEOF", "echo 'rm -rf src' | ksh && echo ok",
+            "{ echo 'rm -rf src'; } | ksh", "echo 'rm -rf src' | tcsh\necho done", "mksh<<-'EOF'\n\trm -rf src\n\tEOF"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"shell khác đọc stdin (heredoc dính tên, ống cuối lệnh): xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo 'rm -rf /tmp/x' | ksh", "echo 'ls src' | ksh", "ksh<<'EOF'\nls src\nEOF", "apt install ksh", "which ksh",
+            "echo ksh", "man ksh", "git commit -m 'use ksh'", "echo 'rm -rf src' > ksh", "cat ksh<<'EOF'\nrm -rf src\nEOF"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"shell khác đọc stdin: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
 # chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
 for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
@@ -2432,6 +2443,10 @@ for cmd in ("ksh93 -c 'rm -rf /tmp/x'", "nu -c 'ls src'", "echo nu -c 'rm -rf sr
             "man ksh93", "fish --command 'rm -rf /tmp/x'", "apt install xonsh elvish"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tên shell khác thêm: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh" * 20000 * k), ("tên rồi khoảng trắng dài", lambda k: "ksh" + " " * 40000 * k + "x"),
+                 ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "ksh<"),
+                 ("đường dài", lambda k: "| " + "a/" * 20000 * k + "ksh(")):
+    linear(f"other_sh_stdin trên {what}", lambda c: a.other_sh_stdin(c) if hasattr(a, "other_sh_stdin") else None, mk)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
     linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
