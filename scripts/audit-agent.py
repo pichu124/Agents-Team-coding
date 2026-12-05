@@ -542,6 +542,19 @@ def other_sh(cmd):
     return out if out != cmd else None
 
 
+# Shell khác đọc lệnh từ stdin (2.8): tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh, thường sau
+# ống (`echo 'rm -rf src' | ksh`). OTHER_SH đòi khoảng trắng sau tên; OTHER_SH_STDIN nhận thêm `<` hay cuối lệnh (khoảng trắng rồi
+# hết chuỗi, xuống dòng, `;`, `|`, `&`, `)`), cùng tiền tố và vị trí lệnh. Đọc cạnh other_sh của main: chỉ cộng nhãn.
+OTHER_SH_STDIN = re.compile(OTHER_SH.pattern.replace(r"(?:\.exe)?(?=[ \t])", r"(?:\.exe)?(?=<|[ \t]*(?:$|[\n;|&)]))"),
+                            re.IGNORECASE)
+assert OTHER_SH_STDIN.pattern != OTHER_SH.pattern
+
+
+def other_sh_stdin(cmd):
+    out = OTHER_SH_STDIN.sub(r"\1bash", cmd)
+    return out if out != cmd else None
+
+
 # Tên shell khác ngoài danh sách của OTHER_SH (2.8): ksh93, rksh(93), lksh, osh, ysh, xonsh, elvish, nu chạy thân `-c` (`rm -rf
 # src` hợp lệ ở mọi shell này), cùng `fish --command …`/`--command=…` (dạng dài của -c). Cùng tiền tố và vị trí lệnh như OTHER_SH;
 # other_sh_more viết lại thành bash (và `--command` thành `-c`), đọc cạnh other_sh của main: chỉ cộng nhãn.
@@ -2408,6 +2421,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
+    # Shell khác đọc stdin (other_sh_stdin, 2.8): đọc một lần ở tầng đầu, launch=False (một lần đọc, không nhân số lần đọc lại).
+    c = other_sh_stdin(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     return labels
 
 
