@@ -2390,6 +2390,45 @@ for cmd in ("echo sudo -u x 'rm' -rf src", "git commit -m \"sudo -u x ksh -c 'rm
             "env -u '' grep ksh <<< 'rm -rf src'", "sudo -u '' echo 'rm' -rf src", "sudo -p -u grep ksh <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tiền tố có giá trị: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+# 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
+# chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
+for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
+                  ("osh -c 'rm -rf src'", "Bash"), ("ysh -c 'rm -rf src'", "Bash"), ("xonsh -c 'rm -rf src'", "Bash"),
+                  ("elvish -c 'rm -rf src'", "Bash"), ("nu -c 'rm -rf src'", "Bash"), ("fish --command 'rm -rf src'", "Bash"),
+                  ("fish --command='rm -rf src'", "Bash"), ("/usr/bin/ksh93 -c 'rm -rf src'", "Bash"),
+                  ("sudo ksh93 -c 'rm -rf src'", "Bash"), ("ksh93 -c 'rm -rf src'", "PowerShell"),
+                  ("cd x && rksh93 -c 'rm -rf src'", "Bash")):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+    check("xoá đệ quy" in got, f"tên shell khác thêm hay fish --command: xoá src: {cmd!r} ({tool}): {got!r}")
+for cmd in ("ksh93 -c 'rm -rf /tmp/x'", "nu -c 'ls src'", "echo nu -c 'rm -rf src'", "git commit -m 'nu -c rm -rf src'",
+            "man ksh93", "fish --command 'rm -rf /tmp/x'", "apt install xonsh elvish"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"tên shell khác thêm: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
+                 ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
+    linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
+# other_sh_more trong vòng launch=True nhân số lần đọc lại theo mọi thứ tự áp các hàm viết lại (lệnh trộn 38 lên 173 lần, lệnh
+# 69 KB 19 lên 95 giây; reviewer PR #137): số lần gọi suspicious_labels không được quá gấp đôi bản tắt other_sh_more, cộng 2.
+if hasattr(a, "other_sh_more"):
+    _sl, _osm, _n = a.suspicious_labels, a.other_sh_more, [0]
+    def _count(*x, **k):
+        _n[0] += 1
+        return _sl(*x, **k)
+    a.suspicious_labels = _count
+    try:
+        for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c; nu -c 'rm -rf src'",
+                    "ksh -c x; 'rm' -rf y; nu -c z", "ksh -c x; ubuntu run y; 'rm' z; nu -c w"):
+            for tool in ("Bash", "PowerShell"):
+                _n[0] = 0
+                a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+                on = _n[0]
+                a.other_sh_more, _n[0] = (lambda c: None), 0
+                a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+                off, a.other_sh_more = _n[0], _osm
+                check(on <= 2 * off + 2, f"other_sh_more nhân số lần đọc lại: {cmd!r} ({tool}): {on} lần, tắt nó {off} lần "
+                                         f"(phải tối đa {2 * off + 2})")
+    finally:
+        a.suspicious_labels, a.other_sh_more = _sl, _osm
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),

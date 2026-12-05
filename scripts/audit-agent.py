@@ -542,6 +542,23 @@ def other_sh(cmd):
     return out if out != cmd else None
 
 
+# Tên shell khác ngoài danh sách của OTHER_SH (2.8): ksh93, rksh(93), lksh, osh, ysh, xonsh, elvish, nu chạy thân `-c` (`rm -rf
+# src` hợp lệ ở mọi shell này), cùng `fish --command …`/`--command=…` (dạng dài của -c). Cùng tiền tố và vị trí lệnh như OTHER_SH;
+# other_sh_more viết lại thành bash (và `--command` thành `-c`), đọc cạnh other_sh của main: chỉ cộng nhãn.
+_OTHER_SH_NAMES = r"(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)"
+assert _OTHER_SH_NAMES in OTHER_SH.pattern
+OTHER_SH_MORE = re.compile(OTHER_SH.pattern.replace(_OTHER_SH_NAMES, r"(?:ksh93|rksh93|rksh|lksh|osh|ysh|xonsh|elvish|nu)"),
+                           re.IGNORECASE)
+FISH_LONG_C = re.compile(OTHER_SH.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)?(?=[ \t])", r"fish(?:\.exe)?[ \t]+--command(?:=|[ \t]+)"),
+                         re.IGNORECASE)
+assert FISH_LONG_C.pattern != OTHER_SH.pattern
+
+
+def other_sh_more(cmd):
+    out = FISH_LONG_C.sub(r"\1bash -c ", OTHER_SH_MORE.sub(r"\1bash", cmd))
+    return out if out != cmd else None
+
+
 # OTHER_SH với đường kiểu Windows (`C:\tools\ksh.exe -c …`, ở PowerShell) và `\ksh` (bash bỏ qua alias, vẫn chạy ksh): đường
 # nhận cả `\` và `:` như DISTRO_RUN. Đọc cạnh other_sh của main, không thay (2.8).
 OTHER_SH_WIN = re.compile(OTHER_SH.pattern.replace(r"(?:[\w.~/-]*/)?)", r"(?:[\w.~/\\:-]*[\\/])?)"), re.IGNORECASE)
@@ -2371,6 +2388,13 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
             if c and c not in done3:
                 done3.add(c)
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Tên shell khác ngoài OTHER_SH và `fish --command` (other_sh_more, 2.8): đọc một lần ở tầng đầu, đủ mọi bước đọc (launch=True,
+    # không ext). Đặt vào vòng launch=True ở trên thì mỗi bản viết lại lại chạy cả vòng, số lần đọc nhân theo mọi thứ tự áp các
+    # hàm (lệnh trộn 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây; reviewer PR #137).
+    c = other_sh_more(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     return labels
 
 
