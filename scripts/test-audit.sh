@@ -2429,6 +2429,22 @@ for cmd in ("echo 'rm -rf /tmp/x' | ksh", "echo 'ls src' | ksh", "ksh<<'EOF'\nls
             "echo ksh", "man ksh", "git commit -m 'use ksh'", "echo 'rm -rf src' > ksh", "cat ksh<<'EOF'\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"shell khác đọc stdin: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+# 2.8: ống vào shell theo đường hay qua lệnh tiền tố (`| /bin/bash`, `| /usr/bin/env bash`, `| sudo -u x bash`, `| nice ksh`):
+# shell vẫn đọc thân từ stdin và xoá src; PIPE_SHELL của main chỉ nhận tên trần (qua phép gán, env), mọi bản trả [].
+for cmd in ("echo 'rm -rf src' | /bin/bash", "echo 'rm -rf src' | /usr/bin/env bash", "echo 'rm -rf src' | sudo bash",
+            "echo 'rm -rf src' | sudo -u x bash", "echo 'rm -rf src' | nice -n 5 bash", "echo 'rm -rf src' | /bin/sh",
+            "cat <<'EOF' | /bin/bash\nrm -rf src\nEOF", "echo 'rm -rf src' | command bash", "echo 'rm -rf src' | exec bash",
+            "echo 'rm -rf src' | time bash", "echo 'rm -rf src' | /bin/ksh", "echo 'rm -rf src' | sudo ksh",
+            "echo 'rm -rf src' | KSH=1 ksh", "echo 'rm -rf src' | /usr/bin/zsh -s", "echo 'rm -rf src' |& /bin/bash",
+            "printf 'rm -rf src\\n' | sudo /bin/bash -s", "cat <<'EOF' | sudo -E bash\nrm -rf src\nEOF",
+            "echo 'rm -rf src' | /usr/bin/env -i ksh"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"ống vào shell theo đường hay qua tiền tố: xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "echo 'rm -rf src' | sudo grep bash",
+            "echo 'rm -rf src' | tee /bin/bash", "echo 'rm -rf src' | /bin/shellcheck -", "echo 'rm -rf src' | timeout bash",
+            "echo 'rm -rf src' | /usr/bin/bashbug", "echo 'rm -rf src' > /bin/bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"ống vào shell theo đường: thân vô hại hay lệnh sau ống không phải shell: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
 # chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
 for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
@@ -2447,6 +2463,11 @@ for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh" * 20000 * k), 
                  ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "ksh<"),
                  ("đường dài", lambda k: "| " + "a/" * 20000 * k + "ksh(")):
     linear(f"other_sh_stdin trên {what}", lambda c: a.other_sh_stdin(c) if hasattr(a, "other_sh_stdin") else None, mk)
+for what, mk in (("nhiều ống tên trần", lambda k: "| bash" * 20000 * k), ("ống rồi đường dài", lambda k: "| " + "a/" * 20000 * k + "bash("),
+                 ("ống rồi tiền tố lặp", lambda k: "| sudo -x " + "nice -n 5 " * 3000 * k + "bash("),
+                 ("ống rồi phép gán lặp", lambda k: "| " + "X=1 " * 20000 * k + "bash("),
+                 ("nhiều ống đường dài", lambda k: ("| /usr/bin/" + "a" * 50 + " ") * 2000 * k)):
+    linear(f"pipe_sh_path trên {what}", lambda c: a.pipe_sh_path(c) if hasattr(a, "pipe_sh_path") else None, mk)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
     linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
