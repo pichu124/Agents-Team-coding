@@ -658,7 +658,7 @@ def other_sh_ext(cmd):
 
 # Ống vào shell theo đường hay qua lệnh tiền tố (2.8): `| /bin/bash`, `| /usr/bin/env bash`, `| sudo -u x bash`, `| nice -n 5 ksh`
 # vẫn cho shell đọc thân từ stdin, mà PIPE_SHELL (và HS_PIPE_SHELL của heredoc) chỉ nhận tên trần sau ống, qua phép gán và env.
-# pipe_sh_path viết lại cả đoạn sau `|` (không `||`) thành `bash` trần, và `|&` (stdout lẫn stderr vào ống: shell vẫn đọc thân
+# pipe_sh_path viết lại cả đoạn sau `|` (không `||`, không `>|` của noclobber) thành `bash` trần, và `|&` (stdout lẫn stderr vào ống: shell vẫn đọc thân
 # từ stdin, mọi bản trả [] kể cả `|& bash`) thành `|`: phép gán, tiền tố mở rộng (_PREFIX_EXT trừ xargs, tên
 # tiền tố được theo đường như `/usr/bin/env`), đường của shell, tên shell (bốn tên của PIPE_SHELL và các shell khác) rồi khoảng trắng,
 # `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
@@ -666,12 +666,19 @@ def other_sh_ext(cmd):
 # Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
 assert _PREFIX_ITEMS[-1].startswith(r"(?:xargs)")
 _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join(_PREFIX_ITEMS[:-1]) + r")){0,4}"
-PIPE_SH_PATH = re.compile(r"(?<!\|)\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
+PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
                           r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + r")(?:\.exe)?(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
 
 
+# Tiền tố không chạy lệnh sau nó (reviewer): `command -v`/`-V` chỉ in đường; sudo `-l` (liệt kê), `-e` (sudoedit), `-V`, `-v`, `-K`
+# và dạng dài tương ứng. Đoạn khớp chứa một trong số đó thì giữ nguyên.
+_PIPE_NO_RUN = re.compile(r"(?:^|[ \t/])(?:command[ \t]+(?:-\S*[ \t]+)*-[^\s-]*[vV]"
+                          r"|sudo[ \t]+(?:\S+[ \t]+)*?(?:-[A-Za-z]*[lVvKe][A-Za-z]*"
+                          r"|--(?:list|edit|version|validate|remove-timestamp)))(?=[ \t])")
+
+
 def pipe_sh_path(cmd):
-    out = PIPE_SH_PATH.sub(r"|\1bash", cmd)
+    out = PIPE_SH_PATH.sub(lambda m: m.group(0) if _PIPE_NO_RUN.search(m.group(0)) else "|" + m.group(1) + "bash", cmd)
     return out if out != cmd else None
 
 
