@@ -662,8 +662,8 @@ _PREFIX_ITEMS = (
 # alice …`, `runuser alice -c …`), từ sau cờ là tên người dùng chứ không phải lệnh (2.8).
     _pfx("flock", r"-[sxneuoFhV]*[wEc]|--(?:timeout|wait|conflict-exit-code|command)", False,
          r"[^\s;|&({'\"<>-][^\s;|&({'\"<>]*"),
-    _pfx("strace", r"-[cdfFhiqrtTvVwxyzZCDkn]*[abeEIoOpPsSuUX]"
-                   r"|--(?:output|attach|user|env|string-limit|columns|summary-sort-by|trace-path)", False),
+    _pfx("strace", r"-[cdfFhiqrtTvVwxyzZCDknAY]*[abeEIoOpPsSuUX]"
+                   r"|--(?:output|attach|user|env|string-limit|columns|summary-sort-by|trace-path|argv0)", False),
     _pfx("ltrace", r"-[bcCfhiLrStTV]*[aAeElnopsuxDFw]|--(?:output|library)", False),
     _pfx("unbuffer", "", False),
     _pfx("runuser", r"-[mpf]*[gGw]|--(?:group|supp-group|whitelist-environment)", False,
