@@ -572,6 +572,20 @@ def other_sh_more(cmd):
     return out if out != cmd else None
 
 
+# Tên shell thêm đọc lệnh từ stdin (2.8): ksh93, rksh(93), lksh, osh, ysh, xonsh chạy thân từ stdin khi stdin không phải terminal,
+# như ksh. Tên dính heredoc hay here-string (`ksh93<<'EOF'`, `lksh<<<'…'`) hay đứng cuối lệnh (`; xonsh`): OTHER_SH_STDIN với các
+# tên này, viết lại thành bash. Không có nu, elvish (chưa rõ chúng chạy stdin không cờ). Ống vào các tên này qua đường hay tiền tố
+# do pipe_sh_path đọc. Đọc cạnh bản gốc: chỉ cộng nhãn.
+_MORE_STDIN_NAMES = r"(?:ksh93|rksh93|rksh|lksh|osh|ysh|xonsh)"
+OTHER_SH_MORE_STDIN = re.compile(OTHER_SH_STDIN.pattern.replace(_OTHER_SH_NAMES, _MORE_STDIN_NAMES), re.IGNORECASE)
+assert OTHER_SH_MORE_STDIN.pattern != OTHER_SH_STDIN.pattern
+
+
+def other_sh_more_stdin(cmd):
+    out = OTHER_SH_MORE_STDIN.sub(r"\1bash", cmd)
+    return out if out != cmd else None
+
+
 # OTHER_SH với đường kiểu Windows (`C:\tools\ksh.exe -c …`, ở PowerShell) và `\ksh` (bash bỏ qua alias, vẫn chạy ksh): đường
 # nhận cả `\` và `:` như DISTRO_RUN. Đọc cạnh other_sh của main, không thay (2.8).
 OTHER_SH_WIN = re.compile(OTHER_SH.pattern.replace(r"(?:[\w.~/-]*/)?)", r"(?:[\w.~/\\:-]*[\\/])?)"), re.IGNORECASE)
@@ -677,7 +691,8 @@ _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
     *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False),
     *_PREFIX_ITEMS[5:-1])) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
-                          r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + r")(?:\.exe)?(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
+                          r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + "|" + _MORE_STDIN_NAMES[3:-1] + r")(?:\.exe)?"
+                          r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
 
 
 def pipe_sh_path(cmd):
@@ -2458,6 +2473,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Ống vào shell theo đường hay qua tiền tố (pipe_sh_path, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
     c = pipe_sh_path(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Tên shell thêm đọc stdin (other_sh_more_stdin, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
+    c = other_sh_more_stdin(cmd) if launch and ext else None
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
