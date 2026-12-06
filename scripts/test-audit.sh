@@ -2418,6 +2418,21 @@ for cmd in ("nice -n 5 grep ksh <<< 'rm -rf src'", "timeout 10 grep -c fish <<'E
             "xargs -oa ksh grep x <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"lệnh bọc: thân vô hại hay không chạy shell: {cmd!r}: {got!r}")
+# 2.8: lệnh bọc khác chạy lệnh sau nó: flock (một đối số file khoá trước lệnh), strace, ltrace, unbuffer, runuser -u; mọi bản
+# trả [] với shell khác hay tên lệnh có nháy (main báo `flock /tmp/l bash -c …`, `strace rm -rf src`).
+for cmd in ("flock /tmp/l ksh -c 'rm -rf src'", "flock -n -w 5 /tmp/l 'rm' -rf src", "strace -f -o /tmp/t ksh -c 'rm -rf src'",
+            "strace -e trace=file 'rm' -rf src", "ltrace ksh -c 'rm -rf src'", "unbuffer ksh -c 'rm -rf src'", "unbuffer -p 'rm' -rf src",
+            "runuser -u app ksh -c 'rm -rf src'", "runuser -u app -- 'rm' -rf src", "echo 'rm -rf src' | flock /tmp/l bash",
+            "echo 'rm -rf src' | strace -f bash", "sudo flock /tmp/l ksh -c 'rm -rf src'", "echo 'rm -rf src' | runuser -u app ksh"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"lệnh bọc khác trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
+# flock nuốt đúng một đối số file khoá, strace -o/-e, runuser -u nuốt giá trị: tên shell sau đó là đối số của lệnh thật. unbuffer
+# không -p không chuyển stdin của ống cho lệnh (lệnh đọc pty).
+for cmd in ("flock /tmp/l grep ksh <<< 'rm -rf src'", "strace -o ksh grep x <<< 'rm -rf src'", "runuser -u ksh grep x <<< 'rm -rf src'",
+            "unbuffer grep ksh <<< 'rm -rf src'", "echo 'rm -rf src' | unbuffer bash", "strace ksh -c 'ls src'",
+            "flock -w 5 ksh grep x <<< 'rm -rf src'", "echo flock /tmp/l 'rm' -rf src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"lệnh bọc khác: thân vô hại hay tên shell là đối số: {cmd!r}: {got!r}")
 # 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
 # (`echo 'rm -rf src' | ksh`). Shell chạy thân và xoá src; mọi bản trả [] (main báo `bash<<'EOF'`, `… | bash -s`, `ksh <<< …`).
 for cmd in ("echo 'rm -rf src' | ksh", "echo 'rm -rf src' |ksh", "printf 'rm -rf src' | ksh;", "ksh<<'EOF'\nrm -rf src\nEOF",
