@@ -2437,7 +2437,7 @@ for cmd in ("echo 'rm -rf src' | /bin/bash", "echo 'rm -rf src' | /usr/bin/env b
             "echo 'rm -rf src' | time bash", "echo 'rm -rf src' | /bin/ksh", "echo 'rm -rf src' | sudo ksh",
             "echo 'rm -rf src' | KSH=1 ksh", "echo 'rm -rf src' | /usr/bin/zsh -s", "echo 'rm -rf src' |& /bin/bash",
             "printf 'rm -rf src\\n' | sudo /bin/bash -s", "cat <<'EOF' | sudo -E bash\nrm -rf src\nEOF",
-            "echo 'rm -rf src' | /usr/bin/env -i ksh"):
+            "echo 'rm -rf src' | /usr/bin/env -i ksh", "echo 'rm -rf src' |& bash", "cat <<'EOF' |& bash\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"ống vào shell theo đường hay qua tiền tố: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "echo 'rm -rf src' | sudo grep bash",
