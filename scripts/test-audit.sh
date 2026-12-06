@@ -2424,7 +2424,9 @@ for cmd in ("flock /tmp/l ksh -c 'rm -rf src'", "flock -n -w 5 /tmp/l 'rm' -rf s
             "strace -e trace=file 'rm' -rf src", "ltrace ksh -c 'rm -rf src'", "unbuffer ksh -c 'rm -rf src'", "unbuffer -p 'rm' -rf src",
             "runuser -u app ksh -c 'rm -rf src'", "runuser -u app -- 'rm' -rf src", "echo 'rm -rf src' | flock /tmp/l bash",
             "echo 'rm -rf src' | strace -f bash", "sudo flock /tmp/l ksh -c 'rm -rf src'", "echo 'rm -rf src' | runuser -u app ksh",
-            "strace -fAo /tmp/t ksh -c 'rm -rf src'"):
+            "strace -fAo /tmp/t ksh -c 'rm -rf src'", "strace --trace open ksh -c 'rm -rf src'",
+            "strace --detach-on execve ksh -c 'rm -rf src'", "strace --inject open:error=ENOENT ksh -c 'rm -rf src'",
+            "strace --decode-pids comm 'rm' -rf src", "strace --daemonize ksh -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"lệnh bọc khác trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
 # flock nuốt đúng một đối số file khoá, strace -o/-e, runuser -u nuốt giá trị: tên shell sau đó là đối số của lệnh thật. unbuffer
@@ -2434,7 +2436,10 @@ for cmd in ("flock /tmp/l grep ksh <<< 'rm -rf src'", "strace -o ksh grep x <<< 
             "flock -w 5 ksh grep x <<< 'rm -rf src'", "echo flock /tmp/l 'rm' -rf src", "runuser -l ksh grep x <<< 'rm -rf src'",
             "echo 'rm -rf src' | runuser -l strace fish",
             # Reviewer: `-A` (--output-append-mode), `-Y` của strace không nhận giá trị, `-Ao ksh` là file ra; `--argv0` nhận giá trị.
-            "strace -Ao ksh grep x <<< 'rm -rf src'", "strace -Yo ksh grep x <<< 'rm -rf src'", "strace --argv0 ksh grep x <<< 'rm -rf src'"):
+            "strace -Ao ksh grep x <<< 'rm -rf src'", "strace -Yo ksh grep x <<< 'rm -rf src'", "strace --argv0 ksh grep x <<< 'rm -rf src'",
+            # Reviewer: cờ dài bắt buộc có giá trị của strace (đối chiếu strace 6.8: `--X` không giá trị báo "requires an argument").
+            "strace --trace ksh grep x <<< 'rm -rf src'", "strace --kvm ksh grep x <<< 'rm -rf src'",
+            "strace --detach-on ksh grep x <<< 'rm -rf src'", "strace --signal ksh grep x <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"lệnh bọc khác: thân vô hại hay tên shell là đối số: {cmd!r}: {got!r}")
 # 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
