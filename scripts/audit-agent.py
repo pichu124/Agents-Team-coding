@@ -616,11 +616,11 @@ _PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
-def _pfx(names, valopt, assign, pos=""):
+def _pfx(names, valopt, assign, pos="", opt=_PFX_OPT):
     if valopt:
-        item = (r"(?:(?-i:" + valopt + r")" + _PFX_VAL + r"|(?!(?-i:" + valopt + r")[ \t])" + _PFX_OPT)
+        item = (r"(?:(?-i:" + valopt + r")" + _PFX_VAL + r"|(?!(?-i:" + valopt + r")[ \t])" + opt)
     else:
-        item = r"(?:" + _PFX_OPT
+        item = r"(?:" + opt
     item += (r"|" + _PFX_ASSIGN if assign else "") + r")"
     return r"(?:" + names + r")[ \t]+(?:" + item + r"[ \t]+){0,6}" + (r"(?:" + pos + r")[ \t]+" if pos else "")
 
@@ -664,21 +664,24 @@ def other_sh_ext(cmd):
 # `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
 # Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
 # Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
+# sudo và command chỉ nhận cờ có chạy lệnh (reviewer): `command -v`/`-V` chỉ in đường, sudo `-l` (liệt kê), `-e` (sudoedit), `-V`,
+# `-v`, `-K`, `-h` và dạng dài tương ứng không chạy lệnh sau nó. Cờ sudo có giá trị nhận cả giá trị dính liền (`-upostgres`), cờ
+# dài khác nhận `=giá trị`. Phân biệt hoa thường (`-E` chạy, `-e` không).
+assert _PREFIX_ITEMS[0].startswith(r"(?:sudo)") and _PREFIX_ITEMS[4].startswith(r"(?:command|nohup|time|busybox)")
 assert _PREFIX_ITEMS[-1].startswith(r"(?:xargs)")
-_PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join(_PREFIX_ITEMS[:-1]) + r")){0,4}"
+_SUDO_VALOPT = r"-[AbBEHiknNPSs]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from|command-timeout|login-class)"
+_PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
+    _pfx("sudo", _SUDO_VALOPT, True, opt=r"(?-i:-[AbBEHiknNPSs]+|-[AbBEHiknNPSs]*[ugCDprtTRc][^\s;|&({]+"
+                                         r"|--(?!(?:list|edit|version|validate|remove-timestamp|reset-timestamp|help|host)\b)"
+                                         r"[\w-]+(?:=[^\s;|&({]*)?)"),
+    *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+)"), _pfx("nohup|time|busybox", "", False),
+    *_PREFIX_ITEMS[5:-1])) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
                           r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + r")(?:\.exe)?(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
 
 
-# Tiền tố không chạy lệnh sau nó (reviewer): `command -v`/`-V` chỉ in đường; sudo `-l` (liệt kê), `-e` (sudoedit), `-V`, `-v`, `-K`
-# và dạng dài tương ứng. Đoạn khớp chứa một trong số đó thì giữ nguyên.
-_PIPE_NO_RUN = re.compile(r"(?:^|[ \t/])(?:command[ \t]+(?:-\S*[ \t]+)*-[^\s-]*[vV]"
-                          r"|sudo[ \t]+(?:\S+[ \t]+)*?(?:-[A-Za-z]*[lVvKe][A-Za-z]*"
-                          r"|--(?:list|edit|version|validate|remove-timestamp)))(?=[ \t])")
-
-
 def pipe_sh_path(cmd):
-    out = PIPE_SH_PATH.sub(lambda m: m.group(0) if _PIPE_NO_RUN.search(m.group(0)) else "|" + m.group(1) + "bash", cmd)
+    out = PIPE_SH_PATH.sub(r"|\1bash", cmd)
     return out if out != cmd else None
 
 
