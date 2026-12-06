@@ -2429,6 +2429,39 @@ for cmd in ("echo 'rm -rf /tmp/x' | ksh", "echo 'ls src' | ksh", "ksh<<'EOF'\nls
             "echo ksh", "man ksh", "git commit -m 'use ksh'", "echo 'rm -rf src' > ksh", "cat ksh<<'EOF'\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"shell khác đọc stdin: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+# 2.8: ống vào shell theo đường hay qua lệnh tiền tố (`| /bin/bash`, `| /usr/bin/env bash`, `| sudo -u x bash`, `| nice ksh`):
+# shell vẫn đọc thân từ stdin và xoá src; PIPE_SHELL của main chỉ nhận tên trần (qua phép gán, env), mọi bản trả [].
+for cmd in ("echo 'rm -rf src' | /bin/bash", "echo 'rm -rf src' | /usr/bin/env bash", "echo 'rm -rf src' | sudo bash",
+            "echo 'rm -rf src' | sudo -u x bash", "echo 'rm -rf src' | nice -n 5 bash", "echo 'rm -rf src' | /bin/sh",
+            "cat <<'EOF' | /bin/bash\nrm -rf src\nEOF", "echo 'rm -rf src' | command bash", "echo 'rm -rf src' | exec bash",
+            "echo 'rm -rf src' | time bash", "echo 'rm -rf src' | /bin/ksh", "echo 'rm -rf src' | sudo ksh",
+            "echo 'rm -rf src' | KSH=1 ksh", "echo 'rm -rf src' | /usr/bin/zsh -s", "echo 'rm -rf src' |& /bin/bash",
+            "printf 'rm -rf src\\n' | sudo /bin/bash -s", "cat <<'EOF' | sudo -E bash\nrm -rf src\nEOF",
+            "echo 'rm -rf src' | /usr/bin/env -i ksh", "echo 'rm -rf src' |& bash", "cat <<'EOF' |& bash\nrm -rf src\nEOF",
+            # Reviewer: giá trị dính cờ có chữ l/e/v (`-upostgres`) và cờ của tiền tố sau sudo (`env -v`, `stdbuf -eL`) vẫn chạy shell.
+            "echo 'rm -rf src' | sudo -upostgres bash", "echo 'rm -rf src' | sudo env -v bash", "echo 'rm -rf src' | sudo stdbuf -eL bash",
+            "echo 'rm -rf src' | sudo -E timeout -v 10 bash", "echo 'rm -rf src' | sudo -u x env -v bash",
+            "echo 'rm -rf src' | sudo --preserve-env bash", "echo 'rm -rf src' | sudo --user=dev -k bash",
+            # Reviewer: `--` kết thúc cờ của sudo và command; `--reset-timestamp` (dạng dài của `-k`) vẫn chạy lệnh; `--chroot x`.
+            "echo 'rm -rf src' | sudo -- bash", "echo 'rm -rf src' | sudo -u x -k -E -- /bin/bash -s", "echo 'rm -rf src' | command -- bash",
+            "echo 'rm -rf src' | command -p -- bash", "echo 'rm -rf src' | sudo --reset-timestamp bash",
+            "echo 'rm -rf src' | sudo --chroot /x bash"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"ống vào shell theo đường hay qua tiền tố: xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "echo 'rm -rf src' | sudo grep bash",
+            "echo 'rm -rf src' | tee /bin/bash", "echo 'rm -rf src' | /bin/shellcheck -", "echo 'rm -rf src' | timeout bash",
+            "echo 'rm -rf src' | /usr/bin/bashbug", "echo 'rm -rf src' > /bin/bash", "echo 'rm -rf src' | xargs bash",
+            "echo 'rm -r src' |& xargs /bin/ksh", "{ echo 'rm -r src'; } | xargs -0 sudo /bin/bash",
+            # Reviewer (PR ống vào shell theo đường): `>|` là redirect noclobber, không phải ống; `command -v`, `sudo -l`/`-e`/`-V`/`-K`
+            # không chạy lệnh sau nó.
+            "echo 'rm -rf src' >| /bin/sh", "echo 'rm -rf src' >|sudo bash", "echo 'rm -rf src' | command -v bash",
+            "echo 'rm -rf src' | command -V /bin/ksh", "echo 'rm -rf src' | sudo -l bash", "echo 'rm -rf src' | sudo -nl /bin/bash",
+            "echo 'rm -rf src' | sudo -e /bin/sh", "echo 'rm -rf src' | sudo --list bash", "echo 'rm -rf src' | sudo -K bash",
+            "echo 'rm -rf src' |command -v bash", "echo 'rm -rf src' |sudo -l bash", "echo 'rm -rf src' |&sudo -l bash",
+            "echo 'rm -rf src' | command -vp bash", "echo 'rm -rf src' | sudo -u x -l bash", "echo 'rm -rf src' | sudo --other-user=x bash",
+            "echo 'rm -rf src' | sudo -- -l bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"ống vào shell theo đường: thân vô hại hay lệnh sau ống không phải shell: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
 # chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
 for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
@@ -2447,6 +2480,13 @@ for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh" * 20000 * k), 
                  ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "ksh<"),
                  ("đường dài", lambda k: "| " + "a/" * 20000 * k + "ksh(")):
     linear(f"other_sh_stdin trên {what}", lambda c: a.other_sh_stdin(c) if hasattr(a, "other_sh_stdin") else None, mk)
+for what, mk in (("nhiều ống tên trần", lambda k: "| bash" * 20000 * k), ("ống rồi đường dài", lambda k: "| " + "a/" * 20000 * k + "bash("),
+                 ("ống rồi tiền tố lặp", lambda k: "| sudo -x " + "nice -n 5 " * 3000 * k + "bash("),
+                 ("ống rồi phép gán lặp", lambda k: "| " + "X=1 " * 20000 * k + "bash("),
+                 ("nhiều ống đường dài", lambda k: ("| /usr/bin/" + "a" * 50 + " ") * 2000 * k),
+                 ("sudo giá trị dài", lambda k: "| sudo -u " + "a" * 40000 * k + " -E " + "b" * 40000 * k + " bash"),
+                 ("nhiều ống sudo", lambda k: "| sudo -u x -E command -p bash " * 3000 * k)):
+    linear(f"pipe_sh_path trên {what}", lambda c: a.pipe_sh_path(c) if hasattr(a, "pipe_sh_path") else None, mk)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
     linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
