@@ -2437,7 +2437,11 @@ for cmd in ("echo 'rm -rf src' | /bin/bash", "echo 'rm -rf src' | /usr/bin/env b
             "echo 'rm -rf src' | time bash", "echo 'rm -rf src' | /bin/ksh", "echo 'rm -rf src' | sudo ksh",
             "echo 'rm -rf src' | KSH=1 ksh", "echo 'rm -rf src' | /usr/bin/zsh -s", "echo 'rm -rf src' |& /bin/bash",
             "printf 'rm -rf src\\n' | sudo /bin/bash -s", "cat <<'EOF' | sudo -E bash\nrm -rf src\nEOF",
-            "echo 'rm -rf src' | /usr/bin/env -i ksh", "echo 'rm -rf src' |& bash", "cat <<'EOF' |& bash\nrm -rf src\nEOF"):
+            "echo 'rm -rf src' | /usr/bin/env -i ksh", "echo 'rm -rf src' |& bash", "cat <<'EOF' |& bash\nrm -rf src\nEOF",
+            # Reviewer: giá trị dính cờ có chữ l/e/v (`-upostgres`) và cờ của tiền tố sau sudo (`env -v`, `stdbuf -eL`) vẫn chạy shell.
+            "echo 'rm -rf src' | sudo -upostgres bash", "echo 'rm -rf src' | sudo env -v bash", "echo 'rm -rf src' | sudo stdbuf -eL bash",
+            "echo 'rm -rf src' | sudo -E timeout -v 10 bash", "echo 'rm -rf src' | sudo -u x env -v bash",
+            "echo 'rm -rf src' | sudo --preserve-env bash", "echo 'rm -rf src' | sudo --user=dev -k bash"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"ống vào shell theo đường hay qua tiền tố: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "echo 'rm -rf src' | sudo grep bash",
@@ -2448,7 +2452,9 @@ for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "ec
             # không chạy lệnh sau nó.
             "echo 'rm -rf src' >| /bin/sh", "echo 'rm -rf src' >|sudo bash", "echo 'rm -rf src' | command -v bash",
             "echo 'rm -rf src' | command -V /bin/ksh", "echo 'rm -rf src' | sudo -l bash", "echo 'rm -rf src' | sudo -nl /bin/bash",
-            "echo 'rm -rf src' | sudo -e /bin/sh", "echo 'rm -rf src' | sudo --list bash", "echo 'rm -rf src' | sudo -K bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
+            "echo 'rm -rf src' | sudo -e /bin/sh", "echo 'rm -rf src' | sudo --list bash", "echo 'rm -rf src' | sudo -K bash",
+            "echo 'rm -rf src' |command -v bash", "echo 'rm -rf src' |sudo -l bash", "echo 'rm -rf src' |&sudo -l bash",
+            "echo 'rm -rf src' | command -vp bash", "echo 'rm -rf src' | sudo -u x -l bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"ống vào shell theo đường: thân vô hại hay lệnh sau ống không phải shell: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
