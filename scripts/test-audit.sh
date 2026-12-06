@@ -2443,7 +2443,12 @@ for cmd in ("echo 'rm -rf src' | /bin/bash", "echo 'rm -rf src' | /usr/bin/env b
 for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "echo 'rm -rf src' | sudo grep bash",
             "echo 'rm -rf src' | tee /bin/bash", "echo 'rm -rf src' | /bin/shellcheck -", "echo 'rm -rf src' | timeout bash",
             "echo 'rm -rf src' | /usr/bin/bashbug", "echo 'rm -rf src' > /bin/bash", "echo 'rm -rf src' | xargs bash",
-            "echo 'rm -r src' |& xargs /bin/ksh", "{ echo 'rm -r src'; } | xargs -0 sudo /bin/bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
+            "echo 'rm -r src' |& xargs /bin/ksh", "{ echo 'rm -r src'; } | xargs -0 sudo /bin/bash",
+            # Reviewer (PR ống vào shell theo đường): `>|` là redirect noclobber, không phải ống; `command -v`, `sudo -l`/`-e`/`-V`/`-K`
+            # không chạy lệnh sau nó.
+            "echo 'rm -rf src' >| /bin/sh", "echo 'rm -rf src' >|sudo bash", "echo 'rm -rf src' | command -v bash",
+            "echo 'rm -rf src' | command -V /bin/ksh", "echo 'rm -rf src' | sudo -l bash", "echo 'rm -rf src' | sudo -nl /bin/bash",
+            "echo 'rm -rf src' | sudo -e /bin/sh", "echo 'rm -rf src' | sudo --list bash", "echo 'rm -rf src' | sudo -K bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"ống vào shell theo đường: thân vô hại hay lệnh sau ống không phải shell: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
