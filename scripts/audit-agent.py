@@ -657,13 +657,17 @@ _PREFIX_ITEMS = (
     _pfx("setsid", "", False),
     _pfx("chrt", r"-[TPD]|--sched-(?:runtime|period|deadline)", False, r"\d+"),
     _pfx("taskset", "", False, r"0[xX][\da-fA-F]+|[\da-fA-F][\da-fA-F,-]*"),
-    # flock: một đối số file khoá bắt buộc trước lệnh (không mở bằng `-`); strace, ltrace: cờ có giá trị (-o file, -e biểu thức,
+    # flock: một đối số file khoá bắt buộc trước lệnh (không mở bằng `-`); strace (cờ dài bắt buộc có giá trị đối chiếu strace 6.8:
+    # `strace --X` không giá trị báo "requires an argument"; cờ chỉ có giá trị tuỳ chọn như --daemonize không ăn từ sau), ltrace: cờ có
+    # giá trị (-o file, -e biểu thức,
     # -p, -u…); unbuffer; runuser chỉ khi có `-u user` (đứng cuối các cờ, có thể kèm `--`): không có -u là kiểu su (`runuser -l
 # alice …`, `runuser alice -c …`), từ sau cờ là tên người dùng chứ không phải lệnh (2.8).
     _pfx("flock", r"-[sxneuoFhV]*[wEc]|--(?:timeout|wait|conflict-exit-code|command)", False,
          r"[^\s;|&({'\"<>-][^\s;|&({'\"<>]*"),
     _pfx("strace", r"-[cdfFhiqrtTvVwxyzZCDknAY]*[abeEIoOpPsSuUX]"
-                   r"|--(?:output|attach|user|env|string-limit|columns|summary-sort-by|trace-path|argv0)", False),
+                   r"|--(?:abbrev|argv0|attach|columns|const-print-style|decode-pids|detach-on|env|fault|inject|interruptible|kvm"
+                   r"|output|raw|read|signals?|stack-trace-frame-limit|status|string-limit|summary-columns|summary-sort-by"
+                   r"|summary-syscall-overhead|syscall-limit|trace|trace-fds|trace-path|user|verbose|write)", False),
     _pfx("ltrace", r"-[bcCfhiLrStTV]*[aAeElnopsuxDFw]|--(?:output|library)", False),
     _pfx("unbuffer", "", False),
     _pfx("runuser", r"-[mpf]*[gGw]|--(?:group|supp-group|whitelist-environment)", False,
