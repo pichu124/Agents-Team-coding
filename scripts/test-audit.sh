@@ -2462,6 +2462,17 @@ for cmd in ("echo 'rm -rf /tmp/x' | /bin/bash", "echo 'ls src' | sudo bash", "ec
             "echo 'rm -rf src' | sudo -- -l bash", "cat <<'EOF' | sudo tee /bin/sh\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"ống vào shell theo đường: thân vô hại hay lệnh sau ống không phải shell: {cmd!r}: {got!r}")
+# 2.8: ống hay heredoc vào tên shell của other_sh_more đọc thân từ stdin (ksh93, rksh, lksh, osh, ysh, xonsh): main chỉ báo khi
+# có khoảng trắng sau tên (`| ksh93 -s`), mọi bản trả [] với `| ksh93`, `xonsh<<'EOF'`, `| /bin/ksh93`, `| sudo osh`.
+for cmd in ("echo 'rm -rf src' | ksh93", "echo 'rm -rf src' | /bin/ksh93", "ksh93<<'EOF'\nrm -rf src\nEOF",
+            "xonsh<<'EOF'\nrm -rf src\nEOF", "echo 'rm -rf src' | sudo osh", "lksh<<<'rm -rf src'", "echo 'rm -rf src' | rksh",
+            "echo 'rm -rf src' | ysh;", "cat <<'EOF' | rksh93\nrm -rf src\nEOF", "echo 'rm -rf src' |& xonsh"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"ống hay heredoc vào tên shell thêm: xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo 'rm -rf /tmp/x' | ksh93", "apt install ksh93 xonsh", "which xonsh", "echo 'rm -rf src' > xonsh",
+            "cat ksh93<<'EOF'\nrm -rf src\nEOF", "echo 'ls src' | osh", "echo 'rm -rf src' | xargs ksh93", "man rksh"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"tên shell thêm đọc stdin: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 # 2.8: tên shell khác ngoài danh sách của OTHER_SH (ksh93, rksh, lksh, osh, ysh, xonsh, elvish, nu) và `fish --command`: shell đó
 # chạy thân và xoá src (`rm -rf src` hợp lệ ở mọi shell này); mọi bản trả [].
 for cmd, tool in (("ksh93 -c 'rm -rf src'", "Bash"), ("rksh -c 'rm -rf src'", "Bash"), ("lksh -c 'rm -rf src'", "Bash"),
@@ -2487,6 +2498,9 @@ for what, mk in (("nhiều ống tên trần", lambda k: "| bash" * 20000 * k), 
                  ("sudo giá trị dài", lambda k: "| sudo -u " + "a" * 40000 * k + " -E " + "b" * 40000 * k + " bash"),
                  ("nhiều ống sudo", lambda k: "| sudo -u x -E command -p bash " * 3000 * k)):
     linear(f"pipe_sh_path trên {what}", lambda c: a.pipe_sh_path(c) if hasattr(a, "pipe_sh_path") else None, mk)
+for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh93" * 20000 * k), ("tên rồi khoảng trắng dài", lambda k: "xonsh" + " " * 40000 * k + "x"),
+                 ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "osh -x " * 3000 * k + "osh<")):
+    linear(f"other_sh_more_stdin trên {what}", lambda c: a.other_sh_more_stdin(c) if hasattr(a, "other_sh_more_stdin") else None, mk)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
     linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
