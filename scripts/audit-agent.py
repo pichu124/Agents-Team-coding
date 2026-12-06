@@ -657,6 +657,17 @@ _PREFIX_ITEMS = (
     _pfx("setsid", "", False),
     _pfx("chrt", r"-[TPD]|--sched-(?:runtime|period|deadline)", False, r"\d+"),
     _pfx("taskset", "", False, r"0[xX][\da-fA-F]+|[\da-fA-F][\da-fA-F,-]*"),
+    # flock: một đối số file khoá bắt buộc trước lệnh (không mở bằng `-`); strace, ltrace: cờ có giá trị (-o file, -e biểu thức,
+    # -p, -u…); unbuffer; runuser chỉ khi có `-u user` (đứng cuối các cờ, có thể kèm `--`): không có -u là kiểu su (`runuser -l
+# alice …`, `runuser alice -c …`), từ sau cờ là tên người dùng chứ không phải lệnh (2.8).
+    _pfx("flock", r"-[sxneuoFhV]*[wEc]|--(?:timeout|wait|conflict-exit-code|command)", False,
+         r"[^\s;|&({'\"<>-][^\s;|&({'\"<>]*"),
+    _pfx("strace", r"-[cdfFhiqrtTvVwxyzZCDkn]*[abeEIoOpPsSuUX]"
+                   r"|--(?:output|attach|user|env|string-limit|columns|summary-sort-by|trace-path)", False),
+    _pfx("ltrace", r"-[bcCfhiLrStTV]*[aAeElnopsuxDFw]|--(?:output|library)", False),
+    _pfx("unbuffer", "", False),
+    _pfx("runuser", r"-[mpf]*[gGw]|--(?:group|supp-group|whitelist-environment)", False,
+         r"(?-i:-[mpf]*u|--user)[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*(?:[ \t]+--)?"),
     _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)",
          False))
 _PREFIX_EXT = r"(?:(?:" + "|".join(_PREFIX_ITEMS) + r")){0,4}"
@@ -677,6 +688,8 @@ def other_sh_ext(cmd):
 # tiền tố được theo đường như `/usr/bin/env`), đường của shell, tên shell (bốn tên của PIPE_SHELL và các shell khác) rồi khoảng trắng,
 # `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
 # Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
+# Không có unbuffer: không có -p thì lệnh đọc pty chứ không đọc ống (2.8).
+assert any(x.startswith(r"(?:unbuffer)") for x in _PREFIX_ITEMS)
 # Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
 # sudo và command chỉ nhận cờ có chạy lệnh (reviewer): `command -v`/`-V` chỉ in đường, sudo `-l` (liệt kê), `-e` (sudoedit), `-V`,
 # `-v`, `-K`, `-h`, `-U` và dạng dài tương ứng không chạy lệnh sau nó. Cờ sudo có giá trị nhận cả giá trị dính liền (`-upostgres`),
@@ -689,7 +702,7 @@ _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
                                          r"|--(?:(?!(?:list|edit|version|validate|remove-timestamp|help|host|other-user)\b)"
                                          r"[\w-]+(?:=[^\s;|&({]*)?)?)"),
     *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False),
-    *_PREFIX_ITEMS[5:-1])) + r")){0,4}"
+    *[x for x in _PREFIX_ITEMS[5:-1] if not x.startswith(r"(?:unbuffer)")])) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
                           r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + "|" + _MORE_STDIN_NAMES[3:-1] + r")(?:\.exe)?"
                           r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)

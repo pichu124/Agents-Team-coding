@@ -2430,7 +2430,8 @@ for cmd in ("flock /tmp/l ksh -c 'rm -rf src'", "flock -n -w 5 /tmp/l 'rm' -rf s
 # không -p không chuyển stdin của ống cho lệnh (lệnh đọc pty).
 for cmd in ("flock /tmp/l grep ksh <<< 'rm -rf src'", "strace -o ksh grep x <<< 'rm -rf src'", "runuser -u ksh grep x <<< 'rm -rf src'",
             "unbuffer grep ksh <<< 'rm -rf src'", "echo 'rm -rf src' | unbuffer bash", "strace ksh -c 'ls src'",
-            "flock -w 5 ksh grep x <<< 'rm -rf src'", "echo flock /tmp/l 'rm' -rf src"):
+            "flock -w 5 ksh grep x <<< 'rm -rf src'", "echo flock /tmp/l 'rm' -rf src", "runuser -l ksh grep x <<< 'rm -rf src'",
+            "echo 'rm -rf src' | runuser -l strace fish"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"lệnh bọc khác: thân vô hại hay tên shell là đối số: {cmd!r}: {got!r}")
 # 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
@@ -2519,6 +2520,11 @@ for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh93" * 20000 * k)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
     linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
+for what, mk in (("flock lặp", lambda k: ";" + "flock /tmp/l " * 3000 * k + "ksh("), ("flock file dài", lambda k: ";flock " + "a" * 40000 * k + " ksh("),
+                 ("strace cờ lặp", lambda k: ";strace " + "-o x " * 3000 * k + "ksh("),
+                 ("runuser -u lặp", lambda k: ";" + "runuser -u x " * 3000 * k + "ksh("),
+                 ("runuser user dài", lambda k: ";runuser -u " + "a" * 40000 * k + " ksh(")):
+    linear(f"other_sh_ext (lệnh bọc khác) trên {what}", lambda c: a.other_sh_ext(c) if hasattr(a, "other_sh_ext") else None, mk)
 # other_sh_more trong vòng launch=True nhân số lần đọc lại theo mọi thứ tự áp các hàm viết lại (lệnh trộn 38 lên 173 lần, lệnh
 # 69 KB 19 lên 95 giây; reviewer PR #137): số lần gọi suspicious_labels không được quá gấp đôi bản tắt other_sh_more, cộng 2.
 if hasattr(a, "other_sh_more"):
