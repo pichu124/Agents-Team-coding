@@ -665,16 +665,16 @@ def other_sh_ext(cmd):
 # Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
 # Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
 # sudo và command chỉ nhận cờ có chạy lệnh (reviewer): `command -v`/`-V` chỉ in đường, sudo `-l` (liệt kê), `-e` (sudoedit), `-V`,
-# `-v`, `-K`, `-h` và dạng dài tương ứng không chạy lệnh sau nó. Cờ sudo có giá trị nhận cả giá trị dính liền (`-upostgres`), cờ
-# dài khác nhận `=giá trị`. Phân biệt hoa thường (`-E` chạy, `-e` không).
+# `-v`, `-K`, `-h`, `-U` và dạng dài tương ứng không chạy lệnh sau nó. Cờ sudo có giá trị nhận cả giá trị dính liền (`-upostgres`),
+# cờ dài khác nhận `=giá trị`; `--` (hết cờ) nhận ở cả hai. Phân biệt hoa thường (`-E` chạy, `-e` không).
 assert _PREFIX_ITEMS[0].startswith(r"(?:sudo)") and _PREFIX_ITEMS[4].startswith(r"(?:command|nohup|time|busybox)")
 assert _PREFIX_ITEMS[-1].startswith(r"(?:xargs)")
-_SUDO_VALOPT = r"-[AbBEHiknNPSs]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from|command-timeout|login-class)"
+_SUDO_VALOPT = r"-[AbBEHiknNPSs]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from|command-timeout|login-class|chroot)"
 _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
     _pfx("sudo", _SUDO_VALOPT, True, opt=r"(?-i:-[AbBEHiknNPSs]+|-[AbBEHiknNPSs]*[ugCDprtTRc][^\s;|&({]+"
-                                         r"|--(?!(?:list|edit|version|validate|remove-timestamp|reset-timestamp|help|host)\b)"
-                                         r"[\w-]+(?:=[^\s;|&({]*)?)"),
-    *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+)"), _pfx("nohup|time|busybox", "", False),
+                                         r"|--(?:(?!(?:list|edit|version|validate|remove-timestamp|help|host|other-user)\b)"
+                                         r"[\w-]+(?:=[^\s;|&({]*)?)?)"),
+    *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False),
     *_PREFIX_ITEMS[5:-1])) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
                           r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + r")(?:\.exe)?(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
