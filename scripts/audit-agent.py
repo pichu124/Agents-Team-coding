@@ -625,7 +625,7 @@ def _pfx(names, valopt, assign, pos=""):
     return r"(?:" + names + r")[ \t]+(?:" + item + r"[ \t]+){0,6}" + (r"(?:" + pos + r")[ \t]+" if pos else "")
 
 
-_PREFIX_EXT = (r"(?:(?:" + "|".join((
+_PREFIX_ITEMS = (
     _pfx("sudo", r"-[AbBEHiKklNnPSsVv]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from"
                  r"|command-timeout|login-class)", True),
     _pfx("doas", r"-[nsL]*u", False),
@@ -644,7 +644,8 @@ _PREFIX_EXT = (r"(?:(?:" + "|".join((
     _pfx("chrt", r"-[TPD]|--sched-(?:runtime|period|deadline)", False, r"\d+"),
     _pfx("taskset", "", False, r"0[xX][\da-fA-F]+|[\da-fA-F][\da-fA-F,-]*"),
     _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)",
-         False))) + r")){0,4}")
+         False))
+_PREFIX_EXT = r"(?:(?:" + "|".join(_PREFIX_ITEMS) + r")){0,4}"
 assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)
 QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)
@@ -652,6 +653,25 @@ QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT
 
 def other_sh_ext(cmd):
     out = OTHER_SH_EXT.sub(r"\1bash", cmd)
+    return out if out != cmd else None
+
+
+# Ống vào shell theo đường hay qua lệnh tiền tố (2.8): `| /bin/bash`, `| /usr/bin/env bash`, `| sudo -u x bash`, `| nice -n 5 ksh`
+# vẫn cho shell đọc thân từ stdin, mà PIPE_SHELL (và HS_PIPE_SHELL của heredoc) chỉ nhận tên trần sau ống, qua phép gán và env.
+# pipe_sh_path viết lại cả đoạn sau `|` (không `||`) thành `bash` trần, và `|&` (stdout lẫn stderr vào ống: shell vẫn đọc thân
+# từ stdin, mọi bản trả [] kể cả `|& bash`) thành `|`: phép gán, tiền tố mở rộng (_PREFIX_EXT trừ xargs, tên
+# tiền tố được theo đường như `/usr/bin/env`), đường của shell, tên shell (bốn tên của PIPE_SHELL và các shell khác) rồi khoảng trắng,
+# `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
+# Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
+# Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
+assert _PREFIX_ITEMS[-1].startswith(r"(?:xargs)")
+_PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join(_PREFIX_ITEMS[:-1]) + r")){0,4}"
+PIPE_SH_PATH = re.compile(r"(?<!\|)\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
+                          r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + r")(?:\.exe)?(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
+
+
+def pipe_sh_path(cmd):
+    out = PIPE_SH_PATH.sub(r"|\1bash", cmd)
     return out if out != cmd else None
 
 
@@ -2423,6 +2443,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Shell khác đọc stdin (other_sh_stdin, 2.8): đọc một lần ở tầng đầu, launch=False (một lần đọc, không nhân số lần đọc lại).
     c = other_sh_stdin(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Ống vào shell theo đường hay qua tiền tố (pipe_sh_path, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
+    c = pipe_sh_path(cmd) if launch and ext else None
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
