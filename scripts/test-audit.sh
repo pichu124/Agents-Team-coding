@@ -2294,7 +2294,10 @@ linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh_win(c) if hasa
 for cmd in ("find . -exec ksh -c 'rm -rf src' \\;", "find . -maxdepth 0 -exec 'rm' -rf src \\;", "find . -execdir ksh -c 'rm -rf src' {} +",
             "find . -ok ksh -c 'rm -rf src' \\;", "find . -name x -okdir 'rm' -rf src \\;", "cd x && find . -exec ksh -c 'rm -rf src' \\;",
             "sudo find . -exec ksh -c 'rm -rf src' \\;", "find . -exec ls {} \\; -exec ksh -c 'rm -rf src' \\;",
-            "/usr/bin/find . -exec fish -c 'rm -rf src' \\;"):
+            "/usr/bin/find . -exec fish -c 'rm -rf src' \\;",
+            # Reviewer lần bốn: một match dài chồng lên đoạn trước (`{ sudo -u '…' find` với nháy kéo tới cuối lệnh) không được
+            # che find sau `;` nằm bên trong nó.
+            "find . -name \"{ sudo -u 'x\" ; find . -exec ksh -c \"rm -rf src\" \\; ; echo ' find y'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"find -exec trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
 for cmd in ("find . -exec ksh -c 'ls src' \\;", "find . -exec grep ksh {} +", "echo find . -exec 'rm' -rf src",
