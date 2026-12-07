@@ -717,6 +717,32 @@ def pipe_sh_path(cmd):
     return out if out != cmd else None
 
 
+# Tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ ở vị trí lệnh (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c
+# …`, 2.8): bash bỏ nháy và `\` rồi chạy đúng lệnh đó. Như QUOTED_CMD_EXT (vị trí lệnh, tiền tố có giá trị), từ lệnh nhận thêm
+# `$'…'`, `$"…"` và `\` trước một ký tự tên; mỗi ký tự đầu một nhánh nên tuyến tính. Không đọc escape trong `$'…'` (`$'\x72m'`).
+_QUOTED_TOKEN = r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)"
+assert _QUOTED_TOKEN in QUOTED_CMD_EXT.pattern
+ANSI_CMD = re.compile(QUOTED_CMD_EXT.pattern.replace(
+    _QUOTED_TOKEN, r"((?:[\w.~/-]|\$?'[\w.~/-]*'|\$?\"[\w.~/-]*\"|\\[\w.~/-])+)"), re.IGNORECASE)
+_ANSI_MARK = re.compile(r"\$['\"]|\\[\w.~/-]")
+
+
+def ansi_cmd(cmd):
+    """Bản bỏ `$'…'`, `$"…"`, backslash ở tên lệnh tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn."""
+    if not _ANSI_MARK.search(cmd):
+        return None
+    delims = ({d.replace("'", "").replace('"', "").replace("\\", "") for d in HEREDOC_DELIM.findall(cmd)}
+              | {"".join(g) for g in HEREDOC_DELIM_HEAD.findall(cmd)}) if "<<" in cmd else ()
+
+    def unquote(m):
+        if not _ANSI_MARK.search(m.group(2)):
+            return m.group(0)
+        word = re.sub(r"\$(?=['\"])", "", m.group(2)).replace("'", "").replace('"', "").replace("\\", "")
+        return m.group(0) if word in delims else m.group(1) + word
+    out = ANSI_CMD.sub(unquote, cmd)
+    return out if out != cmd else None
+
+
 def quoted_cmd_ext(cmd):
     return quoted_cmd(cmd, QUOTED_CMD_EXT)
 
@@ -2493,6 +2519,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Tên lệnh nháy ANSI-C hay có `\` (ansi_cmd, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để
+    # `$'ksh' -c …` qua other_sh. Không với PowerShell (`$'…'` không phải nháy ở đó).
+    c = ansi_cmd(cmd) if launch and ext and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tên shell thêm đọc stdin (other_sh_more_stdin, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
     c = other_sh_more_stdin(cmd) if launch and ext else None
     if c and c not in done3:
