@@ -751,9 +751,10 @@ FIND_CMD = re.compile(OTHER_SH_EXT.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)
                                                    r"find((?:[ \t](?:';'|\";\"|[^\n;|&\\]|\\[\s\S])*)?)"), re.IGNORECASE)
 assert FIND_CMD.pattern != OTHER_SH_EXT.pattern
 FIND_EXEC_OP = re.compile(r"[ \t]-(?:exec|execdir|ok|okdir)[ \t]+")
-# Dấu kết thúc của -exec (`\;`, `';'`, `";"`) là đối số của find, không phải của lệnh: thay bằng ` ;` để `rm -rf /tmp/x \;` không
-# thành xoá đường tương đối `;`, và vị từ của find sau nó (`\; -print`, `-o … -prune`) không thành đối số của lệnh (reviewer).
-FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\")(?=[ \t]|$)")
+# Dấu kết thúc của -exec (`\;`, `';'`, `";"`, `+` ngay sau `{}`) là đối số của find, không phải của lệnh: thay bằng ` ;` để
+# `rm -rf /tmp/x \;` không thành xoá đường tương đối `;`, và vị từ của find sau nó (`\; -print`, `{} + -o … -prune`) không thành
+# đối số của lệnh (reviewer).
+FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\"|(?<=\{\}[ \t])\+)(?=[ \t]|$)")
 
 
 def find_exec(cmd):
