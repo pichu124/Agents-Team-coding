@@ -751,15 +751,15 @@ FIND_CMD = re.compile(OTHER_SH_EXT.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)
                                                    r"find((?:[ \t](?:';'|\";\"|[^\n;|&\\]|\\[\s\S])*)?)"), re.IGNORECASE)
 assert FIND_CMD.pattern != OTHER_SH_EXT.pattern
 FIND_EXEC_OP = re.compile(r"[ \t]-(?:exec|execdir|ok|okdir)[ \t]+")
-# Dấu kết thúc của -exec (`\;`, `';'`, `";"`) là đối số của find, không phải của lệnh: bỏ đi để `rm -rf /tmp/x \;` không thành xoá
-# đường tương đối `;`.
+# Dấu kết thúc của -exec (`\;`, `';'`, `";"`) là đối số của find, không phải của lệnh: thay bằng ` ;` để `rm -rf /tmp/x \;` không
+# thành xoá đường tương đối `;`, và vị từ của find sau nó (`\; -print`, `-o … -prune`) không thành đối số của lệnh (reviewer).
 FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\")(?=[ \t]|$)")
 
 
 def find_exec(cmd):
     if "-exec" not in cmd and "-ok" not in cmd:
         return None
-    out = FIND_CMD.sub(lambda m: m.group(1) + "find" + FIND_EXEC_END.sub("", FIND_EXEC_OP.sub(" ; ", m.group(2))), cmd)
+    out = FIND_CMD.sub(lambda m: m.group(1) + "find" + FIND_EXEC_END.sub(" ;", FIND_EXEC_OP.sub(" ; ", m.group(2))), cmd)
     return out if out != cmd else None
 
 

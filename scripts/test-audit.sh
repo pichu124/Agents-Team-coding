@@ -2300,7 +2300,7 @@ for cmd in ("find . -exec ksh -c 'rm -rf src' \\;", "find . -maxdepth 0 -exec 'r
 for cmd in ("find . -exec ksh -c 'ls src' \\;", "find . -exec grep ksh {} +", "echo find . -exec 'rm' -rf src",
             "git commit -m \"find . -exec ksh -c 'rm -rf src'\"", "grep -r -- '-exec ksh' . <<< 'rm -rf src'", "find . -exec 'rm' -rf /tmp/x \\;",
             "locate x -exec ksh -c 'rm -rf src'",
-            # Reviewer: vị từ của find sau dấu kết thúc (`\\; -print`, `-printf`, `-o … -prune`) không phải đối số của lệnh -exec.
+            # Reviewer: vị từ của find sau dấu kết thúc (`\; -print`, `-printf`, `-o … -prune`) không phải đối số của lệnh -exec.
             "find . -name '*.bak' -exec rm {} \\; -print", "find . -exec rm -f {} \\; -printf '%p\\n'",
             "find . -exec rm -v {} \\; -o -type d -prune", "find . -exec 'rm' -rf /tmp/x/{} \\; -print"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
