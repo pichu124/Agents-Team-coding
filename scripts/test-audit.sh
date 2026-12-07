@@ -2289,6 +2289,22 @@ linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh_win(c) 
        lambda k: ";" + "a\\" * 20000 * k)
 linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
        lambda k: "; C:\\x\\y" * 8000 * k)
+# 2.8: lệnh sau `-exec`, `-execdir`, `-ok`, `-okdir` của find chạy như ở vị trí lệnh (`find . -exec ksh -c 'rm -rf src' \;`,
+# `find . -exec 'rm' -rf src \;`); mọi bản trả [] với shell khác hay tên có nháy (main báo `-exec bash -c …`, `-exec rm …`).
+for cmd in ("find . -exec ksh -c 'rm -rf src' \\;", "find . -maxdepth 0 -exec 'rm' -rf src \\;", "find . -execdir ksh -c 'rm -rf src' {} +",
+            "find . -ok ksh -c 'rm -rf src' \\;", "find . -name x -okdir 'rm' -rf src \\;", "cd x && find . -exec ksh -c 'rm -rf src' \\;",
+            "sudo find . -exec ksh -c 'rm -rf src' \\;", "find . -exec ls {} \\; -exec ksh -c 'rm -rf src' \\;",
+            "/usr/bin/find . -exec fish -c 'rm -rf src' \\;"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"find -exec trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
+for cmd in ("find . -exec ksh -c 'ls src' \\;", "find . -exec grep ksh {} +", "echo find . -exec 'rm' -rf src",
+            "git commit -m \"find . -exec ksh -c 'rm -rf src'\"", "grep -r -- '-exec ksh' . <<< 'rm -rf src'", "find . -exec 'rm' -rf /tmp/x \\;",
+            "locate x -exec ksh -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"find -exec: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
+                 ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
+    linear(f"find_exec trên {what}", lambda c: a.find_exec(c) if hasattr(a, "find_exec") else None, mk)
 # 2.8: tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c …`): bash
 # bỏ nháy và `\` rồi chạy đúng lệnh đó; mọi bản trả [] (main báo `'rm'`, `\rm`).
 for cmd in ("$'rm' -rf src", 'r\\m -rf src', '$"rm" -rf src', "r$'m' -rf src", "$'ksh' -c 'rm -rf src'", "$'/bin/rm' -rf src",
