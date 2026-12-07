@@ -762,10 +762,13 @@ FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\"|(?<=\{\}[ \t])\+)(?=[ \t]|$)"
 def find_exec(cmd):
     if "-exec" not in cmd and "-ok" not in cmd:
         return None
+    # search từ cuối đoạn (không finditer): một match bắt đầu trong đoạn trước có thể vượt qua mốc dừng (`{ sudo -u '…' find`
+    # với nháy chứa `;`), finditer bỏ nó rồi tìm tiếp từ cuối nó và lỡ find sau mốc (reviewer). Lookbehind vẫn nhìn trước pos.
     parts, pos = [], 0
-    for m in FIND_CMD.finditer(cmd):
-        if m.start() < pos:
-            continue
+    while True:
+        m = FIND_CMD.search(cmd, pos)
+        if m is None:
+            break
         end = len(cmd)
         for s in FIND_SEG_STOP.finditer(cmd, m.end()):
             if s.group() in "\n;|&":
