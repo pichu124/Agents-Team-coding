@@ -2289,6 +2289,19 @@ linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh_win(c) 
        lambda k: ";" + "a\\" * 20000 * k)
 linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
        lambda k: "; C:\\x\\y" * 8000 * k)
+# 2.8: tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c …`): bash
+# bỏ nháy và `\` rồi chạy đúng lệnh đó; mọi bản trả [] (main báo `'rm'`, `\rm`).
+for cmd in ("$'rm' -rf src", 'r\\m -rf src', '$"rm" -rf src', "r$'m' -rf src", "$'ksh' -c 'rm -rf src'", "$'/bin/rm' -rf src",
+            "cd x && $'rm' -rf src", "sudo $'rm' -rf src", "$'bash' -c 'rm -rf src'", "sudo -u x r\\m -rf src", "/bin/r\\m -rf src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"tên lệnh nháy ANSI-C hay có \\: xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo $'rm' -rf src", "$'rm' -rf /tmp/x", "git commit -m \"$'rm' -rf src\"", "printf '%s\\n' $'rm -rf src'",
+            "echo r\\m -rf src", "$'ls' src", "x=$'rm' -rf src"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"tên lệnh nháy ANSI-C: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+for what, mk in (("nhiều $'a' liền", lambda k: ";" + "$'a'" * 20000 * k + "("), ("nhiều a\\ liền", lambda k: ";" + "a\\" * 20000 * k + "("),
+                 ("nhiều tên ANSI-C", lambda k: "; $'rm' x" * 5000 * k)):
+    linear(f"ansi_cmd trên {what}", lambda c: a.ansi_cmd(c) if hasattr(a, "ansi_cmd") else None, mk)
 # 2.8: tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`): bash bỏ nháy rồi chạy
 # đúng lệnh đó; mọi bản trả [] (guard vẫn hỏi). PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp).
 for cmd in ("'rm' -rf src", '"rm" -rf src', "r'm' -rf src", "'/bin/bash' -c 'rm -rf src'", '"/bin/bash" -c "rm -rf src"',
