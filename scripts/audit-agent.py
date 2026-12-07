@@ -743,6 +743,43 @@ def ansi_cmd(cmd):
     return out if out != cmd else None
 
 
+# Lệnh sau `-exec`, `-execdir`, `-ok`, `-okdir` của find (2.8): find chạy từ kế tiếp như một lệnh (`find . -exec ksh -c 'rm -rf src'
+# \;`, `find . -exec 'rm' -rf src \;`). find_exec tìm find ở vị trí lệnh (như OTHER_SH_EXT: tiền tố có giá trị, theo đường), rồi
+# trong đoạn của nó (tới xuống dòng hay `;|&` không thoát; `\;`, `';'`, `";"` là đối số của find) thay mỗi ` -exec ` bằng ` ; ` để từ sau
+# đứng ở vị trí lệnh. Đoạn dừng ở `;` trong nháy (`-exec ksh -c 'ls; x' \; -exec …` chỉ đọc -exec đầu): chỉ cộng nhãn.
+# Đoạn tìm bằng FIND_SEG_STOP từng mốc một (không bằng `(?:…)*` trong FIND_CMD: re của Python lưu một trạng thái quay lui mỗi
+# vòng lặp, đoạn 80 KB chậm hơn tuyến tính, test linear đỏ).
+FIND_CMD = re.compile(OTHER_SH_EXT.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)?(?=[ \t])", r"find(?=[ \t])"), re.IGNORECASE)
+assert FIND_CMD.pattern != OTHER_SH_EXT.pattern
+FIND_SEG_STOP = re.compile(r"\\[\s\S]|';'|\";\"|[\n;|&]")
+FIND_EXEC_OP = re.compile(r"[ \t]-(?:exec|execdir|ok|okdir)[ \t]+")
+# Dấu kết thúc của -exec (`\;`, `';'`, `";"`, `+` ngay sau `{}`) là đối số của find, không phải của lệnh: thay bằng ` ;` để
+# `rm -rf /tmp/x \;` không thành xoá đường tương đối `;`, và vị từ của find sau nó (`\; -print`, `{} + -o … -prune`) không thành
+# đối số của lệnh (reviewer).
+FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\"|(?<=\{\}[ \t])\+)(?=[ \t]|$)")
+
+
+def find_exec(cmd):
+    if "-exec" not in cmd and "-ok" not in cmd:
+        return None
+    # search từ cuối đoạn (không finditer): một match bắt đầu trong đoạn trước có thể vượt qua mốc dừng (`{ sudo -u '…' find`
+    # với nháy chứa `;`), finditer bỏ nó rồi tìm tiếp từ cuối nó và lỡ find sau mốc (reviewer). Lookbehind vẫn nhìn trước pos.
+    parts, pos = [], 0
+    while True:
+        m = FIND_CMD.search(cmd, pos)
+        if m is None:
+            break
+        end = len(cmd)
+        for s in FIND_SEG_STOP.finditer(cmd, m.end()):
+            if s.group() in "\n;|&":
+                end = s.start()
+                break
+        parts += [cmd[pos:m.end()], FIND_EXEC_END.sub(" ;", FIND_EXEC_OP.sub(" ; ", cmd[m.end():end]))]
+        pos = end
+    out = "".join(parts) + cmd[pos:]
+    return out if out != cmd else None
+
+
 def quoted_cmd_ext(cmd):
     return quoted_cmd(cmd, QUOTED_CMD_EXT)
 
@@ -2519,6 +2556,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Lệnh sau find -exec (find_exec, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `-exec ksh -c`
+    # qua other_sh và `-exec 'rm'` qua quoted_cmd.
+    c = find_exec(cmd) if launch and ext and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tên lệnh nháy ANSI-C hay có `\` (ansi_cmd, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để
     # `$'ksh' -c …` qua other_sh. Không với PowerShell (`$'…'` không phải nháy ở đó).
     c = ansi_cmd(cmd) if launch and ext and tool != "PowerShell" else None
