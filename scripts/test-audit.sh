@@ -2299,7 +2299,10 @@ for cmd in ("find . -exec ksh -c 'rm -rf src' \\;", "find . -maxdepth 0 -exec 'r
     check("xoá đệ quy" in got, f"find -exec trước shell khác hay tên có nháy: xoá src: {cmd!r}: {got!r}")
 for cmd in ("find . -exec ksh -c 'ls src' \\;", "find . -exec grep ksh {} +", "echo find . -exec 'rm' -rf src",
             "git commit -m \"find . -exec ksh -c 'rm -rf src'\"", "grep -r -- '-exec ksh' . <<< 'rm -rf src'", "find . -exec 'rm' -rf /tmp/x \\;",
-            "locate x -exec ksh -c 'rm -rf src'"):
+            "locate x -exec ksh -c 'rm -rf src'",
+            # Reviewer: vị từ của find sau dấu kết thúc (`\\; -print`, `-printf`, `-o … -prune`) không phải đối số của lệnh -exec.
+            "find . -name '*.bak' -exec rm {} \\; -print", "find . -exec rm -f {} \\; -printf '%p\\n'",
+            "find . -exec rm -v {} \\; -o -type d -prune", "find . -exec 'rm' -rf /tmp/x/{} \\; -print"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec: thân vô hại hay không phải find: {cmd!r}: {got!r}")
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
