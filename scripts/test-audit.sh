@@ -2302,10 +2302,12 @@ for cmd in ("find . -exec ksh -c 'ls src' \\;", "find . -exec grep ksh {} +", "e
             "locate x -exec ksh -c 'rm -rf src'",
             # Reviewer: vị từ của find sau dấu kết thúc (`\; -print`, `-printf`, `-o … -prune`) không phải đối số của lệnh -exec.
             "find . -name '*.bak' -exec rm {} \\; -print", "find . -exec rm -f {} \\; -printf '%p\\n'",
-            "find . -exec rm -v {} \\; -o -type d -prune", "find . -exec 'rm' -rf /tmp/x/{} \\; -print"):
+            "find . -exec rm -v {} \\; -o -type d -prune", "find . -exec 'rm' -rf /tmp/x/{} \\; -print",
+            # Reviewer lần hai: `{} +` cũng kết thúc -exec, vị từ sau nó là của find.
+            "find . -name '*.pyc' -exec 'rm' -f {} + -o -name __pycache__ -prune", "find . -exec ksh -c 'rm \"$@\"' _ {} + -print"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec: thân vô hại hay không phải find: {cmd!r}: {got!r}")
-for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
+for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
     linear(f"find_exec trên {what}", lambda c: a.find_exec(c) if hasattr(a, "find_exec") else None, mk)
 # 2.8: tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c …`): bash
