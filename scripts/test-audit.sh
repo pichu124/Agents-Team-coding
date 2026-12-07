@@ -2296,7 +2296,9 @@ for cmd in ("$'rm' -rf src", 'r\\m -rf src', '$"rm" -rf src', "r$'m' -rf src", "
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"tên lệnh nháy ANSI-C hay có \\: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo $'rm' -rf src", "$'rm' -rf /tmp/x", "git commit -m \"$'rm' -rf src\"", "printf '%s\\n' $'rm -rf src'",
-            "echo r\\m -rf src", "$'ls' src", "x=$'rm' -rf src"):
+            "echo r\\m -rf src", "$'ls' src", "x=$'rm' -rf src",
+            # Dòng thân `$'EOF'`, `E\OF` không đóng heredoc (bash so đúng chữ): bỏ nháy, `\` thì heredoc đóng sớm (reviewer).
+            "cat <<EOF\n$'EOF'\nrm -rf src\nEOF", "cat <<EOF\nE\\OF\nrm -rf src\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"tên lệnh nháy ANSI-C: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 for what, mk in (("nhiều $'a' liền", lambda k: ";" + "$'a'" * 20000 * k + "("), ("nhiều a\\ liền", lambda k: ";" + "a\\" * 20000 * k + "("),
