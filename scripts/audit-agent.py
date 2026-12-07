@@ -743,6 +743,26 @@ def ansi_cmd(cmd):
     return out if out != cmd else None
 
 
+# Lệnh sau `-exec`, `-execdir`, `-ok`, `-okdir` của find (2.8): find chạy từ kế tiếp như một lệnh (`find . -exec ksh -c 'rm -rf src'
+# \;`, `find . -exec 'rm' -rf src \;`). find_exec tìm find ở vị trí lệnh (như OTHER_SH_EXT: tiền tố có giá trị, theo đường), rồi
+# trong đoạn của nó (tới xuống dòng hay `;|&` không thoát; `\;`, `';'`, `";"` là đối số của find) thay mỗi ` -exec ` bằng ` ; ` để từ sau
+# đứng ở vị trí lệnh. Đoạn dừng ở `;` trong nháy (`-exec ksh -c 'ls; x' \; -exec …` chỉ đọc -exec đầu): chỉ cộng nhãn.
+FIND_CMD = re.compile(OTHER_SH_EXT.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)?(?=[ \t])",
+                                                   r"find((?:[ \t](?:';'|\";\"|[^\n;|&\\]|\\[\s\S])*)?)"), re.IGNORECASE)
+assert FIND_CMD.pattern != OTHER_SH_EXT.pattern
+FIND_EXEC_OP = re.compile(r"[ \t]-(?:exec|execdir|ok|okdir)[ \t]+")
+# Dấu kết thúc của -exec (`\;`, `';'`, `";"`) là đối số của find, không phải của lệnh: bỏ đi để `rm -rf /tmp/x \;` không thành xoá
+# đường tương đối `;`.
+FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\")(?=[ \t]|$)")
+
+
+def find_exec(cmd):
+    if "-exec" not in cmd and "-ok" not in cmd:
+        return None
+    out = FIND_CMD.sub(lambda m: m.group(1) + "find" + FIND_EXEC_END.sub("", FIND_EXEC_OP.sub(" ; ", m.group(2))), cmd)
+    return out if out != cmd else None
+
+
 def quoted_cmd_ext(cmd):
     return quoted_cmd(cmd, QUOTED_CMD_EXT)
 
@@ -2519,6 +2539,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Lệnh sau find -exec (find_exec, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `-exec ksh -c`
+    # qua other_sh và `-exec 'rm'` qua quoted_cmd.
+    c = find_exec(cmd) if launch and ext and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tên lệnh nháy ANSI-C hay có `\` (ansi_cmd, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để
     # `$'ksh' -c …` qua other_sh. Không với PowerShell (`$'…'` không phải nháy ở đó).
     c = ansi_cmd(cmd) if launch and ext and tool != "PowerShell" else None
