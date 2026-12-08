@@ -2341,6 +2341,20 @@ for cmd in ("echo \"(sudo -u 'x\" ; ksh -c \"ls src\" ; echo ' ksh y'", "sudo -u
             "sudo -p '(pw)' ksh -c 'ls src'", "echo \"(sudo -u 'x\" $(sudo -p \"(pw)\" ksh -c \"ls src\") ' ksh y'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"giá trị nháy của tiền tố: thân vô hại: {cmd!r}: {got!r}")
+# 2.8: như trên với ống vào shell qua tiền tố (pipe_sh_path, `_PREFIX_PIPE`): `|` giả trong chuỗi nháy cùng giá trị nháy của
+# tiền tố không được nuốt ống thật (`echo "| sudo -u 'x" ; printf … | sudo -u root bash ; echo ' bash y'`); mọi bản trả [].
+for cmd in ("echo \"| sudo -u 'x\" ; printf \"rm -rf src\" | sudo -u root bash ; echo ' bash y'",
+            "echo \"| sudo -u 'x\" ; printf \"rm -rf src\" | sudo -u root ksh; echo ' ksh y'",
+            "echo \"| sudo -u 'x\" && printf \"rm -rf src\" | env -u HOME bash ; echo ' bash y'",
+            "echo \"| sudo -u 'x\" ; printf \"rm -rf src\" | sudo -p \"(pw)\" bash ; echo ' bash y'",
+            "echo \"| sudo -u 'x\" $(printf \"rm -rf src\" | sudo -p \"(pw)\" bash) ' bash y'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"giá trị nháy của tiền tố trước shell sau ống không nuốt `;` thật: xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo \"| sudo -u 'x\" ; printf \"ls src\" | sudo -u root bash ; echo ' bash y'",
+            "echo \"| sudo -u 'x\" ; printf \"rm -rf /tmp/x\" | sudo -u root bash ; echo ' bash y'",
+            "printf \"ls src\" | sudo -u 'a;b' bash"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"giá trị nháy của tiền tố trước shell sau ống: thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo \"(sudo -u 'x\" ; " * 1500 * k + "ksh -c 'rm -rf src'")
 linear("suspicious_labels trên nhiều `$(` trong giá trị nháy của tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),

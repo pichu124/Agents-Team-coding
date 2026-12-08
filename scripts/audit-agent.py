@@ -627,7 +627,7 @@ _PFX_OPT = r"-[^\s;|&({]*"
 # grep …`, `sudo -p -u grep …`); cờ có giá trị không được rơi về nhánh cờ trần (reviewer PR #136 lần bốn). Từ: chữ hay chuỗi nháy
 # đóng trên cùng dòng, mỗi ký tự đầu một nhánh (tuyến tính).
 _PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
-# Bản không cho chuỗi nháy chứa `;|&(` (giá trị nháy của tiền tố có những ký tự đó hiếm; `(` vì `$(`, `<(` mở vị trí lệnh, reviewer):
+# Bản không cho chuỗi nháy chứa `;|&(` (giá trị nháy của tiền tố có những ký tự đó hiếm; `(` vì `$(`, `<(`, `>(` mở vị trí lệnh, reviewer):
 # đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
 _PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&(]*'|\"[^\"\n;|&(]*\")+"
 _PFX_VAL_NOSEP3 = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
@@ -717,8 +717,8 @@ PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
                           r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
 
 
-def pipe_sh_path(cmd):
-    out = PIPE_SH_PATH.sub(r"|\1bash", cmd)
+def pipe_sh_path(cmd, rx=None):
+    out = (rx or PIPE_SH_PATH).sub(r"|\1bash", cmd)
     return out if out != cmd else None
 
 
@@ -795,13 +795,14 @@ def quoted_cmd_ext(cmd, rx=None):
 # cạnh bản thường: chỉ cộng nhãn (`sudo -u 'a;b' ksh -c …` vẫn qua bản thường).
 # Ba bản: cấm `;|&(` (đầu lệnh giả sau `$(`, `<(`), cấm `;|&` (lệnh thật có giá trị nháy chứa `(`, như `sudo -p "(pw)"`), và cấm
 # `;|&` cùng `$(`, `<(`, `>(` nhưng cho `(` đứng riêng (cả hai cùng lúc: `echo "(sudo -u 'x" $(sudo -p "(pw)" ksh -c …)`).
+# Cả ống vào shell qua tiền tố (PIPE_SH_PATH): `echo "| sudo -u 'x" ; printf … | sudo -u root bash ; echo ' bash y'`.
 def _nosep(rx, val):
     pattern = rx.pattern.replace(_PFX_VAL, val)
     assert pattern != rx.pattern
     return re.compile(pattern, rx.flags)
 
 
-_NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT, ANSI_CMD, FIND_CMD))
+_NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT, ANSI_CMD, FIND_CMD, PIPE_SH_PATH))
                   for val in (_PFX_VAL_NOSEP, _PFX_VAL_NOSEP3, _PFX_VAL_NOSUB))
 _QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
 
@@ -2590,14 +2591,14 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&(`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext (launch=False), find_exec và
+    # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&(`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext, pipe_sh_path (launch=False), find_exec và
     # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&(`, `;|&`, rồi `;|&` cùng `$(`, `<(`, `>(`. Trùng thì done3 bỏ.
-    for osh, qce, acmd, fcmd in (_NOSEP_RX if launch and ext and _QUOTED_SEP.search(cmd) else ()):
+    for osh, qce, acmd, fcmd, psp in (_NOSEP_RX if launch and ext and _QUOTED_SEP.search(cmd) else ()):
         ps = tool != "PowerShell"
         q1 = quoted_cmd_ext(cmd, qce) if ps else None
         q2 = quoted_cmd_ext(q1, qce) if q1 is not None else None
         for c, full in ((other_sh_ext(cmd, osh), False), (q1, False), (q1 and other_sh_ext(q1, osh), False), (q2, False),
-                        (q2 and other_sh_ext(q2, osh), False),
+                        (q2 and other_sh_ext(q2, osh), False), (pipe_sh_path(cmd, psp), False),
                         (find_exec(cmd, fcmd) if ps else None, True), (ansi_cmd(cmd, acmd) if ps else None, True)):
             if c and c not in done3:
                 done3.add(c)
