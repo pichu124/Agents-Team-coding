@@ -627,8 +627,9 @@ _PFX_OPT = r"-[^\s;|&({]*"
 # grep …`, `sudo -p -u grep …`); cờ có giá trị không được rơi về nhánh cờ trần (reviewer PR #136 lần bốn). Từ: chữ hay chuỗi nháy
 # đóng trên cùng dòng, mỗi ký tự đầu một nhánh (tuyến tính).
 _PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
-# Bản không cho chuỗi nháy chứa `;|&` (giá trị nháy của tiền tố có `;` hiếm): đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
-_PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
+# Bản không cho chuỗi nháy chứa `;|&(` (giá trị nháy của tiền tố có những ký tự đó hiếm; `(` vì `$(`, `<(` mở vị trí lệnh, reviewer):
+# đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
+_PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&(]*'|\"[^\"\n;|&(]*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
@@ -788,7 +789,7 @@ def quoted_cmd_ext(cmd, rx=None):
 
 # Vị trí lệnh giả trong chuỗi nháy (`echo "(sudo -u 'x" ; sudo -u root ksh -c …`): giá trị nháy của tiền tố mở rộng kéo tới nháy cùng
 # loại kế tiếp, qua `;` thật, nên sub/search lỡ lệnh sau nó (reviewer PR #144). Bản _NOSEP của các regex có tiền tố mở rộng không
-# cho chuỗi nháy của giá trị chứa `;|&`; suspicious_labels đọc thêm chúng khi lệnh có chuỗi nháy đóng chứa `;|&` (_QUOTED_SEP),
+# cho chuỗi nháy của giá trị chứa `;|&(`; suspicious_labels đọc thêm chúng khi lệnh có chuỗi nháy đóng chứa `;|&(` (_QUOTED_SEP),
 # cạnh bản thường: chỉ cộng nhãn (`sudo -u 'a;b' ksh -c …` vẫn qua bản thường).
 def _nosep(rx):
     pattern = rx.pattern.replace(_PFX_VAL, _PFX_VAL_NOSEP)
@@ -797,7 +798,7 @@ def _nosep(rx):
 
 
 OTHER_SH_EXT_NOSEP, QUOTED_CMD_EXT_NOSEP, ANSI_CMD_NOSEP, FIND_CMD_NOSEP = map(_nosep, (OTHER_SH_EXT, QUOTED_CMD_EXT, ANSI_CMD, FIND_CMD))
-_QUOTED_SEP = re.compile(r"'[^'\n;|&]*[;|&][^'\n]*'|\"[^\"\n;|&]*[;|&][^\"\n]*\"")
+_QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
 
 
 def quoted_cmd(cmd, rx=None):
@@ -2584,8 +2585,8 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext (launch=False), find_exec và
-    # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&`. Bản trùng bản thường bị done3 bỏ.
+    # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&(`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext (launch=False), find_exec và
+    # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&(`. Bản trùng bản thường bị done3 bỏ.
     if launch and ext and _QUOTED_SEP.search(cmd):
         ps = tool != "PowerShell"
         q1 = quoted_cmd_ext(cmd, QUOTED_CMD_EXT_NOSEP) if ps else None
