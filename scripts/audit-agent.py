@@ -723,32 +723,42 @@ PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
 # hết dòng); trong nháy kép chỉ `\x`. Khối backtick (ở cả hai nơi) kéo tới backtick không thoát kế tiếp, bất kể nháy trong nó;
 # backtick không đóng (bash báo lỗi cú pháp) thì dừng, không viết lại. Mỗi ký tự đầu một nhánh, không quay lui: tuyến tính.
 _BT_BLOCK = r"`(?:[^`\\]|\\[\s\S])*(?P<close>`?)"  # close: backtick đóng (rỗng nếu không đóng)
-# Dòng mở heredoc có nháy (`<<'EOF'`, `<<-"EOF"`, `<<\EOF`): thân là chữ, kể cả backtick (reviewer vòng hai: commit message
-# `git commit -m "$(cat <<'EOF' … `x` … EOF )"`). Phần còn lại của dòng mở vẫn quét; thân bỏ qua tới dòng đóng (hay hết lệnh).
-_BT_HD = r"(?P<hd><<(?P<dash>-?)[ \t]*(?:'(?P<q1>[^'\n]+)'|\"(?P<q2>[^\"\n]+)\"|\\(?P<q3>\w+)))"
+# Dòng mở heredoc có nháy (`<<'EOF'`, `<<-"EOF"`, `<<\EOF`; không phải here-string `<<<`): thân là chữ, kể cả backtick (reviewer
+# vòng hai: commit message `git commit -m "$(cat <<'EOF' … `x` … EOF )"`), trừ khi heredoc vào shell (`bash <<'EOF'`, `sudo sh
+# <<'EOF'`: shell con chạy backtick trong thân, reviewer vòng ba). Phần còn lại của dòng mở vẫn quét; các thân của mọi heredoc có
+# nháy mở trên dòng đó bỏ qua lần lượt tới dòng đóng của từng cái (hay hết lệnh).
+_BT_HD = r"(?P<hd>(?<!<)<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<q1>[^'\n]+)'|\"(?P<q2>[^\"\n]+)\"|\\(?P<q3>\w+)))"
 _BT_OUT = re.compile(_BT_HD + r"|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^ \t\n;&|()<>])#[^\n]*|\"|" + _BT_BLOCK)
 _BT_IN = re.compile(_BT_HD + r"|\\[\s\S]|\"|" + _BT_BLOCK)  # trong nháy kép: `'`, `#` là chữ
+# Lệnh nhận heredoc là shell: tên shell (có thể sau đường, tiền tố như sudo) trong đoạn lệnh trước `<<` (nhìn lùi tối đa 256 ký tự).
+_BT_HD_SH = re.compile(r"(?:^|[\s/'\"])(?:bash|sh|zsh|dash|ksh\w*|mksh|pdksh|yash|posh|ash|busybox|fish|tcsh|csh|elvish|nu)"
+                       r"(?:\.exe)?['\"]?[ \t]+(?:-\S*[ \t]+)*$")
 
 
 def backtick_sub(cmd):
     if "`" not in cmd:
         return None
-    parts, pos, i, dq, skip, last_nl = [], 0, 0, False, None, cmd.rfind("\n")
+    parts, pos, i, dq, pending, body, last_nl = [], 0, 0, False, [], 0, cmd.rfind("\n")
     while True:
         m = (_BT_IN if dq else _BT_OUT).search(cmd, i)
-        if skip and (m is None or m.start() >= skip[0]):
-            # Tới thân heredoc có nháy: nhảy qua dòng đóng (`\t*` trước tên khi `<<-`).
-            e = re.compile(r"^" + ("\t*" if skip[2] else "") + re.escape(skip[1]) + r"$", re.M).search(cmd, skip[0])
-            i, skip = (e.end() if e else len(cmd)), None
+        if pending and (m is None or m.start() >= body):
+            # Tới thân các heredoc có nháy của dòng mở: bỏ qua lần lượt (`\t*` trước tên khi `<<-`).
+            for name, dash in pending:
+                e = re.compile(r"^" + ("\t*" if dash else "") + re.escape(name) + r"$", re.M).search(cmd, body)
+                body = e.end() if e else len(cmd)
+            i, pending = body, []
             continue
         if m is None:
             break
         t, i = m.group(), m.end()
         if m.group("hd"):
-            # Mỗi dòng tìm `\n` tối đa một lần (dòng mở khác trên cùng dòng bị bỏ khi skip đã đặt): tuyến tính.
-            if skip is None and i <= last_nl:
-                nl = cmd.find("\n", i)
-                skip = (nl + 1, m.group("q1") or m.group("q2") or m.group("q3"), m.group("dash")) if nl >= 0 else None
+            seg = cmd[max(0, m.start() - 256):m.start()]
+            seg = re.split(r"[\n;|&()]", seg)[-1]
+            # Mỗi dòng tìm `\n` tối đa một lần (khi chưa có heredoc chờ): tuyến tính.
+            if not _BT_HD_SH.search(seg) and i <= last_nl:
+                if not pending:
+                    body = cmd.find("\n", i) + 1
+                pending.append((m.group("q1") or m.group("q2") or m.group("q3"), m.group("dash")))
         elif t == '"':
             dq = not dq
         elif t[0] == "`":
