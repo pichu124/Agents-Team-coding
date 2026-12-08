@@ -717,6 +717,31 @@ PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
                           r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
 
 
+# Lệnh thay thế bằng backtick (`` echo `ksh -c 'rm -rf src'` ``, 2.8): bash chạy phần giữa như `$(…)`, nhưng các bước đọc shell
+# khác, tiền tố mở rộng, find -exec, tên có nháy và ống qua tiền tố chỉ nhận `$(`. Viết lại backtick ngoài nháy đơn và không sau
+# `\` thành `$(`/`)` xen kẽ (trong nháy kép backtick vẫn là lệnh thay thế); một lượt quét trái→phải, tuyến tính.
+_BT_OUT = re.compile(r"\\[\s\S]|'[^']*'?|[\"`]")  # ngoài nháy kép: `\x`, chuỗi nháy đơn, `"`, backtick
+_BT_IN = re.compile(r"\\[\s\S]|[\"`]")  # trong nháy kép: `'` là chữ
+
+
+def backtick_sub(cmd):
+    if "`" not in cmd:
+        return None
+    parts, pos, i, dq, n = [], 0, 0, False, 0
+    while True:
+        m = (_BT_IN if dq else _BT_OUT).search(cmd, i)
+        if m is None:
+            break
+        t, i = m.group(), m.end()
+        if t == '"':
+            dq = not dq
+        elif t == "`":
+            n += 1
+            parts += [cmd[pos:m.start()], "$(" if n % 2 else ")"]
+            pos = i
+    return "".join(parts) + cmd[pos:] if n else None
+
+
 def pipe_sh_path(cmd, rx=None):
     out = (rx or PIPE_SH_PATH).sub(r"|\1bash", cmd)
     return out if out != cmd else None
@@ -2608,6 +2633,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Backtick viết lại thành `$(…)` (backtick_sub, 2.8): đọc lại đủ mọi bước (launch, ext) ở tầng đầu; bản viết lại không còn
+    # backtick ngoài nháy đơn hay sau `\`, nên lần đọc đó không viết lại nữa. Không với PowerShell (backtick là ký tự thoát ở đó).
+    c = backtick_sub(cmd) if launch and ext and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool) if x not in labels]
     return labels
 
 

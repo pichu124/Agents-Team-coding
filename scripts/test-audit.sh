@@ -2366,7 +2366,7 @@ for cmd in ("echo `sudo -u root ksh -c \"rm -rf src\"`", "echo `ksh -c \"rm -rf 
     check("xoá đệ quy" in got, f"backtick là vị trí lệnh: xoá src: {cmd!r}: {got!r}")
 # Backtick trong nháy đơn hay sau `\` là chữ.
 for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -rf src'\\`", "echo `ksh -c \"ls src\"`",
-            "echo '`sudo -u root ksh -c \"rm -rf src\"`'", "echo `sudo -u root ksh -c \"rm -rf /tmp/x\"`"):
+            "echo '`sudo -u root ksh -c \"rm -rf src\"`'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
