@@ -2327,16 +2327,24 @@ for cmd in ("echo \"(sudo -u 'x\" ; find . -exec ksh -c \"rm -rf src\" \\; ; ech
             "echo \"(sudo -u 'x\" $(sudo -u root 'rm' -rf src) ' rm y'",
             "echo \"(sudo -u 'x\" ; sudo -u root find . -exec 'rm' -rf src \\; ; echo ' find y'",
             # Reviewer vòng hai: giá trị nháy của lệnh thật chứa `(` (`-p "(pw)"`) không được làm mất lệnh mà bản chỉ cấm `;|&` bắt.
-            "echo \"(sudo -u 'x\" ; sudo -p \"(pw)\" ksh -c \"rm -rf src\" ; echo ' ksh y'"):
+            "echo \"(sudo -u 'x\" ; sudo -p \"(pw)\" ksh -c \"rm -rf src\" ; echo ' ksh y'",
+            # Đầu lệnh giả mở bằng `$(`/`<(` cùng lúc giá trị nháy của lệnh thật chứa `(`: lượt cấm `;|&(` từ chối `"(pw)"`, lượt cấm
+            # `;|&` để giá trị giả nuốt `$(`; cần lượt cấm `;|&` và cặp `$(`, `<(` nhưng cho `(` đứng riêng (reviewer vòng ba PR #145).
+            "echo \"(sudo -u 'x\" $(sudo -p \"(pw)\" ksh -c \"rm -rf src\") ' ksh y'",
+            "cat \"(sudo -u 'x\" <(sudo -p \"(pw)\" ksh -c \"rm -rf src\") ' ksh y'",
+            # Reviewer: `>(` cũng mở vị trí lệnh.
+            "echo \"(sudo -u 'x\" >(sudo -p \"(pw)\" ksh -c \"rm -rf src\") ' ksh y'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"giá trị nháy của tiền tố không nuốt `;` thật: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo \"(sudo -u 'x\" ; ksh -c \"ls src\" ; echo ' ksh y'", "sudo -u 'a;b' ksh -c 'ls src'",
             "git commit -m \"(sudo -u 'x; rm -rf src' ksh\"", "echo \"(sudo -u 'x\" $(sudo -u root ksh -c \"ls src\") ' ksh y'",
-            "sudo -p '(pw)' ksh -c 'ls src'"):
+            "sudo -p '(pw)' ksh -c 'ls src'", "echo \"(sudo -u 'x\" $(sudo -p \"(pw)\" ksh -c \"ls src\") ' ksh y'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"giá trị nháy của tiền tố: thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo \"(sudo -u 'x\" ; " * 1500 * k + "ksh -c 'rm -rf src'")
+linear("suspicious_labels trên nhiều `$(` trong giá trị nháy của tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "echo \"(sudo -u 'x\" ; sudo -u '" + "$(" * 20000 * k + "' ksh -c 'ls src'")
 # 2.8: tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c …`): bash
 # bỏ nháy và `\` rồi chạy đúng lệnh đó; mọi bản trả [] (main báo `'rm'`, `\rm`).
 for cmd in ("$'rm' -rf src", 'r\\m -rf src', '$"rm" -rf src', "r$'m' -rf src", "$'ksh' -c 'rm -rf src'", "$'/bin/rm' -rf src",

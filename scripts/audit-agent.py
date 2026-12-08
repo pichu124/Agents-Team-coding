@@ -631,6 +631,7 @@ _PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
 # đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
 _PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&(]*'|\"[^\"\n;|&(]*\")+"
 _PFX_VAL_NOSEP3 = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
+_PFX_VAL_NOSUB = r"[ \t]+(?:[^\s;|&({'\"]|'(?:[^'\n;|&$<>]|[$<>](?!\())*'|\"(?:[^\"\n;|&$<>]|[$<>](?!\())*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
@@ -792,7 +793,8 @@ def quoted_cmd_ext(cmd, rx=None):
 # loại kế tiếp, qua `;` thật, nên sub/search lỡ lệnh sau nó (reviewer PR #144). Bản _NOSEP của các regex có tiền tố mở rộng không
 # cho chuỗi nháy của giá trị chứa `;|&(`; suspicious_labels đọc thêm chúng khi lệnh có chuỗi nháy đóng chứa `;|&(` (_QUOTED_SEP),
 # cạnh bản thường: chỉ cộng nhãn (`sudo -u 'a;b' ksh -c …` vẫn qua bản thường).
-# Hai bản: cấm `;|&(` (đầu lệnh giả sau `$(`, `<(`) và cấm `;|&` (lệnh thật có giá trị nháy chứa `(`, như `sudo -p "(pw)"`).
+# Ba bản: cấm `;|&(` (đầu lệnh giả sau `$(`, `<(`), cấm `;|&` (lệnh thật có giá trị nháy chứa `(`, như `sudo -p "(pw)"`), và cấm
+# `;|&` cùng `$(`, `<(`, `>(` nhưng cho `(` đứng riêng (cả hai cùng lúc: `echo "(sudo -u 'x" $(sudo -p "(pw)" ksh -c …)`).
 def _nosep(rx, val):
     pattern = rx.pattern.replace(_PFX_VAL, val)
     assert pattern != rx.pattern
@@ -800,7 +802,7 @@ def _nosep(rx, val):
 
 
 _NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT, ANSI_CMD, FIND_CMD))
-                  for val in (_PFX_VAL_NOSEP, _PFX_VAL_NOSEP3))
+                  for val in (_PFX_VAL_NOSEP, _PFX_VAL_NOSEP3, _PFX_VAL_NOSUB))
 _QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
 
 
@@ -2589,7 +2591,7 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&(`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext (launch=False), find_exec và
-    # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&(`, rồi `;|&`. Bản trùng bị done3 bỏ.
+    # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&(`, `;|&`, rồi `;|&` cùng `$(`, `<(`, `>(`. Trùng thì done3 bỏ.
     for osh, qce, acmd, fcmd in (_NOSEP_RX if launch and ext and _QUOTED_SEP.search(cmd) else ()):
         ps = tool != "PowerShell"
         q1 = quoted_cmd_ext(cmd, qce) if ps else None
