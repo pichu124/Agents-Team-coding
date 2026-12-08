@@ -2374,7 +2374,11 @@ for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -
             # Reviewer: backtick trong `$'…'` là chữ; backtick không đóng không chạy gì.
             "printf $'it\\'s `ksh -c \"rm -rf src\"` here\\n'", "echo `ksh -c \"rm -rf src\"",
             # Reviewer vòng hai: nháy trong thân backtick không được làm lộ backtick nằm trong nháy đơn ở lần đọc lại.
-            "echo `echo it's`; echo '`ksh -c \"rm -rf src\"`'", "x=`echo \\\\'a'\\\\'`; echo '`ksh -c \"rm -rf src\"`'"):
+            "echo `echo it's`; echo '`ksh -c \"rm -rf src\"`'", "x=`echo \\\\'a'\\\\'`; echo '`ksh -c \"rm -rf src\"`'",
+            # Reviewer vòng hai: thân heredoc có nháy là chữ (commit message dạng `git commit -m "$(cat <<'EOF' …)"`).
+            "git commit -m \"$(cat <<'EOF'\nfix: don't run `ksh -c 'rm -rf src'` here\nEOF\n)\"",
+            "git commit -m \"$(cat <<'EOF'\nfix: run `sudo -u root ksh -c 'rm -rf src'` here\nEOF\n)\"",
+            "cat <<-\"EOF\" > n.md\n\tRun `ksh -c 'rm -rf src'`\n\tEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều backtick có nháy lẻ trong thân (lần đọc lại không viết lại nữa)",
