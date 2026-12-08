@@ -2361,12 +2361,18 @@ for cmd in ("echo `sudo -u root ksh -c \"rm -rf src\"`", "echo `ksh -c \"rm -rf 
             "echo \"(sudo -u 'x\" `sudo -u root ksh -c \"rm -rf src\"` ' ksh y'",
             "echo \"(sudo -u 'x\" `sudo -p \"(pw)\" ksh -c \"rm -rf src\"` ' ksh y'", "echo \"(sudo -u 'x\" `'rm' -rf src` ' rm y'",
             "echo \"(sudo -u 'x\" `find . -exec ksh -c \"rm -rf src\" \\;` ' find y'",
-            "echo \"| sudo -u 'x\" `printf \"rm -rf src\" | sudo -u root bash` ' bash y'", "git commit -m \"use `ksh -c 'rm -rf src'`\""):
+            "echo \"| sudo -u 'x\" `printf \"rm -rf src\" | sudo -u root bash` ' bash y'", "git commit -m \"use `ksh -c 'rm -rf src'`\"",
+            # Reviewer: nháy lẻ trong comment, trong `$'…'` có `\'` hay trong thân backtick không mở chuỗi nháy đơn.
+            "# don't keep the old tree\nold=`sudo -u root ksh -c \"rm -rf src\"`",
+            "echo `echo it's`; x=`sudo -u root ksh -c \"rm -rf src\"`",
+            "printf $'it\\'s\\n'; x=`sudo -u root ksh -c \"rm -rf src\"`"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"backtick là vị trí lệnh: xoá src: {cmd!r}: {got!r}")
 # Backtick trong nháy đơn hay sau `\` là chữ.
 for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -rf src'\\`", "echo `ksh -c \"ls src\"`",
-            "echo '`sudo -u root ksh -c \"rm -rf src\"`'"):
+            "echo '`sudo -u root ksh -c \"rm -rf src\"`'",
+            # Reviewer: backtick trong `$'…'` là chữ; backtick không đóng không chạy gì.
+            "printf $'it\\'s `ksh -c \"rm -rf src\"` here\\n'", "echo `ksh -c \"rm -rf src\""):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
