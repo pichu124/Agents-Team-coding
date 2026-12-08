@@ -2421,7 +2421,7 @@ def reading_combos(cmd, tool="Bash"):
     return combos
 
 
-def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
+def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
@@ -2637,12 +2637,13 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Backtick viết lại thành `$(…)` (backtick_sub, 2.8): đọc lại đủ mọi bước (launch, ext) ở tầng đầu; bản viết lại không còn
-    # backtick ngoài nháy đơn hay sau `\`, nên lần đọc đó không viết lại nữa. Không với PowerShell (backtick là ký tự thoát ở đó).
-    c = backtick_sub(cmd) if launch and ext and tool != "PowerShell" else None
+    # Backtick viết lại thành `$(…)` (backtick_sub, 2.8): đọc lại đủ mọi bước (launch, ext) ở tầng đầu, một lần (bt=False): bản
+    # viết lại giữ nháy lẻ của thân backtick mà bash bỏ qua, nên viết lại lần nữa làm lộ backtick trong nháy đơn (báo nhầm) và
+    # đệ quy nhiều tầng (reviewer vòng hai). Không với PowerShell (backtick là ký tự thoát ở đó).
+    c = backtick_sub(cmd) if launch and ext and bt and tool != "PowerShell" else None
     if c and c not in done3:
         done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool) if x not in labels]
+        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
     return labels
 
 
