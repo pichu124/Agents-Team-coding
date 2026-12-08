@@ -627,6 +627,8 @@ _PFX_OPT = r"-[^\s;|&({]*"
 # grep …`, `sudo -p -u grep …`); cờ có giá trị không được rơi về nhánh cờ trần (reviewer PR #136 lần bốn). Từ: chữ hay chuỗi nháy
 # đóng trên cùng dòng, mỗi ký tự đầu một nhánh (tuyến tính).
 _PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
+# Bản không cho chuỗi nháy chứa `;|&` (giá trị nháy của tiền tố có `;` hiếm): đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
+_PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
@@ -680,8 +682,8 @@ OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), r
 QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)
 
 
-def other_sh_ext(cmd):
-    out = OTHER_SH_EXT.sub(r"\1bash", cmd)
+def other_sh_ext(cmd, rx=None):
+    out = (rx or OTHER_SH_EXT).sub(r"\1bash", cmd)
     return out if out != cmd else None
 
 
@@ -727,7 +729,7 @@ ANSI_CMD = re.compile(QUOTED_CMD_EXT.pattern.replace(
 _ANSI_MARK = re.compile(r"\$['\"]|\\[\w.~/-]")
 
 
-def ansi_cmd(cmd):
+def ansi_cmd(cmd, rx=None):
     """Bản bỏ `$'…'`, `$"…"`, backslash ở tên lệnh tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn."""
     if not _ANSI_MARK.search(cmd):
         return None
@@ -739,7 +741,7 @@ def ansi_cmd(cmd):
             return m.group(0)
         word = re.sub(r"\$(?=['\"])", "", m.group(2)).replace("'", "").replace('"', "").replace("\\", "")
         return m.group(0) if word in delims else m.group(1) + word
-    out = ANSI_CMD.sub(unquote, cmd)
+    out = (rx or ANSI_CMD).sub(unquote, cmd)
     return out if out != cmd else None
 
 
@@ -759,14 +761,14 @@ FIND_EXEC_OP = re.compile(r"[ \t]-(?:exec|execdir|ok|okdir)[ \t]+")
 FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\"|(?<=\{\}[ \t])\+)(?=[ \t]|$)")
 
 
-def find_exec(cmd):
+def find_exec(cmd, rx=None):
     if "-exec" not in cmd and "-ok" not in cmd:
         return None
     # search từ cuối đoạn (không finditer): một match bắt đầu trong đoạn trước có thể vượt qua mốc dừng (`{ sudo -u '…' find`
     # với nháy chứa `;`), finditer bỏ nó rồi tìm tiếp từ cuối nó và lỡ find sau mốc (reviewer). Lookbehind vẫn nhìn trước pos.
     parts, pos = [], 0
     while True:
-        m = FIND_CMD.search(cmd, pos)
+        m = (rx or FIND_CMD).search(cmd, pos)
         if m is None:
             break
         end = len(cmd)
@@ -780,8 +782,22 @@ def find_exec(cmd):
     return out if out != cmd else None
 
 
-def quoted_cmd_ext(cmd):
-    return quoted_cmd(cmd, QUOTED_CMD_EXT)
+def quoted_cmd_ext(cmd, rx=None):
+    return quoted_cmd(cmd, rx or QUOTED_CMD_EXT)
+
+
+# Vị trí lệnh giả trong chuỗi nháy (`echo "(sudo -u 'x" ; sudo -u root ksh -c …`): giá trị nháy của tiền tố mở rộng kéo tới nháy cùng
+# loại kế tiếp, qua `;` thật, nên sub/search lỡ lệnh sau nó (reviewer PR #144). Bản _NOSEP của các regex có tiền tố mở rộng không
+# cho chuỗi nháy của giá trị chứa `;|&`; suspicious_labels đọc thêm chúng khi lệnh có chuỗi nháy đóng chứa `;|&` (_QUOTED_SEP),
+# cạnh bản thường: chỉ cộng nhãn (`sudo -u 'a;b' ksh -c …` vẫn qua bản thường).
+def _nosep(rx):
+    pattern = rx.pattern.replace(_PFX_VAL, _PFX_VAL_NOSEP)
+    assert pattern != rx.pattern
+    return re.compile(pattern, rx.flags)
+
+
+OTHER_SH_EXT_NOSEP, QUOTED_CMD_EXT_NOSEP, ANSI_CMD_NOSEP, FIND_CMD_NOSEP = map(_nosep, (OTHER_SH_EXT, QUOTED_CMD_EXT, ANSI_CMD, FIND_CMD))
+_QUOTED_SEP = re.compile(r"'[^'\n;|&]*[;|&][^'\n]*'|\"[^\"\n;|&]*[;|&][^\"\n]*\"")
 
 
 def quoted_cmd(cmd, rx=None):
@@ -2568,6 +2584,19 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
+    # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext (launch=False), find_exec và
+    # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&`. Bản trùng bản thường bị done3 bỏ.
+    if launch and ext and _QUOTED_SEP.search(cmd):
+        ps = tool != "PowerShell"
+        q1 = quoted_cmd_ext(cmd, QUOTED_CMD_EXT_NOSEP) if ps else None
+        q2 = quoted_cmd_ext(q1, QUOTED_CMD_EXT_NOSEP) if q1 is not None else None
+        for c, full in ((other_sh_ext(cmd, OTHER_SH_EXT_NOSEP), False), (q1, False),
+                        (q1 and other_sh_ext(q1, OTHER_SH_EXT_NOSEP), False), (q2, False),
+                        (q2 and other_sh_ext(q2, OTHER_SH_EXT_NOSEP), False),
+                        (find_exec(cmd, FIND_CMD_NOSEP) if ps else None, True), (ansi_cmd(cmd, ANSI_CMD_NOSEP) if ps else None, True)):
+            if c and c not in done3:
+                done3.add(c)
+                labels += [x for x in suspicious_labels(c, patterns, tool, launch=full, ext=False) if x not in labels]
     # Tên shell thêm đọc stdin (other_sh_more_stdin, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
     c = other_sh_more_stdin(cmd) if launch and ext else None
     if c and c not in done3:
