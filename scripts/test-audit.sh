@@ -2355,6 +2355,22 @@ for cmd in ("echo \"| sudo -u 'x\" ; printf \"ls src\" | sudo -u root bash ; ech
             "printf \"ls src\" | sudo -u 'a;b' bash"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"giá trị nháy của tiền tố trước shell sau ống: thân vô hại: {cmd!r}: {got!r}")
+# 2.8: lệnh thay thế bằng backtick (`` echo `ksh -c "rm -rf src"` ``) là vị trí lệnh như `$(…)`; các bước đọc shell khác, tiền
+# tố mở rộng, find -exec, tên có nháy và ống qua tiền tố chỉ nhận `$(`. Mọi bản trả [] (main chỉ báo `rm` trần trong backtick).
+for cmd in ("echo `sudo -u root ksh -c \"rm -rf src\"`", "echo `ksh -c \"rm -rf src\"`", "x=`sudo -p \"(pw)\" ksh -c \"rm -rf src\"`",
+            "echo \"(sudo -u 'x\" `sudo -u root ksh -c \"rm -rf src\"` ' ksh y'",
+            "echo \"(sudo -u 'x\" `sudo -p \"(pw)\" ksh -c \"rm -rf src\"` ' ksh y'", "echo \"(sudo -u 'x\" `'rm' -rf src` ' rm y'",
+            "echo \"(sudo -u 'x\" `find . -exec ksh -c \"rm -rf src\" \\;` ' find y'",
+            "echo \"| sudo -u 'x\" `printf \"rm -rf src\" | sudo -u root bash` ' bash y'", "git commit -m \"use `ksh -c 'rm -rf src'`\""):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"backtick là vị trí lệnh: xoá src: {cmd!r}: {got!r}")
+# Backtick trong nháy đơn hay sau `\` là chữ.
+for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -rf src'\\`", "echo `ksh -c \"ls src\"`",
+            "echo '`sudo -u root ksh -c \"rm -rf src\"`'", "echo `sudo -u root ksh -c \"rm -rf /tmp/x\"`"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
+linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "echo `ls` '`x`' \\` ; " * 1500 * k + "ksh -c 'ls src'")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo \"(sudo -u 'x\" ; " * 1500 * k + "ksh -c 'rm -rf src'")
 linear("suspicious_labels trên nhiều `$(` trong giá trị nháy của tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
