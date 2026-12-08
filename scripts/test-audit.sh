@@ -2341,6 +2341,8 @@ for cmd in ("echo \"(sudo -u 'x\" ; ksh -c \"ls src\" ; echo ' ksh y'", "sudo -u
     check("xoá đệ quy" not in got, f"giá trị nháy của tiền tố: thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo \"(sudo -u 'x\" ; " * 1500 * k + "ksh -c 'rm -rf src'")
+linear("suspicious_labels trên nhiều `$(` trong giá trị nháy của tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "echo \"(sudo -u 'x\" ; sudo -u '" + "$(" * 20000 * k + "' ksh -c 'ls src'")
 # 2.8: tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c …`): bash
 # bỏ nháy và `\` rồi chạy đúng lệnh đó; mọi bản trả [] (main báo `'rm'`, `\rm`).
 for cmd in ("$'rm' -rf src", 'r\\m -rf src', '$"rm" -rf src', "r$'m' -rf src", "$'ksh' -c 'rm -rf src'", "$'/bin/rm' -rf src",
