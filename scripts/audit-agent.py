@@ -723,20 +723,33 @@ PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
 # hết dòng); trong nháy kép chỉ `\x`. Khối backtick (ở cả hai nơi) kéo tới backtick không thoát kế tiếp, bất kể nháy trong nó;
 # backtick không đóng (bash báo lỗi cú pháp) thì dừng, không viết lại. Mỗi ký tự đầu một nhánh, không quay lui: tuyến tính.
 _BT_BLOCK = r"`(?:[^`\\]|\\[\s\S])*(?P<close>`?)"  # close: backtick đóng (rỗng nếu không đóng)
-_BT_OUT = re.compile(r"\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^ \t\n;&|()<>])#[^\n]*|\"|" + _BT_BLOCK)
-_BT_IN = re.compile(r"\\[\s\S]|\"|" + _BT_BLOCK)  # trong nháy kép: `'`, `#` là chữ
+# Dòng mở heredoc có nháy (`<<'EOF'`, `<<-"EOF"`, `<<\EOF`): thân là chữ, kể cả backtick (reviewer vòng hai: commit message
+# `git commit -m "$(cat <<'EOF' … `x` … EOF )"`). Phần còn lại của dòng mở vẫn quét; thân bỏ qua tới dòng đóng (hay hết lệnh).
+_BT_HD = r"(?P<hd><<(?P<dash>-?)[ \t]*(?:'(?P<q1>[^'\n]+)'|\"(?P<q2>[^\"\n]+)\"|\\(?P<q3>\w+)))"
+_BT_OUT = re.compile(_BT_HD + r"|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^ \t\n;&|()<>])#[^\n]*|\"|" + _BT_BLOCK)
+_BT_IN = re.compile(_BT_HD + r"|\\[\s\S]|\"|" + _BT_BLOCK)  # trong nháy kép: `'`, `#` là chữ
 
 
 def backtick_sub(cmd):
     if "`" not in cmd:
         return None
-    parts, pos, i, dq = [], 0, 0, False
+    parts, pos, i, dq, skip, last_nl = [], 0, 0, False, None, cmd.rfind("\n")
     while True:
         m = (_BT_IN if dq else _BT_OUT).search(cmd, i)
+        if skip and (m is None or m.start() >= skip[0]):
+            # Tới thân heredoc có nháy: nhảy qua dòng đóng (`\t*` trước tên khi `<<-`).
+            e = re.compile(r"^" + ("\t*" if skip[2] else "") + re.escape(skip[1]) + r"$", re.M).search(cmd, skip[0])
+            i, skip = (e.end() if e else len(cmd)), None
+            continue
         if m is None:
             break
         t, i = m.group(), m.end()
-        if t == '"':
+        if m.group("hd"):
+            # Mỗi dòng tìm `\n` tối đa một lần (dòng mở khác trên cùng dòng bị bỏ khi skip đã đặt): tuyến tính.
+            if skip is None and i <= last_nl:
+                nl = cmd.find("\n", i)
+                skip = (nl + 1, m.group("q1") or m.group("q2") or m.group("q3"), m.group("dash")) if nl >= 0 else None
+        elif t == '"':
             dq = not dq
         elif t[0] == "`":
             if not m.group("close"):
