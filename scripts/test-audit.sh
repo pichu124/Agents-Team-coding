@@ -2319,13 +2319,18 @@ for cmd in ("echo \"(sudo -u 'x\" ; find . -exec ksh -c \"rm -rf src\" \\; ; ech
             "echo \"(sudo -u 'x\" ; sudo -u root ksh -c \"rm -rf src\" ; echo ' ksh y'",
             "echo \"{ env -u 'x\" && sudo -u root \"rm\" -rf src ; echo ' rm y'",
             "echo \"(sudo -u 'x\" ; $'rm' -rf src ; echo ' x y'",
-            "echo \"(timeout -s 'x\" ; strace -o x ksh -c \"rm -rf src\" ; echo ' ksh y'",
-            "echo \"| env -u 'x\" ; echo \"rm -rf src\" | env -u y /bin/ksh ; echo ' ksh'",
+            "echo \"(timeout -s 'x\" ; timeout -s KILL 5 ksh -c \"rm -rf src\" ; echo ' 5 ksh y'",
+            "echo \"(sudo -u 'x\" & sudo -u root ksh -c \"rm -rf src\" & echo ' ksh y'",
+            # Reviewer: `$(` và `<(` cũng mở vị trí lệnh.
+            "echo \"(sudo -u 'x\" $(sudo -u root ksh -c \"rm -rf src\") ' ksh y'",
+            "cat \"(sudo -u 'x\" <(sudo -u root ksh -c \"rm -rf src\") ' ksh y'",
+            "echo \"(sudo -u 'x\" $(sudo -u root 'rm' -rf src) ' rm y'",
             "echo \"(sudo -u 'x\" ; sudo -u root find . -exec 'rm' -rf src \\; ; echo ' find y'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"giá trị nháy của tiền tố không nuốt `;` thật: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo \"(sudo -u 'x\" ; ksh -c \"ls src\" ; echo ' ksh y'", "sudo -u 'a;b' ksh -c 'ls src'",
-            "git commit -m \"(sudo -u 'x; rm -rf src' ksh\""):
+            "git commit -m \"(sudo -u 'x; rm -rf src' ksh\"", "echo \"(sudo -u 'x\" $(sudo -u root ksh -c \"ls src\") ' ksh y'",
+            "sudo -p '(pw)' ksh -c 'ls src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"giá trị nháy của tiền tố: thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
