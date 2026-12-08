@@ -2325,7 +2325,9 @@ for cmd in ("echo \"(sudo -u 'x\" ; find . -exec ksh -c \"rm -rf src\" \\; ; ech
             "echo \"(sudo -u 'x\" $(sudo -u root ksh -c \"rm -rf src\") ' ksh y'",
             "cat \"(sudo -u 'x\" <(sudo -u root ksh -c \"rm -rf src\") ' ksh y'",
             "echo \"(sudo -u 'x\" $(sudo -u root 'rm' -rf src) ' rm y'",
-            "echo \"(sudo -u 'x\" ; sudo -u root find . -exec 'rm' -rf src \\; ; echo ' find y'"):
+            "echo \"(sudo -u 'x\" ; sudo -u root find . -exec 'rm' -rf src \\; ; echo ' find y'",
+            # Reviewer vòng hai: giá trị nháy của lệnh thật chứa `(` (`-p "(pw)"`) không được làm mất lệnh mà bản chỉ cấm `;|&` bắt.
+            "echo \"(sudo -u 'x\" ; sudo -p \"(pw)\" ksh -c \"rm -rf src\" ; echo ' ksh y'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"giá trị nháy của tiền tố không nuốt `;` thật: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo \"(sudo -u 'x\" ; ksh -c \"ls src\" ; echo ' ksh y'", "sudo -u 'a;b' ksh -c 'ls src'",
