@@ -718,16 +718,19 @@ PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
 
 
 # Lệnh thay thế bằng backtick (`` echo `ksh -c 'rm -rf src'` ``, 2.8): bash chạy phần giữa như `$(…)`, nhưng các bước đọc shell
-# khác, tiền tố mở rộng, find -exec, tên có nháy và ống qua tiền tố chỉ nhận `$(`. Viết lại backtick ngoài nháy đơn và không sau
-# `\` thành `$(`/`)` xen kẽ (trong nháy kép backtick vẫn là lệnh thay thế); một lượt quét trái→phải, tuyến tính.
-_BT_OUT = re.compile(r"\\[\s\S]|'[^']*'?|[\"`]")  # ngoài nháy kép: `\x`, chuỗi nháy đơn, `"`, backtick
-_BT_IN = re.compile(r"\\[\s\S]|[\"`]")  # trong nháy kép: `'` là chữ
+# khác, tiền tố mở rộng, find -exec, tên có nháy và ống qua tiền tố chỉ nhận `$(`. Viết lại mỗi khối backtick đóng thành `$(…)`,
+# quét trái→phải như bash (reviewer): ngoài nháy kép bỏ qua `\x`, `$'…'` (có `\'`), chuỗi nháy đơn và comment (`#` đầu từ, tới
+# hết dòng); trong nháy kép chỉ `\x`. Khối backtick (ở cả hai nơi) kéo tới backtick không thoát kế tiếp, bất kể nháy trong nó;
+# backtick không đóng (bash báo lỗi cú pháp) thì dừng, không viết lại. Mỗi ký tự đầu một nhánh, không quay lui: tuyến tính.
+_BT_BLOCK = r"`(?:[^`\\]|\\[\s\S])*(?P<close>`?)"  # close: backtick đóng (rỗng nếu không đóng)
+_BT_OUT = re.compile(r"\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^ \t\n;&|()<>])#[^\n]*|\"|" + _BT_BLOCK)
+_BT_IN = re.compile(r"\\[\s\S]|\"|" + _BT_BLOCK)  # trong nháy kép: `'`, `#` là chữ
 
 
 def backtick_sub(cmd):
     if "`" not in cmd:
         return None
-    parts, pos, i, dq, n = [], 0, 0, False, 0
+    parts, pos, i, dq = [], 0, 0, False
     while True:
         m = (_BT_IN if dq else _BT_OUT).search(cmd, i)
         if m is None:
@@ -735,11 +738,12 @@ def backtick_sub(cmd):
         t, i = m.group(), m.end()
         if t == '"':
             dq = not dq
-        elif t == "`":
-            n += 1
-            parts += [cmd[pos:m.start()], "$(" if n % 2 else ")"]
+        elif t[0] == "`":
+            if not m.group("close"):
+                break
+            parts += [cmd[pos:m.start()], "$(", t[1:-1], ")"]
             pos = i
-    return "".join(parts) + cmd[pos:] if n else None
+    return "".join(parts) + cmd[pos:] if parts else None
 
 
 def pipe_sh_path(cmd, rx=None):
