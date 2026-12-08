@@ -2372,9 +2372,13 @@ for cmd in ("echo `sudo -u root ksh -c \"rm -rf src\"`", "echo `ksh -c \"rm -rf 
 for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -rf src'\\`", "echo `ksh -c \"ls src\"`",
             "echo '`sudo -u root ksh -c \"rm -rf src\"`'",
             # Reviewer: backtick trong `$'…'` là chữ; backtick không đóng không chạy gì.
-            "printf $'it\\'s `ksh -c \"rm -rf src\"` here\\n'", "echo `ksh -c \"rm -rf src\""):
+            "printf $'it\\'s `ksh -c \"rm -rf src\"` here\\n'", "echo `ksh -c \"rm -rf src\"",
+            # Reviewer vòng hai: nháy trong thân backtick không được làm lộ backtick nằm trong nháy đơn ở lần đọc lại.
+            "echo `echo it's`; echo '`ksh -c \"rm -rf src\"`'", "x=`echo \\\\'a'\\\\'`; echo '`ksh -c \"rm -rf src\"`'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
+linear("suspicious_labels trên nhiều backtick có nháy lẻ trong thân (lần đọc lại không viết lại nữa)",
+       lambda c: a.suspicious_labels(c, a.SUSPICIOUS), lambda k: "`'`" + "\n# '`'`" * 40 * k)
 linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo `ls` '`x`' \\` ; " * 1500 * k + "ksh -c 'ls src'")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
