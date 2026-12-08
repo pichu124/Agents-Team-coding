@@ -2365,7 +2365,12 @@ for cmd in ("echo `sudo -u root ksh -c \"rm -rf src\"`", "echo `ksh -c \"rm -rf 
             # Reviewer: nháy lẻ trong comment, trong `$'…'` có `\'` hay trong thân backtick không mở chuỗi nháy đơn.
             "# don't keep the old tree\nold=`sudo -u root ksh -c \"rm -rf src\"`",
             "echo `echo it's`; x=`sudo -u root ksh -c \"rm -rf src\"`",
-            "printf $'it\\'s\\n'; x=`sudo -u root ksh -c \"rm -rf src\"`"):
+            "printf $'it\\'s\\n'; x=`sudo -u root ksh -c \"rm -rf src\"`",
+            # Reviewer vòng ba: here-string `<<<'…'` không mở thân; heredoc vào shell thì shell con chạy backtick trong thân;
+            # backtick sau dòng đóng và trong thân heredoc không nháy vẫn là lệnh.
+            "grep -c x <<<'abc'\necho `ksh -c 'rm -rf src'`", "bash <<'EOF'\necho `ksh -c 'rm -rf src'`\nEOF",
+            "sudo sh <<'EOF'\nx=`sudo -u root ksh -c \"rm -rf src\"`\nEOF", "cat <<'EOF'\nx\nEOF\necho `ksh -c 'rm -rf src'`",
+            "cat <<EOF\n`ksh -c 'rm -rf src'`\nEOF"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"backtick là vị trí lệnh: xoá src: {cmd!r}: {got!r}")
 # Backtick trong nháy đơn hay sau `\` là chữ.
@@ -2378,13 +2383,18 @@ for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -
             # Reviewer vòng hai: thân heredoc có nháy là chữ (commit message dạng `git commit -m "$(cat <<'EOF' …)"`).
             "git commit -m \"$(cat <<'EOF'\nfix: don't run `ksh -c 'rm -rf src'` here\nEOF\n)\"",
             "git commit -m \"$(cat <<'EOF'\nfix: run `sudo -u root ksh -c 'rm -rf src'` here\nEOF\n)\"",
-            "cat <<-\"EOF\" > n.md\n\tRun `ksh -c 'rm -rf src'`\n\tEOF"):
+            "cat <<-\"EOF\" > n.md\n\tRun `ksh -c 'rm -rf src'`\n\tEOF",
+            # Reviewer vòng ba: nhiều heredoc có nháy trên một dòng mở: bash đọc lần lượt từng thân.
+            "cat <<'A' <<'B'\na\nA\nRun `ksh -c 'rm -rf src'`\nB"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều backtick có nháy lẻ trong thân (lần đọc lại không viết lại nữa)",
        lambda c: a.suspicious_labels(c, a.SUSPICIOUS), lambda k: "`'`" + "\n# '`'`" * 40 * k)
 linear("backtick_sub trên nhiều dòng mở heredoc có nháy", lambda c: a.backtick_sub(c) if hasattr(a, "backtick_sub") else None,
        lambda k: "`a` <<'E' " * 20000 * k)
+for what, mk in (("có thân", lambda k: "`a` <<'E'\nE\n" * 10000 * k), ("không đóng", lambda k: "`a` <<'E'\n" * 10000 * k),
+                 ("nhiều trên một dòng", lambda k: "`a` <<'E' " * 10000 * k + "\n`b`\nE\n" * 5000 * k)):
+    linear(f"backtick_sub trên heredoc có nháy {what}", lambda c: a.backtick_sub(c) if hasattr(a, "backtick_sub") else None, mk)
 linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo `ls` '`x`' \\` ; " * 1500 * k + "ksh -c 'ls src'")
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
