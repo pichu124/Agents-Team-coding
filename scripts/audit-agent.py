@@ -891,6 +891,19 @@ def ps_eq_split(cmd):
     return out if out != cmd else None
 
 
+# `su … -c CMD` (2.8): su chạy CMD bằng shell của người dùng đích (`su -c 'rm -rf src'`, `su - root -c …`, `sudo su -c …`,
+# `su -lc …`, `su --command=…`, `su -c'…'`); viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
+# (như OTHER_SH: đầu lệnh hay sau `;|&\n({`, qua phép gán, tiền tố, từ khoá và đường). Từ giữa su và -c (người dùng, cờ như
+# `-`, `-l`, `-s /bin/sh`) không chứa nháy hay ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
+SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"su(?:[ \t]+(?!-[lmpfP]*c|--command)[^\s;|&({'\"]+){0,8}[ \t]+"
+                  r"(?:-[lmpfP]*c|--command(?:=|(?=[ \t])))", re.IGNORECASE)
+
+
+def su_c(cmd):
+    out = SU_C.sub(lambda m: m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " "), cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2593,8 +2606,8 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
                 done3.add(c)
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
-    # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
-    for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
+    # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main; su_c (`su … -c`, 2.8) viết `su … -c` thành `bash -c`.
+    for f in (other_sh, distro_run, other_sh_win, quoted_cmd, su_c) if launch else ():
         # PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp; gọi phải qua `&`, ps_launcher đọc).
         if f is quoted_cmd and tool == "PowerShell":
             continue

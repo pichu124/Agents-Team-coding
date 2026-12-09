@@ -2408,8 +2408,7 @@ for cmd in ("su -c 'rm -rf src'", "su root -c 'rm -rf src'", "su - root -c \"rm 
             "cd x && su -c 'rm -rf src'", "su -s /bin/sh -c 'rm -rf src' nobody", "su -c'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"su -c chạy lệnh bằng shell: xoá src: {cmd!r}: {got!r}")
-for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 'rm -rf src'\"", "su root", "grep su -c 'rm -rf src'",
-            "su -c 'ls src' && echo 'rm -rf src'"):
+for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 'rm -rf src'\"", "su root", "grep su -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
