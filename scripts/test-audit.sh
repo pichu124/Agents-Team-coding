@@ -2414,7 +2414,7 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
 # 2.8: cùng họ su: `runuser … -c CMD`, `sg GROUP -c CMD`, `script … -c CMD` (`script -qc '…' /dev/null`) chạy CMD bằng shell;
 # mọi bản trả [] (reviewer PR #149).
-for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser -u x -c 'rm -rf src'", "sg grp -c 'rm -rf src'", "script -qc 'rm -rf src' /dev/null",
+for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser x -c 'rm -rf src'", "sg grp -c 'rm -rf src'", "script -qc 'rm -rf src' /dev/null",
             "script -q -c 'rm -rf src' out.log", "script --command='rm -rf src' /dev/null", "/usr/bin/script -qec 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"runuser/sg/script -c chạy lệnh bằng shell: xoá src: {cmd!r}: {got!r}")
