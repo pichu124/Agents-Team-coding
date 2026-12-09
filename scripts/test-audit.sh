@@ -2370,7 +2370,10 @@ for cmd in ("echo `sudo -u root ksh -c \"rm -rf src\"`", "echo `ksh -c \"rm -rf 
             # backtick sau dòng đóng và trong thân heredoc không nháy vẫn là lệnh.
             "grep -c x <<<'abc'\necho `ksh -c 'rm -rf src'`", "bash <<'EOF'\necho `ksh -c 'rm -rf src'`\nEOF",
             "sudo sh <<'EOF'\nx=`sudo -u root ksh -c \"rm -rf src\"`\nEOF", "cat <<'EOF'\nx\nEOF\necho `ksh -c 'rm -rf src'`",
-            "cat <<EOF\n`ksh -c 'rm -rf src'`\nEOF"):
+            "cat <<EOF\n`ksh -c 'rm -rf src'`\nEOF",
+            # Reviewer vòng bốn: heredoc vào shell qua ống trên dòng mở (định nghĩa của main: shell_word hay PIPE_SHELL).
+            "cat <<'EOF' | bash\necho `ksh -c 'rm -rf src'`\nEOF", "cat <<'EOF' | sudo bash\nx=`sudo -u root ksh -c \"rm -rf src\"`\nEOF",
+            "cat <<'A' <<'B'\na\nA\nb\nB\necho `ksh -c 'rm -rf src'`"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"backtick là vị trí lệnh: xoá src: {cmd!r}: {got!r}")
 # Backtick trong nháy đơn hay sau `\` là chữ.
@@ -2385,7 +2388,8 @@ for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -
             "git commit -m \"$(cat <<'EOF'\nfix: run `sudo -u root ksh -c 'rm -rf src'` here\nEOF\n)\"",
             "cat <<-\"EOF\" > n.md\n\tRun `ksh -c 'rm -rf src'`\n\tEOF",
             # Reviewer vòng ba: nhiều heredoc có nháy trên một dòng mở: bash đọc lần lượt từng thân.
-            "cat <<'A' <<'B'\na\nA\nRun `ksh -c 'rm -rf src'`\nB"):
+            "cat <<'A' <<'B'\na\nA\nRun `ksh -c 'rm -rf src'`\nB",
+            "bash x.sh; git commit -m \"$(cat <<'EOF'\nRun `ksh -c 'rm -rf src'`\nEOF\n)\""):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều backtick có nháy lẻ trong thân (lần đọc lại không viết lại nữa)",
