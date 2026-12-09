@@ -2606,8 +2606,8 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
                 done3.add(c)
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
     # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
-    # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main; su_c (`su … -c`, 2.8) viết `su … -c` thành `bash -c`.
-    for f in (other_sh, distro_run, other_sh_win, quoted_cmd, su_c) if launch else ():
+    # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
+    for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
         # PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp; gọi phải qua `&`, ps_launcher đọc).
         if f is quoted_cmd and tool == "PowerShell":
             continue
@@ -2668,6 +2668,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
             if c and c not in done3:
                 done3.add(c)
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=full, ext=False) if x not in labels]
+    # `su … -c` (su_c, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `su -c 'ksh -c …'` qua
+    # other_sh; đặt trong vòng launch=True ở trên thì mỗi thứ tự áp các hàm khớp là một lần đọc (38 lên 173, reviewer).
+    c = su_c(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tên shell thêm đọc stdin (other_sh_more_stdin, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
     c = other_sh_more_stdin(cmd) if launch and ext else None
     if c and c not in done3:
