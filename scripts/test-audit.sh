@@ -2412,6 +2412,15 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+# 2.8: cùng họ su: `runuser … -c CMD`, `sg GROUP -c CMD`, `script … -c CMD` (`script -qc '…' /dev/null`) chạy CMD bằng shell;
+# mọi bản trả [] (reviewer PR #149).
+for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser x -c 'rm -rf src'", "sg grp -c 'rm -rf src'", "script -qc 'rm -rf src' /dev/null",
+            "script -q -c 'rm -rf src' out.log", "script --command='rm -rf src' /dev/null", "/usr/bin/script -qec 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"runuser/sg/script -c chạy lệnh bằng shell: xoá src: {cmd!r}: {got!r}")
+for cmd in ("script -q out.log", "sg docker", "script -qc 'ls src' /dev/null", "echo script -c 'rm -rf src'", "runuser -l x -c 'ls src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"runuser/sg/script -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 # Reviewer: su_c không được nhân số lần đọc lại (đặt trong vòng launch=True cùng other_sh, distro_run, other_sh_win, quoted_cmd
 # thì mỗi thứ tự áp các hàm khớp là một lần đọc: 38 lên 173 lần, lệnh 13 KB 3 lên 16 giây). Đếm lời gọi suspicious_labels:
 # thêm `su -c 'ls' ; ` thì số lần đọc không quá gấp đôi.

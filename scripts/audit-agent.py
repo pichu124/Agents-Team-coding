@@ -892,11 +892,13 @@ def ps_eq_split(cmd):
 
 
 # `su … -c CMD` (2.8): su chạy CMD bằng shell của người dùng đích (`su -c 'rm -rf src'`, `su - root -c …`, `sudo su -c …`,
-# `su -lc …`, `su --command=…`, `su -c'…'`); viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
+# `su -lc …`, `su --command=…`, `su -c'…'`); cùng họ: `runuser … -c`, `sg GROUP -c`, `script -qc '…' FILE` (reviewer PR #149).
+# Viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
 # (như OTHER_SH: đầu lệnh hay sau `;|&\n({`, qua phép gán, tiền tố, từ khoá và đường). Từ giữa su và -c (người dùng, cờ như
 # `-`, `-l`, `-s /bin/sh`) không chứa nháy hay ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
-SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"su(?:[ \t]+(?!-[lmpfP]*c|--command)[^\s;|&({'\"]+){0,8}[ \t]+"
-                  r"(?:-[lmpfP]*c|--command(?:=|(?=[ \t])))", re.IGNORECASE)
+SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"(?:su|runuser|sg|script)"
+                  r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)[^\s;|&({'\"]+){0,8}[ \t]+"
+                  r"(?:-[lmpfPqae]*c|--command(?:=|(?=[ \t])))", re.IGNORECASE)
 
 
 def su_c(cmd):
