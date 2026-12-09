@@ -717,6 +717,58 @@ PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
                           r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
 
 
+# Lệnh thay thế bằng backtick (`` echo `ksh -c 'rm -rf src'` ``, 2.8): bash chạy phần giữa như `$(…)`, nhưng các bước đọc shell
+# khác, tiền tố mở rộng, find -exec, tên có nháy và ống qua tiền tố chỉ nhận `$(`. Viết lại mỗi khối backtick đóng thành `$(…)`,
+# quét trái→phải như bash (reviewer): ngoài nháy kép bỏ qua `\x`, `$'…'` (có `\'`), chuỗi nháy đơn và comment (`#` đầu từ, tới
+# hết dòng); trong nháy kép chỉ `\x`. Khối backtick (ở cả hai nơi) kéo tới backtick không thoát kế tiếp, bất kể nháy trong nó;
+# backtick không đóng (bash báo lỗi cú pháp) thì dừng, không viết lại. Mỗi ký tự đầu một nhánh, không quay lui: tuyến tính.
+_BT_BLOCK = r"`(?:[^`\\]|\\[\s\S])*(?P<close>`?)"  # close: backtick đóng (rỗng nếu không đóng)
+# Dòng mở heredoc có nháy (`<<'EOF'`, `<<-"EOF"`, `<<\EOF`; không phải here-string `<<<`): thân là chữ, kể cả backtick (reviewer
+# vòng hai: commit message `git commit -m "$(cat <<'EOF' … `x` … EOF )"`), trừ khi heredoc vào shell (`bash <<'EOF'`, `sudo sh
+# <<'EOF'`: shell con chạy backtick trong thân, reviewer vòng ba). Phần còn lại của dòng mở vẫn quét; các thân của mọi heredoc có
+# nháy mở trên dòng đó bỏ qua lần lượt tới dòng đóng của từng cái (hay hết lệnh).
+_BT_HD = r"(?P<hd>(?<!<)<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<q1>[^'\n]+)'|\"(?P<q2>[^\"\n]+)\"|\\(?P<q3>\w+)))"
+_BT_OUT = re.compile(_BT_HD + r"|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^ \t\n;&|()<>])#[^\n]*|\"|" + _BT_BLOCK)
+_BT_IN = re.compile(_BT_HD + r"|\\[\s\S]|\"|" + _BT_BLOCK)  # trong nháy kép: `'`, `#` là chữ
+# Lệnh nhận heredoc là shell: tên shell (có thể sau đường, tiền tố như sudo) trong đoạn lệnh trước `<<` (nhìn lùi tối đa 256 ký tự).
+_BT_HD_SH = re.compile(r"(?:^|[\s/'\"])(?:bash|sh|zsh|dash|ksh\w*|mksh|pdksh|yash|posh|ash|busybox|fish|tcsh|csh|elvish|nu)"
+                       r"(?:\.exe)?['\"]?[ \t]+(?:-\S*[ \t]+)*$")
+
+
+def backtick_sub(cmd):
+    if "`" not in cmd:
+        return None
+    parts, pos, i, dq, pending, body, last_nl = [], 0, 0, False, [], 0, cmd.rfind("\n")
+    while True:
+        m = (_BT_IN if dq else _BT_OUT).search(cmd, i)
+        if pending and (m is None or m.start() >= body):
+            # Tới thân các heredoc có nháy của dòng mở: bỏ qua lần lượt (`\t*` trước tên khi `<<-`).
+            for name, dash in pending:
+                e = re.compile(r"^" + ("\t*" if dash else "") + re.escape(name) + r"$", re.M).search(cmd, body)
+                body = e.end() if e else len(cmd)
+            i, pending = body, []
+            continue
+        if m is None:
+            break
+        t, i = m.group(), m.end()
+        if m.group("hd"):
+            seg = cmd[max(0, m.start() - 256):m.start()]
+            seg = re.split(r"[\n;|&()]", seg)[-1]
+            # Mỗi dòng tìm `\n` tối đa một lần (khi chưa có heredoc chờ): tuyến tính.
+            if not _BT_HD_SH.search(seg) and i <= last_nl:
+                if not pending:
+                    body = cmd.find("\n", i) + 1
+                pending.append((m.group("q1") or m.group("q2") or m.group("q3"), m.group("dash")))
+        elif t == '"':
+            dq = not dq
+        elif t[0] == "`":
+            if not m.group("close"):
+                break
+            parts += [cmd[pos:m.start()], "$(", t[1:-1], ")"]
+            pos = i
+    return "".join(parts) + cmd[pos:] if parts else None
+
+
 def pipe_sh_path(cmd, rx=None):
     out = (rx or PIPE_SH_PATH).sub(r"|\1bash", cmd)
     return out if out != cmd else None
@@ -2392,7 +2444,7 @@ def reading_combos(cmd, tool="Bash"):
     return combos
 
 
-def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
+def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
@@ -2608,6 +2660,13 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True):
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
+    # Backtick viết lại thành `$(…)` (backtick_sub, 2.8): đọc lại đủ mọi bước (launch, ext) ở tầng đầu, một lần (bt=False): bản
+    # viết lại giữ nháy lẻ của thân backtick mà bash bỏ qua, nên viết lại lần nữa làm lộ backtick trong nháy đơn (báo nhầm) và
+    # đệ quy nhiều tầng (reviewer vòng hai). Không với PowerShell (backtick là ký tự thoát ở đó).
+    c = backtick_sub(cmd) if launch and ext and bt and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
     return labels
 
 
