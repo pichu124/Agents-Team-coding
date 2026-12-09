@@ -891,6 +891,19 @@ def ps_eq_split(cmd):
     return out if out != cmd else None
 
 
+# `su … -c CMD` (2.8): su chạy CMD bằng shell của người dùng đích (`su -c 'rm -rf src'`, `su - root -c …`, `sudo su -c …`,
+# `su -lc …`, `su --command=…`, `su -c'…'`); viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
+# (như OTHER_SH: đầu lệnh hay sau `;|&\n({`, qua phép gán, tiền tố, từ khoá và đường). Từ giữa su và -c (người dùng, cờ như
+# `-`, `-l`, `-s /bin/sh`) không chứa nháy hay ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
+SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"su(?:[ \t]+(?!-[lmpfP]*c|--command)[^\s;|&({'\"]+){0,8}[ \t]+"
+                  r"(?:-[lmpfP]*c|--command(?:=|(?=[ \t])))", re.IGNORECASE)
+
+
+def su_c(cmd):
+    out = SU_C.sub(lambda m: m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " "), cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2655,6 +2668,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
             if c and c not in done3:
                 done3.add(c)
                 labels += [x for x in suspicious_labels(c, patterns, tool, launch=full, ext=False) if x not in labels]
+    # `su … -c` (su_c, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `su -c 'ksh -c …'` qua
+    # other_sh; đặt trong vòng launch=True ở trên thì mỗi thứ tự áp các hàm khớp là một lần đọc (38 lên 173, reviewer).
+    c = su_c(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tên shell thêm đọc stdin (other_sh_more_stdin, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
     c = other_sh_more_stdin(cmd) if launch and ext else None
     if c and c not in done3:
