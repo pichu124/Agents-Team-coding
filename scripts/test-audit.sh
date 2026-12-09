@@ -2401,6 +2401,19 @@ for what, mk in (("có thân", lambda k: "`a` <<'E'\nE\n" * 10000 * k), ("không
     linear(f"backtick_sub trên heredoc có nháy {what}", lambda c: a.backtick_sub(c) if hasattr(a, "backtick_sub") else None, mk)
 linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo `ls` '`x`' \\` ; " * 1500 * k + "ksh -c 'ls src'")
+# 2.8: `su … -c CMD` chạy CMD bằng shell của người dùng đích (`su -c 'rm -rf src'`, `su - root -c …`, `sudo su -c …`,
+# `su --command=…`); mọi bản trả [] (backlog 2.8: "`su -c 'rm -rf src'`").
+for cmd in ("su -c 'rm -rf src'", "su root -c 'rm -rf src'", "su - root -c \"rm -rf src\"", "sudo su -c 'rm -rf src'",
+            "su -lc 'rm -rf src'", "su --command='rm -rf src'", "su --command 'rm -rf src' root", "/bin/su -c 'rm -rf src'",
+            "cd x && su -c 'rm -rf src'", "su -s /bin/sh -c 'rm -rf src' nobody", "su -c'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"su -c chạy lệnh bằng shell: xoá src: {cmd!r}: {got!r}")
+for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 'rm -rf src'\"", "su root", "grep su -c 'rm -rf src'",
+            "su -c 'ls src' && echo 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+linear("su_c trên nhiều su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "; su x y z" * 8000 * k)
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo \"(sudo -u 'x\" ; " * 1500 * k + "ksh -c 'rm -rf src'")
 linear("suspicious_labels trên nhiều `$(` trong giá trị nháy của tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
