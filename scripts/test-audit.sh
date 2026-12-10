@@ -2427,6 +2427,11 @@ linear("source_sub trên nhiều source <(", lambda c: a.source_sub(c) if hasatt
        lambda k: "; source <(x " * 10000 * k)
 linear("source_sub trên nháy dài trong <(", lambda c: a.source_sub(c) if hasattr(a, "source_sub") else None,
        lambda k: ". <(echo '" + "a" * 40000 * k)
+# `. <(. <(…))` lồng: mỗi lần sub chỉ gỡ tầng trong cùng; đọc lại từng tầng bằng suspicious_labels là bậc hai (600 tầng 10 giây).
+got = a.suspicious_labels(". <(. <(echo 'rm -rf src'))", a.SUSPICIOUS, tool="Bash")
+check("xoá đệ quy" in got, f"source lồng hai tầng: xoá src: {got!r}")
+linear("suspicious_labels trên . <( lồng nhiều tầng", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: ". <(" * 40 * k + "x" + ")" * 40 * k)
 # 2.8: ống vào shell qua nhóm lệnh (`| (bash)`, `| { sh -s; }`, `| (sudo bash)`) vẫn là shell đọc stdin; `| at now`, `| batch` đọc
 # lệnh từ stdin rồi chạy bằng sh. Mọi bản trả [] (PIPE_SHELL, pipe_sh_path chỉ nhận shell ngay sau `|`).
 for cmd in ("printf 'rm -rf src' | (bash)", "printf 'rm -rf src' | ( bash )", "printf 'rm -rf src' | { bash; }",
