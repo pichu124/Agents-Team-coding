@@ -2412,6 +2412,25 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+# 2.8: ống vào shell qua nhóm lệnh (`| (bash)`, `| { sh -s; }`, `| (sudo bash)`) vẫn là shell đọc stdin; `| at now`, `| batch` đọc
+# lệnh từ stdin rồi chạy bằng sh. Mọi bản trả [] (PIPE_SHELL, pipe_sh_path chỉ nhận shell ngay sau `|`).
+for cmd in ("printf 'rm -rf src' | (bash)", "printf 'rm -rf src' | ( bash )", "printf 'rm -rf src' | { bash; }",
+            "printf 'rm -rf src' | (sudo bash)", "printf 'rm -rf src' | { sh -s; }", "echo 'rm -rf src' | at now",
+            "echo 'rm -rf src' | at now + 5 minutes", "echo 'rm -rf src' | batch", "echo 'rm -rf src' | sudo at -m 10:00"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"ống vào shell qua nhóm lệnh hay at/batch: xoá src: {cmd!r}: {got!r}")
+for cmd in ("printf 'ls src' | (bash)", "echo 'rm -rf src' | (cat)", "echo 'rm -rf src' | at -f job.sh now", "echo 'rm -rf src' | at -l",
+            "echo 'rm -rf src' | { cat; }", "echo 'rm -rf /tmp/x' | batch",
+            # Reviewer: cờ gộp hay dính giá trị của at cũng không đọc lệnh từ stdin.
+            "echo 'rm -rf src' | at -fjob.sh now", "echo 'rm -rf src' | at -mf job.sh now", "echo 'rm -rf src' | at -lv",
+            "echo 'rm -rf src' | at -V"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"ống vào nhóm lệnh hay at: không phải shell đọc stdin hay thân vô hại: {cmd!r}: {got!r}")
+linear("pipe_group trên nhiều ống vào nhóm", lambda c: a.pipe_group(c) if hasattr(a, "pipe_group") else None,
+       lambda k: "| ( x " * 10000 * k)
+linear("pipe_group trên nhiều at", lambda c: a.pipe_group(c) if hasattr(a, "pipe_group") else None, lambda k: "| at " + "x " * 20000 * k)
+linear("pipe_group trên dải khoảng trắng trong nhóm", lambda c: a.pipe_group(c) if hasattr(a, "pipe_group") else None,
+       lambda k: "| (a" + " " * 5000 * k + "b")
 # 2.8: `watch [cờ] 'CMD'` ghép đối số rồi chạy bằng `sh -c` (`watch 'rm -rf src'`, `watch -n 1 "rm -rf src"`); `watch -x` thì exec
 # thẳng (tên lệnh là cả chuỗi, không xoá gì). Mọi bản trả [] với dạng có nháy.
 for cmd in ("watch 'rm -rf src'", "watch -n 1 \"rm -rf src\"", "watch -n1 -d 'rm -rf src'", "watch -t -n 0.5 'ksh -c \"rm -rf src\"'",

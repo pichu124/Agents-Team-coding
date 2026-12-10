@@ -920,6 +920,22 @@ def watch_c(cmd):
     return out if out != cmd else None
 
 
+# Ống vào shell qua nhóm lệnh hay hàng đợi (2.8): `| (bash)`, `| { sh -s; }`, `| (sudo bash)` vẫn là lệnh đọc stdin; `| at now`,
+# `| at -m 10:00`, `| batch` đọc lệnh từ stdin rồi chạy bằng sh. Viết `| ( X )`, `| { X; }` thành `| X` (X không có nháy, `;|&()<>{}`
+# hay xuống dòng), `| at …`/`| batch` thành `| bash` (trừ cờ -f, -l, -r, -d, -c, -V kể cả gộp `-mf`, `-fFILE`: không đọc stdin), rồi
+# các bước đọc ống (PIPE_SHELL, pipe_sh_path) nhận. Mỗi lần thử bắt đầu ở `|` và dừng ở ký tự cấm kế tiếp: tuyến tính.
+_PG_X = r"([^\s;|&()<>{}'\"](?:[^;|&()<>{}'\"\n]*[^\s;|&()<>{}'\"])?)"  # X: đầu và cuối không phải khoảng trắng, tham lam
+PIPE_GROUP = re.compile(r"(?<![|>])(\|&?[ \t]*)(?:\([ \t]*" + _PG_X + r"[ \t]*\)|\{[ \t]+" + _PG_X + r"[ \t]*;[ \t]*\})")
+PIPE_AT = re.compile(r"(?<![|>])(\|&?[ \t]*)(?:(?:sudo[ \t]+(?:-[^\s;|&()<>'\"]*[ \t]+)*)?"
+                     r"at(?:[ \t]+(?!-[A-Za-z]*[flrdcV])[^\s;|&()<>'\"]+){1,8}|batch)(?=[ \t]*(?:$|[\n;|&)]))")
+
+
+def pipe_group(cmd):
+    out = PIPE_GROUP.sub(lambda m: m.group(1) + (m.group(2) or m.group(3)), cmd)
+    out = PIPE_AT.sub(r"\1bash", out)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2690,6 +2706,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
+    # Ống vào shell qua nhóm lệnh hay at/batch (pipe_group, 2.8): đọc lại đủ mọi bước một lần ở tầng đầu (pipe_sh_path, PIPE_SHELL
+    # cần ext); bản viết lại không còn dạng nhóm sau `|` nên lần đọc đó không viết lại nữa.
+    c = pipe_group(cmd) if launch and ext and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
     # `watch [cờ] 'CMD'` (watch_c, 2.8): như su_c, một lần đọc ở tầng đầu.
     c = watch_c(cmd) if launch and ext else None
     if c and c not in done3:
