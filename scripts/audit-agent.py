@@ -906,6 +906,20 @@ def su_c(cmd):
     return out if out != cmd else None
 
 
+# `watch [cờ] 'CMD'` (2.8): procps watch ghép đối số rồi chạy bằng `sh -c` (`watch 'rm -rf src'`, `watch -n 1 "rm -rf src"`); viết
+# lại `watch [cờ] ` thành `bash -c ` khi đối số kế là chuỗi nháy. Không với `-x`/`--exec` (exec thẳng, không qua shell). Cờ: nhóm
+# cờ ngắn không có x, cờ dài (kèm `=giá trị`), số (giá trị của `-n`); tối đa 8, không chứa nháy hay ký tự mở vị trí lệnh: tuyến tính.
+WATCH_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"watch"
+                     r"(?:[ \t]+(?-i:-[a-wyzA-WYZ]+(?:[\d.]+|=[^\s;|&({'\"]*)?|--(?!exec\b)[\w-]+(?:=[^\s;|&({'\"]*)?|[\d.]+)){0,8}"
+                     r"[ \t]+(?=['\"])",
+                     re.IGNORECASE)
+
+
+def watch_c(cmd):
+    out = WATCH_C.sub(r"\1bash -c ", cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2673,6 +2687,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
     # `su … -c` (su_c, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `su -c 'ksh -c …'` qua
     # other_sh; đặt trong vòng launch=True ở trên thì mỗi thứ tự áp các hàm khớp là một lần đọc (38 lên 173, reviewer).
     c = su_c(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
+    # `watch [cờ] 'CMD'` (watch_c, 2.8): như su_c, một lần đọc ở tầng đầu.
+    c = watch_c(cmd) if launch and ext else None
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]

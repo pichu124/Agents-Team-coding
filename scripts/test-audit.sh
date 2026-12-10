@@ -2412,6 +2412,17 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+# 2.8: `watch [cờ] 'CMD'` ghép đối số rồi chạy bằng `sh -c` (`watch 'rm -rf src'`, `watch -n 1 "rm -rf src"`); `watch -x` thì exec
+# thẳng (tên lệnh là cả chuỗi, không xoá gì). Mọi bản trả [] với dạng có nháy.
+for cmd in ("watch 'rm -rf src'", "watch -n 1 \"rm -rf src\"", "watch -n1 -d 'rm -rf src'", "watch -t -n 0.5 'ksh -c \"rm -rf src\"'",
+            "sudo watch 'rm -rf src'", "cd x && watch --interval 2 'rm -rf src'", "watch -e -g 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"watch chạy đối số bằng sh -c: xoá src: {cmd!r}: {got!r}")
+for cmd in ("watch 'ls src'", "watch -x 'rm -rf src'", "echo watch 'rm -rf src'", "watch -n 1 'rm -rf /tmp/x'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"watch: thân vô hại, -x hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+linear("watch_c trên nhiều cờ", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "watch " + "-d " * 20000 * k + "'ls'")
+linear("watch_c trên nhiều watch", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "; watch -n 1 x" * 8000 * k)
 # 2.8: cùng họ su: `runuser … -c CMD`, `sg GROUP -c CMD`, `script … -c CMD` (`script -qc '…' /dev/null`) chạy CMD bằng shell;
 # mọi bản trả [] (reviewer PR #149).
 for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser x -c 'rm -rf src'", "sg grp -c 'rm -rf src'", "script -qc 'rm -rf src' /dev/null",
