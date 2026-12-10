@@ -946,7 +946,14 @@ SOURCE_STDIN = re.compile(_SRC_HEAD + r"(?:\.|source)[ \t]+/(?:dev/stdin|dev/fd/
 
 
 def source_sub(cmd):
-    out = SOURCE_PROC.sub(lambda m: m.group(1) + m.group(2).strip() + " | bash", cmd)
+    # Mỗi lần sub chỉ gỡ tầng `. <(` trong cùng (thân không chứa `(`): gỡ tới điểm dừng, tối đa 8 tầng, ngay ở đây; lần đọc lại
+    # không gọi source_sub nữa (src=False), nếu không mỗi tầng là một lần suspicious_labels đủ chuỗi (bậc hai).
+    out = cmd
+    for _ in range(8):
+        nxt = SOURCE_PROC.sub(lambda m: m.group(1) + m.group(2).strip() + " | bash", out)
+        if nxt == out:
+            break
+        out = nxt
     out = SOURCE_STDIN.sub(r"\1bash", out)
     return out if out != cmd else None
 
@@ -2504,7 +2511,7 @@ def reading_combos(cmd, tool="Bash"):
     return combos
 
 
-def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True):
+def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True, src=True):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
@@ -2722,10 +2729,10 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # `source <(CMD)`, `source /dev/stdin` (source_sub, 2.8): như pipe_group, đọc lại đủ mọi bước một lần ở tầng đầu.
-    c = source_sub(cmd) if launch and ext and tool != "PowerShell" else None
+    c = source_sub(cmd) if launch and ext and src and tool != "PowerShell" else None
     if c and c not in done3:
         done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
+        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False, src=False) if x not in labels]
     # Ống vào shell qua nhóm lệnh hay at/batch (pipe_group, 2.8): đọc lại đủ mọi bước một lần ở tầng đầu (pipe_sh_path, PIPE_SHELL
     # cần ext); bản viết lại không còn dạng nhóm sau `|` nên lần đọc đó không viết lại nữa.
     c = pipe_group(cmd) if launch and ext and tool != "PowerShell" else None
