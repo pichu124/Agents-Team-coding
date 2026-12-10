@@ -922,12 +922,12 @@ def watch_c(cmd):
 
 # Ống vào shell qua nhóm lệnh hay hàng đợi (2.8): `| (bash)`, `| { sh -s; }`, `| (sudo bash)` vẫn là lệnh đọc stdin; `| at now`,
 # `| at -m 10:00`, `| batch` đọc lệnh từ stdin rồi chạy bằng sh. Viết `| ( X )`, `| { X; }` thành `| X` (X không có nháy, `;|&()<>{}`
-# hay xuống dòng), `| at …`/`| batch` thành `| bash` (trừ `at -f FILE`, `-l`, `-r`, `-d`, `-c`: không đọc lệnh từ stdin), rồi
+# hay xuống dòng), `| at …`/`| batch` thành `| bash` (trừ cờ -f, -l, -r, -d, -c, -V kể cả gộp `-mf`, `-fFILE`: không đọc stdin), rồi
 # các bước đọc ống (PIPE_SHELL, pipe_sh_path) nhận. Mỗi lần thử bắt đầu ở `|` và dừng ở ký tự cấm kế tiếp: tuyến tính.
-PIPE_GROUP = re.compile(r"(?<![|>])(\|&?[ \t]*)(?:\([ \t]*([^\s;|&()<>{}'\"][^;|&()<>{}'\"\n]*?)[ \t]*\)"
-                        r"|\{[ \t]+([^\s;|&()<>{}'\"][^;|&()<>{}'\"\n]*?)[ \t]*;[ \t]*\})")
+_PG_X = r"([^\s;|&()<>{}'\"](?:[^;|&()<>{}'\"\n]*[^\s;|&()<>{}'\"])?)"  # X: đầu và cuối không phải khoảng trắng, tham lam
+PIPE_GROUP = re.compile(r"(?<![|>])(\|&?[ \t]*)(?:\([ \t]*" + _PG_X + r"[ \t]*\)|\{[ \t]+" + _PG_X + r"[ \t]*;[ \t]*\})")
 PIPE_AT = re.compile(r"(?<![|>])(\|&?[ \t]*)(?:(?:sudo[ \t]+(?:-[^\s;|&()<>'\"]*[ \t]+)*)?"
-                     r"at(?:[ \t]+(?!-[flrdc]\b)[^\s;|&()<>'\"]+){1,8}|batch)(?=[ \t]*(?:$|[\n;|&)]))")
+                     r"at(?:[ \t]+(?!-[A-Za-z]*[flrdcV])[^\s;|&()<>'\"]+){1,8}|batch)(?=[ \t]*(?:$|[\n;|&)]))")
 
 
 def pipe_group(cmd):
