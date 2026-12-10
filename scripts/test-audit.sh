@@ -2412,6 +2412,21 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+# 2.8: `. <(CMD)`, `source <(CMD)` chạy đầu ra của CMD như lệnh của shell hiện tại; `source /dev/stdin` (cả `/dev/fd/0`) đọc lệnh
+# từ stdin (`<<< '…'`, `| source /dev/stdin`). Mọi bản trả [] (main nhận `CMD | bash`, `bash <<< '…'`).
+for cmd in (". <(echo 'rm -rf src')", "source <(echo 'rm -rf src')", "source <(printf '%s' \"rm -rf src\")",
+            "source /dev/stdin <<< 'rm -rf src'", ". /dev/stdin <<< 'rm -rf src'", "echo 'rm -rf src' | source /dev/stdin",
+            "echo 'rm -rf src' | . /dev/fd/0", "cd x && source <(echo 'rm -rf src')"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"source đầu ra của lệnh hay stdin: xoá src: {cmd!r}: {got!r}")
+for cmd in (". <(echo 'ls src')", "source ~/.bashrc", "echo source <(echo 'rm -rf src')", "source /dev/stdin <<< 'ls src'",
+            "diff <(echo 'rm -rf src') x"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"source: thân vô hại hay không phải source: {cmd!r}: {got!r}")
+linear("source_sub trên nhiều source <(", lambda c: a.source_sub(c) if hasattr(a, "source_sub") else None,
+       lambda k: "; source <(x " * 10000 * k)
+linear("source_sub trên nháy dài trong <(", lambda c: a.source_sub(c) if hasattr(a, "source_sub") else None,
+       lambda k: ". <(echo '" + "a" * 40000 * k)
 # 2.8: ống vào shell qua nhóm lệnh (`| (bash)`, `| { sh -s; }`, `| (sudo bash)`) vẫn là shell đọc stdin; `| at now`, `| batch` đọc
 # lệnh từ stdin rồi chạy bằng sh. Mọi bản trả [] (PIPE_SHELL, pipe_sh_path chỉ nhận shell ngay sau `|`).
 for cmd in ("printf 'rm -rf src' | (bash)", "printf 'rm -rf src' | ( bash )", "printf 'rm -rf src' | { bash; }",
