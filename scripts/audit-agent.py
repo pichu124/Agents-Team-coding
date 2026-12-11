@@ -679,14 +679,18 @@ _PREFIX_ITEMS = (
     _pfx("unbuffer", "", False),
     _pfx("runuser", r"-[mpf]*[gGw]|--(?:group|supp-group|whitelist-environment)", False,
          r"(?-i:-[mpf]*u|--user)[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*(?:[ \t]+--)?"),
-    # coproc chạy lệnh đơn sau nó như lệnh thường (tên NAME chỉ đi với lệnh ghép); không có cờ: `coproc -x …` chạy lệnh `-x` (2.8).
-    _pfx("coproc", "", False, opt=r"(?!)"),
     _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)",
          False))
 _PREFIX_EXT = r"(?:(?:" + "|".join(_PREFIX_ITEMS) + r")){0,4}"
 assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
-OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)
-QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT), re.IGNORECASE)
+# `coproc CMD` (2.8) chạy lệnh đơn như lệnh thường. coproc là từ khoá: chỉ ở đầu lệnh, sau then/do…, trước phép gán và tiền tố
+# (`X=1 coproc …`, `sudo coproc …` gọi lệnh `coproc` không có); không cờ, NAME chỉ đi với lệnh ghép. Không ở ống (PIPE_SH_PATH):
+# stdin của coprocess là ống riêng nối với shell.
+_KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
+_KW_EXT = _KW_MAIN + r"(?:coproc[ \t]+)?"
+assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
+OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
+QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
 
 
 def other_sh_ext(cmd, rx=None):
@@ -701,8 +705,7 @@ def other_sh_ext(cmd, rx=None):
 # tiền tố được theo đường như `/usr/bin/env`), đường của shell, tên shell (bốn tên của PIPE_SHELL và các shell khác) rồi khoảng trắng,
 # `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
 # Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
-# Không có unbuffer: không có -p thì lệnh đọc pty chứ không đọc ống (2.8). Không có coproc: stdin của coprocess là ống riêng nối với
-# shell, không phải ống trước nó.
+# Không có unbuffer: không có -p thì lệnh đọc pty chứ không đọc ống (2.8).
 assert any(x.startswith(r"(?:unbuffer)") for x in _PREFIX_ITEMS)
 # Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
 # sudo và command chỉ nhận cờ có chạy lệnh (reviewer): `command -v`/`-V` chỉ in đường, sudo `-l` (liệt kê), `-e` (sudoedit), `-V`,
@@ -716,7 +719,7 @@ _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
                                          r"|--(?:(?!(?:list|edit|version|validate|remove-timestamp|help|host|other-user)\b)"
                                          r"[\w-]+(?:=[^\s;|&({]*)?)?)"),
     *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False),
-    *[x for x in _PREFIX_ITEMS[5:-1] if not x.startswith((r"(?:unbuffer)", r"(?:coproc)"))])) + r")){0,4}"
+    *[x for x in _PREFIX_ITEMS[5:-1] if not x.startswith(r"(?:unbuffer)")])) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
                           r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + "|" + _MORE_STDIN_NAMES[3:-1] + r")(?:\.exe)?"
                           r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
