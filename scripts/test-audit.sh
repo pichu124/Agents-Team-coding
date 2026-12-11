@@ -2412,6 +2412,41 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+# 2.8: su với từ có nháy (`su "$u" -c`, `su - 'root' -c`), tên có nháy hay `\` (`'su' -c`, `\su -c`: bash vẫn chạy su) và
+# `--session-command` (dạng dài của -c không tạo phiên mới): su chạy thân, xoá src; mọi bản trả [].
+for cmd in ("su --session-command='rm -rf src'", "su --session-command 'rm -rf src'", "su \"$u\" -c 'rm -rf src'",
+            "su 'root' -c 'rm -rf src'", "su - \"$USER\" -c 'rm -rf src'", "sudo su \"$u\" -c 'rm -rf src'",
+            "'su' -c 'rm -rf src'", "\"su\" -c 'rm -rf src'", "\\su -c 'rm -rf src'", "runuser \"$u\" -c 'rm -rf src'",
+            "cd x && 'su' - root -c 'rm -rf src'",
+            # Reviewer: cờ sau thắng (util-linux su ghi -c và --session-command vào cùng một biến).
+            "su --session-command=true -c 'rm -rf src'", "runuser --session-command=id -c 'rm -rf src'",
+            "su -s \"/bin/sh\" root -c 'rm -rf src'", "script -q \"out log\" -c 'rm -rf src'",
+            "su --session-command 'rm -rf src; true'", "runuser --session-command 'rm -rf src' x"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"su có nháy hay --session-command: xoá src: {cmd!r}: {got!r}")
+# Thân vô hại; không ở vị trí lệnh; chuỗi nháy chứa ký tự mở vị trí lệnh không là một từ của su.
+for cmd in ("su \"$u\" -c 'ls src'", "echo su \"$u\" -c 'rm -rf src'", "su --session-command='ls src'",
+            "git commit -m \"'su' -c 'rm -rf src'\"", "echo 'su' -c 'rm -rf src'", "grep 'su' -c 'rm -rf src'",
+            "su --session-command 'rm -rf src' -c ls", "su --session-command='rm -rf src' -c ls", "sg \"$g\" -c 'ls src'",
+            # Reviewer: thân --session-command chứa `;` vẫn thua -c sau nó; sg, script không có --session-command (báo lỗi, không chạy).
+            "su --session-command 'rm -rf src; true' -c ls", "su --session-command='rm -rf src; true' --command=ls",
+            "sg x --session-command 'rm -rf src'", "script --session-command 'rm -rf src'",
+            # Reviewer: getopt của util-linux phân biệt hoa thường: `--SESSION-COMMAND` là cờ lạ, su không chạy gì.
+            "su --SESSION-COMMAND 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"su có nháy: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "su " + "'x' " * 20000 * k + "-c ls")
+linear("su_c trên nhiều --session-command có từ sau", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "; su --session-command 'a;b' x 'y'" * 6000 * k)
+linear("su_c trên một --session-command có nhiều từ sau", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "su --session-command x" + " 'y'" * 20000 * k)
+# Reviewer: cờ in hoa (SU_C không phân biệt hoa thường) không được để phần quét của --session-command chạy qua mọi lần khớp sau.
+linear("su_c trên nhiều --SESSION-COMMAND trong `(`", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "su --SESSION-COMMAND x" + " (su --SESSION-COMMAND x" * 1000 * k)
+linear("su_c trên nhiều --SESSION-COMMAND trong `(` rồi -c", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "su --SESSION-COMMAND x" + " (su --SESSION-COMMAND x" * 1000 * k + " -c ls")
+linear("su_c trên nhiều 'su' có nháy", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "; 'su' \"x\" y" * 8000 * k)
 # 2.8: `. <(CMD)`, `source <(CMD)` chạy đầu ra của CMD như lệnh của shell hiện tại; `source /dev/stdin` (cả `/dev/fd/0`) đọc lệnh
 # từ stdin (`<<< '…'`, `| source /dev/stdin`). Mọi bản trả [] (main nhận `CMD | bash`, `bash <<< '…'`).
 for cmd in (". <(echo 'rm -rf src')", "source <(echo 'rm -rf src')", "source <(printf '%s' \"rm -rf src\")",

@@ -906,14 +906,48 @@ def ps_eq_split(cmd):
 # `su -lc …`, `su --command=…`, `su -c'…'`); cùng họ: `runuser … -c`, `sg GROUP -c`, `script -qc '…' FILE` (reviewer PR #149).
 # Viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
 # (như OTHER_SH: đầu lệnh hay sau `;|&\n({`, qua phép gán, tiền tố, từ khoá và đường). Từ giữa su và -c (người dùng, cờ như
-# `-`, `-l`, `-s /bin/sh`) không chứa nháy hay ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
-SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"(?:su|runuser|sg|script)"
-                  r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)[^\s;|&({'\"]+){0,8}[ \t]+"
-                  r"(?:-[lmpfPqae]*c|--command(?:=|(?=[ \t])))", re.IGNORECASE)
+# `-`, `-l`, `-s /bin/sh`) không chứa ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
+# Tên viết `'su'`, `"su"`, `\su` (bash bỏ nháy, `\` bỏ qua alias: vẫn chạy su); từ giữa có thể có đoạn nháy (`su "$u" -c`,
+# `su - 'root' -c`) không chứa ký tự mở vị trí lệnh (`;|&({`) nên các lần thử vẫn không chồng nhau; `--session-command` là -c
+# không tạo phiên mới, chỉ nhận ở cờ cuối: cờ sau thắng (`su --session-command=true -c 'rm -rf src'` chạy thân của -c; reviewer)
+# (2.8). Mỗi ký tự đầu của một từ chỉ vào một nhánh: tuyến tính.
+_SU_NAMES = r"(?:su|runuser|sg|script)"
+_SU_WORD = r"(?:[^\s;|&({'\"]|'[^'\n;|&({]*'|\"[^\"\n;|&({]*\")+"
+SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0]
+                  + r"(?P<name>\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
+                  + r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)" + _SU_WORD + r"){0,8}[ \t]+"
+                  r"(?:-[lmpfPqae]*c|(?P<lflag>(?-i:--session-command)|--command)(?:=|(?=[ \t])))", re.IGNORECASE)
+# Một từ của lệnh (chữ hay đoạn nháy đóng trên cùng dòng) sau khoảng trắng; dừng ở `;|&` hay xuống dòng ngoài nháy.
+_SU_TOK = re.compile(r"[ \t]*((?:[^\s;|&'\"]|'[^'\n]*'|\"[^\"\n]*\")+)")
+# Không phân biệt hoa thường như SU_C: mọi cờ mà SU_C nhận đều dừng phần quét, nên một lần quét không vượt qua lần khớp sau (reviewer:
+# `(su --SESSION-COMMAND x` lặp lại bậc hai).
+_SU_LATER_C = re.compile(r"-[lmpfPqae]*c|--(?:session-)?command(?:=|$)", re.IGNORECASE)
+
+
+def _su_session_ok(cmd, m):
+    """`--session-command` (phân biệt hoa thường như getopt) chỉ có ở su, runuser (sg, script báo cờ lạ, không chạy gì) và thua
+    -c/--command đứng sau nó (cờ sau
+    thắng; thân có `;|&({` thì không thành từ giữa nên regex lùi về cờ này, reviewer). Quét các từ còn lại của lệnh, bỏ từ đầu
+    (thân): mỗi lần khớp chỉ quét tới hết lệnh của nó, các lần khớp không chồng nhau nên tuyến tính."""
+    if m.group("name").strip("'\"\\").lower() not in ("su", "runuser"):
+        return False
+    pos, first = m.end(), True
+    while True:
+        t = _SU_TOK.match(cmd, pos)
+        if not t:
+            return True
+        pos = t.end()
+        if not first and _SU_LATER_C.match(t.group(1)):
+            return False
+        first = False
 
 
 def su_c(cmd):
-    out = SU_C.sub(lambda m: m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " "), cmd)
+    def rep(m):
+        if m.group("lflag") == "--session-command" and not _su_session_ok(cmd, m):
+            return m.group(0)
+        return m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " ")
+    out = SU_C.sub(rep, cmd)
     return out if out != cmd else None
 
 
