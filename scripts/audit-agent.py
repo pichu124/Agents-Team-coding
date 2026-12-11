@@ -906,16 +906,16 @@ def ps_eq_split(cmd):
 # `su -lc …`, `su --command=…`, `su -c'…'`); cùng họ: `runuser … -c`, `sg GROUP -c`, `script -qc '…' FILE` (reviewer PR #149).
 # Viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
 # (như OTHER_SH: đầu lệnh hay sau `;|&\n({`, qua phép gán, tiền tố, từ khoá và đường). Từ giữa su và -c (người dùng, cờ như
-# `-`, `-l`, `-s /bin/sh`) không chứa nháy hay ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
+# `-`, `-l`, `-s /bin/sh`) không chứa ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
 # Tên viết `'su'`, `"su"`, `\su` (bash bỏ nháy, `\` bỏ qua alias: vẫn chạy su); từ giữa có thể có đoạn nháy (`su "$u" -c`,
 # `su - 'root' -c`) không chứa ký tự mở vị trí lệnh (`;|&({`) nên các lần thử vẫn không chồng nhau; `--session-command` là -c
-# không tạo phiên mới (2.8). Mỗi ký tự đầu của một từ chỉ vào một nhánh: tuyến tính.
+# không tạo phiên mới, chỉ nhận ở cờ cuối: cờ sau thắng (`su --session-command=true -c 'rm -rf src'` chạy thân của -c; reviewer)
+# (2.8). Mỗi ký tự đầu của một từ chỉ vào một nhánh: tuyến tính.
 _SU_NAMES = r"(?:su|runuser|sg|script)"
 _SU_WORD = r"(?:[^\s;|&({'\"]|'[^'\n;|&({]*'|\"[^\"\n;|&({]*\")+"
-_SU_CFLAG = r"(?:-[lmpfPqae]*c|--(?:session-)?command)"
 SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0]
                   + r"(?:\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
-                  + r"(?:[ \t]+(?!" + _SU_CFLAG + r")" + _SU_WORD + r"){0,8}[ \t]+"
+                  + r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)" + _SU_WORD + r"){0,8}[ \t]+"
                   r"(?:-[lmpfPqae]*c|--(?:session-)?command(?:=|(?=[ \t])))", re.IGNORECASE)
 
 
