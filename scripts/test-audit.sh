@@ -2435,6 +2435,10 @@ for cmd in ("su \"$u\" -c 'ls src'", "echo su \"$u\" -c 'rm -rf src'", "su --ses
     check("xoá đệ quy" not in got, f"su có nháy: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
        lambda k: "su " + "'x' " * 20000 * k + "-c ls")
+linear("su_c trên nhiều --session-command có từ sau", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "; su --session-command 'a;b' x 'y'" * 6000 * k)
+linear("su_c trên một --session-command có nhiều từ sau", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "su --session-command x" + " 'y'" * 20000 * k)
 linear("su_c trên nhiều 'su' có nháy", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "; 'su' \"x\" y" * 8000 * k)
 # 2.8: `. <(CMD)`, `source <(CMD)` chạy đầu ra của CMD như lệnh của shell hiện tại; `source /dev/stdin` (cả `/dev/fd/0`) đọc lệnh
 # từ stdin (`<<< '…'`, `| source /dev/stdin`). Mọi bản trả [] (main nhận `CMD | bash`, `bash <<< '…'`).

@@ -914,13 +914,37 @@ def ps_eq_split(cmd):
 _SU_NAMES = r"(?:su|runuser|sg|script)"
 _SU_WORD = r"(?:[^\s;|&({'\"]|'[^'\n;|&({]*'|\"[^\"\n;|&({]*\")+"
 SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0]
-                  + r"(?:\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
+                  + r"(?P<name>\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
                   + r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)" + _SU_WORD + r"){0,8}[ \t]+"
-                  r"(?:-[lmpfPqae]*c|--(?:session-)?command(?:=|(?=[ \t])))", re.IGNORECASE)
+                  r"(?:-[lmpfPqae]*c|(?P<lflag>--(?:session-)?command)(?:=|(?=[ \t])))", re.IGNORECASE)
+# Một từ của lệnh (chữ hay đoạn nháy đóng trên cùng dòng) sau khoảng trắng; dừng ở `;|&` hay xuống dòng ngoài nháy.
+_SU_TOK = re.compile(r"[ \t]*((?:[^\s;|&'\"]|'[^'\n]*'|\"[^\"\n]*\")+)")
+_SU_LATER_C = re.compile(r"-[lmpfPqae]*c|--(?:session-)?command(?:=|$)")
+
+
+def _su_session_ok(cmd, m):
+    """`--session-command` chỉ có ở su, runuser (sg, script báo cờ lạ, không chạy gì) và thua -c/--command đứng sau nó (cờ sau
+    thắng; thân có `;|&({` thì không thành từ giữa nên regex lùi về cờ này, reviewer). Quét các từ còn lại của lệnh, bỏ từ đầu
+    (thân): mỗi lần khớp chỉ quét tới hết lệnh của nó, các lần khớp không chồng nhau nên tuyến tính."""
+    if m.group("name").strip("'\"\\").lower() not in ("su", "runuser"):
+        return False
+    pos, first = m.end(), True
+    while True:
+        t = _SU_TOK.match(cmd, pos)
+        if not t:
+            return True
+        pos = t.end()
+        if not first and _SU_LATER_C.match(t.group(1)):
+            return False
+        first = False
 
 
 def su_c(cmd):
-    out = SU_C.sub(lambda m: m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " "), cmd)
+    def rep(m):
+        if (m.group("lflag") or "").lower().startswith("--session") and not _su_session_ok(cmd, m):
+            return m.group(0)
+        return m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " ")
+    out = SU_C.sub(rep, cmd)
     return out if out != cmd else None
 
 
