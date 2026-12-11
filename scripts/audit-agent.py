@@ -916,14 +916,17 @@ _SU_WORD = r"(?:[^\s;|&({'\"]|'[^'\n;|&({]*'|\"[^\"\n;|&({]*\")+"
 SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0]
                   + r"(?P<name>\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
                   + r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)" + _SU_WORD + r"){0,8}[ \t]+"
-                  r"(?:-[lmpfPqae]*c|(?P<lflag>--(?:session-)?command)(?:=|(?=[ \t])))", re.IGNORECASE)
+                  r"(?:-[lmpfPqae]*c|(?P<lflag>(?-i:--session-command)|--command)(?:=|(?=[ \t])))", re.IGNORECASE)
 # Một từ của lệnh (chữ hay đoạn nháy đóng trên cùng dòng) sau khoảng trắng; dừng ở `;|&` hay xuống dòng ngoài nháy.
 _SU_TOK = re.compile(r"[ \t]*((?:[^\s;|&'\"]|'[^'\n]*'|\"[^\"\n]*\")+)")
-_SU_LATER_C = re.compile(r"-[lmpfPqae]*c|--(?:session-)?command(?:=|$)")
+# Không phân biệt hoa thường như SU_C: mọi cờ mà SU_C nhận đều dừng phần quét, nên một lần quét không vượt qua lần khớp sau (reviewer:
+# `(su --SESSION-COMMAND x` lặp lại bậc hai).
+_SU_LATER_C = re.compile(r"-[lmpfPqae]*c|--(?:session-)?command(?:=|$)", re.IGNORECASE)
 
 
 def _su_session_ok(cmd, m):
-    """`--session-command` chỉ có ở su, runuser (sg, script báo cờ lạ, không chạy gì) và thua -c/--command đứng sau nó (cờ sau
+    """`--session-command` (phân biệt hoa thường như getopt) chỉ có ở su, runuser (sg, script báo cờ lạ, không chạy gì) và thua
+    -c/--command đứng sau nó (cờ sau
     thắng; thân có `;|&({` thì không thành từ giữa nên regex lùi về cờ này, reviewer). Quét các từ còn lại của lệnh, bỏ từ đầu
     (thân): mỗi lần khớp chỉ quét tới hết lệnh của nó, các lần khớp không chồng nhau nên tuyến tính."""
     if m.group("name").strip("'\"\\").lower() not in ("su", "runuser"):
@@ -941,7 +944,7 @@ def _su_session_ok(cmd, m):
 
 def su_c(cmd):
     def rep(m):
-        if (m.group("lflag") or "").lower().startswith("--session") and not _su_session_ok(cmd, m):
+        if m.group("lflag") == "--session-command" and not _su_session_ok(cmd, m):
             return m.group(0)
         return m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " ")
     out = SU_C.sub(rep, cmd)
