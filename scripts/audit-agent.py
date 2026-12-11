@@ -688,7 +688,9 @@ assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 # thường, quoted_cmd không bỏ nháy nó); không cờ, NAME chỉ đi với lệnh ghép. Không ở ống (PIPE_SH_PATH):
 # stdin của coprocess là ống riêng nối với shell.
 _KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
-_KW_EXT = _KW_MAIN + r"(?:(?-i:coproc)[ \t]+)?"
+# `time` (cả `-p`) là từ khoá, coproc sau nó vẫn là từ khoá (`time coproc ksh -c …`, reviewer PR #154); chỉ nhận time khi theo sau là
+# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main.
+_KW_EXT = _KW_MAIN + r"(?:(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?(?=(?-i:coproc)[ \t]))?(?:(?-i:coproc)[ \t]+)?"
 assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
 QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
