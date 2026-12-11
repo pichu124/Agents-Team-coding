@@ -2412,6 +2412,22 @@ for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+# 2.8: su với từ có nháy (`su "$u" -c`, `su - 'root' -c`), tên có nháy hay `\` (`'su' -c`, `\su -c`: bash vẫn chạy su) và
+# `--session-command` (dạng dài của -c không tạo phiên mới): su chạy thân, xoá src; mọi bản trả [].
+for cmd in ("su --session-command='rm -rf src'", "su --session-command 'rm -rf src'", "su \"$u\" -c 'rm -rf src'",
+            "su 'root' -c 'rm -rf src'", "su - \"$USER\" -c 'rm -rf src'", "sudo su \"$u\" -c 'rm -rf src'",
+            "'su' -c 'rm -rf src'", "\"su\" -c 'rm -rf src'", "\\su -c 'rm -rf src'", "runuser \"$u\" -c 'rm -rf src'",
+            "cd x && 'su' - root -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"su có nháy hay --session-command: xoá src: {cmd!r}: {got!r}")
+# Thân vô hại; không ở vị trí lệnh; chuỗi nháy chứa ký tự mở vị trí lệnh không là một từ của su.
+for cmd in ("su \"$u\" -c 'ls src'", "echo su \"$u\" -c 'rm -rf src'", "su --session-command='ls src'",
+            "git commit -m \"'su' -c 'rm -rf src'\"", "echo 'su' -c 'rm -rf src'", "grep 'su' -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"su có nháy: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+       lambda k: "su " + "'x' " * 20000 * k + "-c ls")
+linear("su_c trên nhiều 'su' có nháy", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "; 'su' \"x\" y" * 8000 * k)
 # 2.8: `. <(CMD)`, `source <(CMD)` chạy đầu ra của CMD như lệnh của shell hiện tại; `source /dev/stdin` (cả `/dev/fd/0`) đọc lệnh
 # từ stdin (`<<< '…'`, `| source /dev/stdin`). Mọi bản trả [] (main nhận `CMD | bash`, `bash <<< '…'`).
 for cmd in (". <(echo 'rm -rf src')", "source <(echo 'rm -rf src')", "source <(printf '%s' \"rm -rf src\")",
