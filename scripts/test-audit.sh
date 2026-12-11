@@ -2677,6 +2677,10 @@ for cmd in ("xargs -I{} grep ksh <<< 'rm -rf src'", "xargs -I {} ksh -c 'ls {}'"
             "echo 'rm -rf src' | coproc ksh", "xargs -I {} grep ksh <<< 'rm -rf src'", "git commit -m 'coproc ksh -c \"rm -rf src\"'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"xargs -I{{}}/coproc: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+linear("suspicious_labels trên xargs nhiều cờ -I{}", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "xargs " + "-I{}{} " * 2000 * k + "ksh")
+linear("suspicious_labels trên sudo -u giá trị {} dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "sudo -u " + "{}x" * 8000 * k + " ksh")
 # 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
 # (`echo 'rm -rf src' | ksh`). Shell chạy thân và xoá src; mọi bản trả [] (main báo `bash<<'EOF'`, `… | bash -s`, `ksh <<< …`).
 for cmd in ("echo 'rm -rf src' | ksh", "echo 'rm -rf src' |ksh", "printf 'rm -rf src' | ksh;", "ksh<<'EOF'\nrm -rf src\nEOF",

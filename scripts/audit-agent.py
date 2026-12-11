@@ -622,16 +622,18 @@ HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?
 # QUOTED_CMD) đọc cạnh bản mở rộng, không bị thay: chỉ cộng nhãn.
 _PREFIX_MAIN = r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
 _PREFIX_NAMES = r"(?:env|sudo|doas|exec|command|nohup|time|busybox)"
-_PFX_OPT = r"-[^\s;|&({]*"
+# `{}` (xargs -I{}, -I {}, -i{}) không mở vị trí lệnh (chỉ `{` rồi khoảng trắng mới mở): cờ và giá trị nhận nó, ký tự đầu `{` chỉ
+# vào nhánh `\{\}` nên vẫn tuyến tính (2.8).
+_PFX_OPT = r"-[^\s;|&({]*(?:\{\}[^\s;|&({]*)*"
 # Giá trị sau cờ có giá trị: như getopt, từ kế tiếp luôn là giá trị, kể cả chuỗi rỗng trong nháy hay từ mở bằng `-` (`sudo -p ''
 # grep …`, `sudo -p -u grep …`); cờ có giá trị không được rơi về nhánh cờ trần (reviewer PR #136 lần bốn). Từ: chữ hay chuỗi nháy
 # đóng trên cùng dòng, mỗi ký tự đầu một nhánh (tuyến tính).
-_PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
+_PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'[^'\n]*'|\"[^\"\n]*\")+"
 # Bản không cho chuỗi nháy chứa `;|&(` (giá trị nháy của tiền tố có những ký tự đó hiếm; `(` vì `$(`, `<(`, `>(` mở vị trí lệnh, reviewer):
 # đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
-_PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&(]*'|\"[^\"\n;|&(]*\")+"
-_PFX_VAL_NOSEP3 = r"[ \t]+(?:[^\s;|&({'\"]|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
-_PFX_VAL_NOSUB = r"[ \t]+(?:[^\s;|&({'\"]|'(?:[^'\n;|&$<>]|[$<>](?!\())*'|\"(?:[^\"\n;|&$<>]|[$<>](?!\())*\")+"
+_PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'[^'\n;|&(]*'|\"[^\"\n;|&(]*\")+"
+_PFX_VAL_NOSEP3 = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
+_PFX_VAL_NOSUB = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'(?:[^'\n;|&$<>]|[$<>](?!\())*'|\"(?:[^\"\n;|&$<>]|[$<>](?!\())*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
@@ -677,6 +679,8 @@ _PREFIX_ITEMS = (
     _pfx("unbuffer", "", False),
     _pfx("runuser", r"-[mpf]*[gGw]|--(?:group|supp-group|whitelist-environment)", False,
          r"(?-i:-[mpf]*u|--user)[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*(?:[ \t]+--)?"),
+    # coproc chạy lệnh đơn sau nó như lệnh thường (tên NAME chỉ đi với lệnh ghép); không có cờ: `coproc -x …` chạy lệnh `-x` (2.8).
+    _pfx("coproc", "", False, opt=r"(?!)"),
     _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)",
          False))
 _PREFIX_EXT = r"(?:(?:" + "|".join(_PREFIX_ITEMS) + r")){0,4}"
@@ -697,7 +701,8 @@ def other_sh_ext(cmd, rx=None):
 # tiền tố được theo đường như `/usr/bin/env`), đường của shell, tên shell (bốn tên của PIPE_SHELL và các shell khác) rồi khoảng trắng,
 # `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
 # Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
-# Không có unbuffer: không có -p thì lệnh đọc pty chứ không đọc ống (2.8).
+# Không có unbuffer: không có -p thì lệnh đọc pty chứ không đọc ống (2.8). Không có coproc: stdin của coprocess là ống riêng nối với
+# shell, không phải ống trước nó.
 assert any(x.startswith(r"(?:unbuffer)") for x in _PREFIX_ITEMS)
 # Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
 # sudo và command chỉ nhận cờ có chạy lệnh (reviewer): `command -v`/`-V` chỉ in đường, sudo `-l` (liệt kê), `-e` (sudoedit), `-V`,
@@ -711,7 +716,7 @@ _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
                                          r"|--(?:(?!(?:list|edit|version|validate|remove-timestamp|help|host|other-user)\b)"
                                          r"[\w-]+(?:=[^\s;|&({]*)?)?)"),
     *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False),
-    *[x for x in _PREFIX_ITEMS[5:-1] if not x.startswith(r"(?:unbuffer)")])) + r")){0,4}"
+    *[x for x in _PREFIX_ITEMS[5:-1] if not x.startswith((r"(?:unbuffer)", r"(?:coproc)"))])) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
                           r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + "|" + _MORE_STDIN_NAMES[3:-1] + r")(?:\.exe)?"
                           r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
