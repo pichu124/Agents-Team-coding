@@ -684,10 +684,11 @@ _PREFIX_ITEMS = (
 _PREFIX_EXT = r"(?:(?:" + "|".join(_PREFIX_ITEMS) + r")){0,4}"
 assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 # `coproc CMD` (2.8) chạy lệnh đơn như lệnh thường. coproc là từ khoá: chỉ ở đầu lệnh, sau then/do…, trước phép gán và tiền tố
-# (`X=1 coproc …`, `sudo coproc …` gọi lệnh `coproc` không có); không cờ, NAME chỉ đi với lệnh ghép. Không ở ống (PIPE_SH_PATH):
+# (`X=1 coproc …`, `sudo coproc …` gọi lệnh `coproc` không có); phân biệt hoa thường, không nháy (`COPROC`, `'coproc'` là lệnh
+# thường, quoted_cmd không bỏ nháy nó); không cờ, NAME chỉ đi với lệnh ghép. Không ở ống (PIPE_SH_PATH):
 # stdin của coprocess là ống riêng nối với shell.
 _KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
-_KW_EXT = _KW_MAIN + r"(?:coproc[ \t]+)?"
+_KW_EXT = _KW_MAIN + r"(?:(?-i:coproc)[ \t]+)?"
 assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
 QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
@@ -880,7 +881,9 @@ def quoted_cmd(cmd, rx=None):
 
     def unquote(m):
         word = m.group(2).replace("'", "").replace('"', "")
-        return m.group(0) if word == m.group(2) or word in delims else m.group(1) + word
+        # `'coproc'` có nháy không phải từ khoá: bỏ nháy thì bản mở rộng đọc nó là coproc (_KW_EXT). Bản của main giữ như cũ.
+        keep = word == "coproc" and rx is not QUOTED_CMD
+        return m.group(0) if word == m.group(2) or word in delims or keep else m.group(1) + word
     out = rx.sub(unquote, cmd)
     return out if out != cmd else None
 
