@@ -2708,7 +2708,9 @@ for cmd in ("xargs -I{} ksh -c 'rm -rf {}'", "xargs -I {} ksh -c 'rm -rf {}'", "
             "coproc X=1 ksh -c 'rm -rf src'", "coproc find . -exec ksh -c 'rm -rf src' \\;", "coproc $'rm' -rf src",
             "for i in 1; do coproc ksh -c 'rm -rf src'; done",
             # Reviewer PR #154: `time` (cả `-p`) là từ khoá, coproc sau nó vẫn là từ khoá.
-            "time coproc ksh -c 'rm -rf src'", "time -p coproc 'rm' -rf src", "cd x && time coproc ksh -c 'rm -rf src'"):
+            "time coproc ksh -c 'rm -rf src'", "time -p coproc 'rm' -rf src", "cd x && time coproc ksh -c 'rm -rf src'",
+            "false || time coproc ksh -c 'rm -rf src'", "{ time coproc ksh -c 'rm -rf src'; }", "! time coproc ksh -c 'rm -rf src'",
+            "if true; then time -p coproc ksh -c 'rm -rf src'; fi"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"xargs -I{{}} hay coproc trước shell khác: xoá src: {cmd!r}: {got!r}")
 # Giá trị `{}` không mở vị trí lệnh; tên shell sau lệnh thật là đối số; `coproc` trong chuỗi không phải lệnh; coproc nối stdin với
@@ -2719,6 +2721,9 @@ for cmd in ("xargs -I{} grep ksh <<< 'rm -rf src'", "xargs -I {} ksh -c 'ls {}'"
             "X=1 coproc ksh -c 'rm -rf src'", "sudo coproc ksh -c 'rm -rf src'", "coproc mycp ksh -c 'rm -rf src'",
             # Sau phép gán hay tiền tố, time là lệnh /usr/bin/time chạy lệnh `coproc` không có; TIME không là từ khoá.
             "X=1 time coproc ksh -c 'rm -rf src'", "sudo time coproc ksh -c 'rm -rf src'", "TIME coproc ksh -c 'rm -rf src'",
+            # Reviewer (kiểm bằng bash thật): sau `|` time không là từ khoá; `'time'` có nháy cũng không.
+            "echo x | time coproc ksh -c 'rm -rf src'", "echo x |  time coproc ksh -c 'rm -rf src'",
+            "'time' coproc ksh -c 'rm -rf src'", "\"time\" coproc ksh -c 'rm -rf src'",
             "xargs -I {} cp {} ksh <<< 'rm -rf src'", "X=1 coproc find . -exec ksh -c 'rm -rf src' \\;",
             # Reviewer: từ khoá phân biệt hoa thường, có nháy thì không còn là từ khoá (gọi lệnh `COPROC`, `coproc` không có).
             "COPROC ksh -c 'rm -rf src'", "'coproc' ksh -c 'rm -rf src'", "\"coproc\" ksh -c 'rm -rf src'"):
