@@ -2664,6 +2664,35 @@ for cmd in ("flock /tmp/l grep ksh <<< 'rm -rf src'", "strace -o ksh grep x <<< 
             "strace --detach-on ksh grep x <<< 'rm -rf src'", "strace --signal ksh grep x <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"lệnh bọc khác: thân vô hại hay tên shell là đối số: {cmd!r}: {got!r}")
+# 2.8: `xargs -I{}`/`-I {}`/`-i{}` (giá trị `{}` có ngoặc nhọn) và `coproc` trước shell khác hay tên có nháy: bash chạy lệnh đó, thân
+# xoá src; mọi bản trả [] (main báo `xargs -I{} bash -c …`, `coproc bash -c …`).
+for cmd in ("xargs -I{} ksh -c 'rm -rf {}'", "xargs -I {} ksh -c 'rm -rf {}'", "echo src | xargs -I{} ksh -c 'rm -rf {}'",
+            "xargs -i{} ksh -c 'rm -rf {}'", "xargs -0 -I {} 'rm' -rf {}", "coproc ksh -c 'rm -rf src'", "coproc 'rm' -rf src",
+            "cd x && coproc ksh -c 'rm -rf src'", "coproc sudo ksh -c 'rm -rf src'", "coproc timeout 5 ksh -c 'rm -rf src'",
+            "xargs -rI{} ksh -c 'rm -rf {}'", "xargs -I'{}' ksh -c 'rm -rf {}'", "if true; then coproc ksh -c 'rm -rf src'; fi",
+            "coproc X=1 ksh -c 'rm -rf src'", "coproc find . -exec ksh -c 'rm -rf src' \\;", "coproc $'rm' -rf src",
+            "for i in 1; do coproc ksh -c 'rm -rf src'; done"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"xargs -I{{}} hay coproc trước shell khác: xoá src: {cmd!r}: {got!r}")
+# Giá trị `{}` không mở vị trí lệnh; tên shell sau lệnh thật là đối số; `coproc` trong chuỗi không phải lệnh; coproc nối stdin với
+# ống của coprocess chứ không với ống trước nó.
+for cmd in ("xargs -I{} grep ksh <<< 'rm -rf src'", "xargs -I {} ksh -c 'ls {}'", "echo coproc ksh -c 'rm -rf src'",
+            "echo 'rm -rf src' | coproc ksh", "xargs -I {} grep ksh <<< 'rm -rf src'", "git commit -m 'coproc ksh -c \"rm -rf src\"'",
+            # Reviewer: coproc chỉ là từ khoá ở đầu lệnh (sau phép gán hay tiền tố là lệnh `coproc` không có); NAME chỉ đi với lệnh ghép.
+            "X=1 coproc ksh -c 'rm -rf src'", "sudo coproc ksh -c 'rm -rf src'", "coproc mycp ksh -c 'rm -rf src'",
+            "xargs -I {} cp {} ksh <<< 'rm -rf src'", "X=1 coproc find . -exec ksh -c 'rm -rf src' \\;",
+            # Reviewer: từ khoá phân biệt hoa thường, có nháy thì không còn là từ khoá (gọi lệnh `COPROC`, `coproc` không có).
+            "COPROC ksh -c 'rm -rf src'", "'coproc' ksh -c 'rm -rf src'", "\"coproc\" ksh -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"xargs -I{{}}/coproc: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+linear("suspicious_labels trên xargs nhiều cờ -I{}", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "xargs " + "-I{}{} " * 2000 * k + "ksh")
+linear("suspicious_labels trên sudo -u giá trị {} dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "sudo -u " + "{}x" * 8000 * k + " ksh")
+linear("suspicious_labels trên một cờ -I{}{}… dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "xargs -I" + "{}" * 20000 * k + " ksh")
+linear("suspicious_labels trên một cờ có {} dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
+       lambda k: "nice -x" + "{}a" * 10000 * k + " ksh")
 # 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
 # (`echo 'rm -rf src' | ksh`). Shell chạy thân và xoá src; mọi bản trả [] (main báo `bash<<'EOF'`, `… | bash -s`, `ksh <<< …`).
 for cmd in ("echo 'rm -rf src' | ksh", "echo 'rm -rf src' |ksh", "printf 'rm -rf src' | ksh;", "ksh<<'EOF'\nrm -rf src\nEOF",
