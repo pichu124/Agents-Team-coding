@@ -2420,13 +2420,17 @@ for cmd in ("su --session-command='rm -rf src'", "su --session-command 'rm -rf s
             "cd x && 'su' - root -c 'rm -rf src'",
             # Reviewer: cờ sau thắng (util-linux su ghi -c và --session-command vào cùng một biến).
             "su --session-command=true -c 'rm -rf src'", "runuser --session-command=id -c 'rm -rf src'",
-            "su -s \"/bin/sh\" root -c 'rm -rf src'", "script -q \"out log\" -c 'rm -rf src'"):
+            "su -s \"/bin/sh\" root -c 'rm -rf src'", "script -q \"out log\" -c 'rm -rf src'",
+            "su --session-command 'rm -rf src; true'", "runuser --session-command 'rm -rf src' x"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"su có nháy hay --session-command: xoá src: {cmd!r}: {got!r}")
 # Thân vô hại; không ở vị trí lệnh; chuỗi nháy chứa ký tự mở vị trí lệnh không là một từ của su.
 for cmd in ("su \"$u\" -c 'ls src'", "echo su \"$u\" -c 'rm -rf src'", "su --session-command='ls src'",
             "git commit -m \"'su' -c 'rm -rf src'\"", "echo 'su' -c 'rm -rf src'", "grep 'su' -c 'rm -rf src'",
-            "su --session-command 'rm -rf src' -c ls", "su --session-command='rm -rf src' -c ls", "sg \"$g\" -c 'ls src'"):
+            "su --session-command 'rm -rf src' -c ls", "su --session-command='rm -rf src' -c ls", "sg \"$g\" -c 'ls src'",
+            # Reviewer: thân --session-command chứa `;` vẫn thua -c sau nó; sg, script không có --session-command (báo lỗi, không chạy).
+            "su --session-command 'rm -rf src; true' -c ls", "su --session-command='rm -rf src; true' --command=ls",
+            "sg x --session-command 'rm -rf src'", "script --session-command 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su có nháy: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
