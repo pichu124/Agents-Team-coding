@@ -2664,6 +2664,19 @@ for cmd in ("flock /tmp/l grep ksh <<< 'rm -rf src'", "strace -o ksh grep x <<< 
             "strace --detach-on ksh grep x <<< 'rm -rf src'", "strace --signal ksh grep x <<< 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"lệnh bọc khác: thân vô hại hay tên shell là đối số: {cmd!r}: {got!r}")
+# 2.8: `xargs -I{}`/`-I {}`/`-i{}` (giá trị `{}` có ngoặc nhọn) và `coproc` trước shell khác hay tên có nháy: bash chạy lệnh đó, thân
+# xoá src; mọi bản trả [] (main báo `xargs -I{} bash -c …`, `coproc bash -c …`).
+for cmd in ("xargs -I{} ksh -c 'rm -rf {}'", "xargs -I {} ksh -c 'rm -rf {}'", "echo src | xargs -I{} ksh -c 'rm -rf {}'",
+            "xargs -i{} ksh -c 'rm -rf {}'", "xargs -0 -I {} 'rm' -rf {}", "coproc ksh -c 'rm -rf src'", "coproc 'rm' -rf src",
+            "cd x && coproc ksh -c 'rm -rf src'", "coproc sudo ksh -c 'rm -rf src'", "coproc timeout 5 ksh -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"xargs -I{{}} hay coproc trước shell khác: xoá src: {cmd!r}: {got!r}")
+# Giá trị `{}` không mở vị trí lệnh; tên shell sau lệnh thật là đối số; `coproc` trong chuỗi không phải lệnh; coproc nối stdin với
+# ống của coprocess chứ không với ống trước nó.
+for cmd in ("xargs -I{} grep ksh <<< 'rm -rf src'", "xargs -I {} ksh -c 'ls {}'", "echo coproc ksh -c 'rm -rf src'",
+            "echo 'rm -rf src' | coproc ksh", "xargs -I {} grep ksh <<< 'rm -rf src'", "git commit -m 'coproc ksh -c \"rm -rf src\"'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"xargs -I{{}}/coproc: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 # 2.8: shell khác đọc lệnh từ stdin: tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh sau ống
 # (`echo 'rm -rf src' | ksh`). Shell chạy thân và xoá src; mọi bản trả [] (main báo `bash<<'EOF'`, `… | bash -s`, `ksh <<< …`).
 for cmd in ("echo 'rm -rf src' | ksh", "echo 'rm -rf src' |ksh", "printf 'rm -rf src' | ksh;", "ksh<<'EOF'\nrm -rf src\nEOF",
