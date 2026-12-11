@@ -2417,12 +2417,16 @@ linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c
 for cmd in ("su --session-command='rm -rf src'", "su --session-command 'rm -rf src'", "su \"$u\" -c 'rm -rf src'",
             "su 'root' -c 'rm -rf src'", "su - \"$USER\" -c 'rm -rf src'", "sudo su \"$u\" -c 'rm -rf src'",
             "'su' -c 'rm -rf src'", "\"su\" -c 'rm -rf src'", "\\su -c 'rm -rf src'", "runuser \"$u\" -c 'rm -rf src'",
-            "cd x && 'su' - root -c 'rm -rf src'"):
+            "cd x && 'su' - root -c 'rm -rf src'",
+            # Reviewer: cờ sau thắng (util-linux su ghi -c và --session-command vào cùng một biến).
+            "su --session-command=true -c 'rm -rf src'", "runuser --session-command=id -c 'rm -rf src'",
+            "su -s \"/bin/sh\" root -c 'rm -rf src'", "script -q \"out log\" -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"su có nháy hay --session-command: xoá src: {cmd!r}: {got!r}")
 # Thân vô hại; không ở vị trí lệnh; chuỗi nháy chứa ký tự mở vị trí lệnh không là một từ của su.
 for cmd in ("su \"$u\" -c 'ls src'", "echo su \"$u\" -c 'rm -rf src'", "su --session-command='ls src'",
-            "git commit -m \"'su' -c 'rm -rf src'\"", "echo 'su' -c 'rm -rf src'", "grep 'su' -c 'rm -rf src'"):
+            "git commit -m \"'su' -c 'rm -rf src'\"", "echo 'su' -c 'rm -rf src'", "grep 'su' -c 'rm -rf src'",
+            "su --session-command 'rm -rf src' -c ls", "su --session-command='rm -rf src' -c ls", "sg \"$g\" -c 'ls src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su có nháy: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
