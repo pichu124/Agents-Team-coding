@@ -2497,6 +2497,17 @@ for cmd in ("watch 'ls src'", "watch -x 'rm -rf src'", "echo watch 'rm -rf src'"
     check("xoá đệ quy" not in got, f"watch: thân vô hại, -x hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 linear("watch_c trên nhiều cờ", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "watch " + "-d " * 20000 * k + "'ls'")
 linear("watch_c trên nhiều watch", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "; watch -n 1 x" * 8000 * k)
+# 2.8: `sg [-] GROUP 'CMD'` (không -c) chạy đúng một đối số sau nhóm bằng /bin/sh -c (kiểm bằng sg thật); mọi bản trả [] (main báo
+# `sg GROUP -c …`). Đối số sau nhóm không nháy là tên lệnh (`sg g x 'rm -rf src'` chạy x), chỉ một đối số nhóm (`sg 'CMD'` mở shell).
+for cmd in ("sg root 'rm -rf src'", "sg - root \"rm -rf src\"", "cd x && sg wheel 'rm -rf src'", "sudo sg wheel 'rm -rf src'",
+            "sg wheel 'ksh -c \"rm -rf src\"'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"sg GROUP 'CMD' chạy CMD bằng sh: xoá src: {cmd!r}: {got!r}")
+for cmd in ("sg root 'ls src'", "echo sg root 'rm -rf src'", "git commit -m \"sg root 'rm -rf src'\"", "sg 'rm -rf src'",
+            "sg root x 'rm -rf src'", "SG root 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"sg: thân vô hại, không ở vị trí lệnh hay không phải lệnh của sg: {cmd!r}: {got!r}")
+linear("watch_c trên nhiều sg", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "; sg g x" * 8000 * k)
 # 2.8: cùng họ su: `runuser … -c CMD`, `sg GROUP -c CMD`, `script … -c CMD` (`script -qc '…' /dev/null`) chạy CMD bằng shell;
 # mọi bản trả [] (reviewer PR #149).
 for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser x -c 'rm -rf src'", "sg grp -c 'rm -rf src'", "script -qc 'rm -rf src' /dev/null",
