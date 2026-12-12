@@ -970,8 +970,15 @@ WATCH_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"watch"
                      re.IGNORECASE)
 
 
+# `sg [-] GROUP 'CMD'` không -c (2.8): sg chạy đúng một đối số sau nhóm bằng /bin/sh -c (kiểm bằng sg thật); viết lại thành `bash -c`
+# khi đối số đó là chuỗi nháy. Nhóm là một từ không nháy, không mở bằng `-` (`sg g -c …` đã qua su_c). Phân biệt hoa thường. Đọc cùng
+# chỗ với watch_c. Tên nhóm không chứa ký tự mở vị trí lệnh: tuyến tính.
+SG_CMD = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"(?-i:sg)(?:[ \t]+-)?[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*"
+                    r"[ \t]+(?=['\"])", re.IGNORECASE)
+
+
 def watch_c(cmd):
-    out = WATCH_C.sub(r"\1bash -c ", cmd)
+    out = SG_CMD.sub(r"\1bash -c ", WATCH_C.sub(r"\1bash -c ", cmd))
     return out if out != cmd else None
 
 
