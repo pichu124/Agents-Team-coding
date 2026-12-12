@@ -688,7 +688,12 @@ assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 # thường, quoted_cmd không bỏ nháy nó); không cờ, NAME chỉ đi với lệnh ghép. Không ở ống (PIPE_SH_PATH):
 # stdin của coprocess là ống riêng nối với shell.
 _KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
-_KW_EXT = _KW_MAIN + r"(?:(?-i:coproc)[ \t]+)?"
+# `time` (cả `-p`) là từ khoá, coproc sau nó vẫn là từ khoá (`time coproc ksh -c …`, reviewer PR #154); chỉ nhận time khi theo sau là
+# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main.
+# Sau `|`, `|&` time không là từ khoá (bash: time_command_acceptable), `||` thì có: lookbehind độ dài cố định, tới hai khoảng trắng.
+_TIME_NOT_PIPE = r"(?<![^|]\|)(?<![^|]\|[ \t])(?<![^|]\|[ \t][ \t])(?<!\|&)(?<!\|&[ \t])(?<!\|&[ \t][ \t])"
+_KW_EXT = (_KW_MAIN + r"(?:" + _TIME_NOT_PIPE + r"(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?(?=(?-i:coproc)[ \t]))?"
+           r"(?:(?-i:coproc)[ \t]+)?")
 assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
 QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
@@ -868,6 +873,10 @@ _NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT,
 _QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
 
 
+# `'time'` có nháy không là từ khoá: quoted_cmd không bỏ nháy nó khi theo sau là coproc (bản mở rộng sẽ đọc `time coproc`).
+_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?coproc[ \t]")
+
+
 def quoted_cmd(cmd, rx=None):
     """Bản bỏ nháy ở tên lệnh có nháy tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn.
     rx: QUOTED_CMD (mặc định) hay QUOTED_CMD_EXT (tiền tố có giá trị)."""
@@ -881,8 +890,9 @@ def quoted_cmd(cmd, rx=None):
 
     def unquote(m):
         word = m.group(2).replace("'", "").replace('"', "")
-        # `'coproc'` có nháy không phải từ khoá: bỏ nháy thì bản mở rộng đọc nó là coproc (_KW_EXT). Bản của main giữ như cũ.
-        keep = word == "coproc" and rx is not QUOTED_CMD
+        # `'coproc'`, `'time'` (trước coproc) có nháy không phải từ khoá: bỏ nháy thì bản mở rộng đọc nó là từ khoá (_KW_EXT). Bản
+        # của main giữ như cũ.
+        keep = rx is not QUOTED_CMD and (word == "coproc" or word == "time" and _TIME_COPROC_NEXT.match(cmd, m.end()))
         return m.group(0) if word == m.group(2) or word in delims or keep else m.group(1) + word
     out = rx.sub(unquote, cmd)
     return out if out != cmd else None
