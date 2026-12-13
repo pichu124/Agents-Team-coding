@@ -2766,6 +2766,13 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
+        # Lệnh sau -exec là su/runuser/sg/script -c, watch, sg GROUP 'CMD' hay có tiền tố mở rộng (`runuser -u x --`): lần đọc trên
+        # dùng ext=False nên viết lại thêm một lần các bước đó trên bản của find_exec (2.8). Mỗi bước một lần, không lặp.
+        for f in (su_c, watch_c, other_sh_ext):
+            c2 = f(c)
+            if c2 and c2 not in done3:
+                done3.add(c2)
+                labels += [x for x in suspicious_labels(c2, patterns, tool, launch=True, ext=False) if x not in labels]
     # Tên lệnh nháy ANSI-C hay có `\` (ansi_cmd, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để
     # `$'ksh' -c …` qua other_sh. Không với PowerShell (`$'…'` không phải nháy ở đó).
     c = ansi_cmd(cmd) if launch and ext and tool != "PowerShell" else None
