@@ -2310,6 +2310,17 @@ for cmd in ("find . -exec ksh -c 'ls src' \\;", "find . -exec grep ksh {} +", "e
             "find . -name '*.pyc' -exec 'rm' -f {} + -o -name __pycache__ -prune", "find . -exec ksh -c 'rm \"$@\"' _ {} + -print"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+# 2.8: su/runuser/sg/script -c, watch, sg GROUP 'CMD' sau `find -exec` chạy như ở vị trí lệnh; mọi bản trả [] (find_exec đọc với
+# ext=False nên su_c, watch_c không chạy trên bản viết lại).
+for cmd in ("find . -name x -exec su -c 'rm -rf src' \\;", "find . -exec su root -c 'rm -rf src' \\;",
+            "find . -exec sudo su -c 'rm -rf src' \\;", "find . -exec watch 'rm -rf src' \\;", "find . -exec sg wheel 'rm -rf src' {} +",
+            "find . -execdir runuser -u x -- ksh -c 'rm -rf src' \\;"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"find -exec su/watch/sg: xoá src: {cmd!r}: {got!r}")
+for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf src' \\;", "find . -name \"su -c 'rm -rf src'\"",
+            "find . -exec watch 'ls src' \\;"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"find -exec su/watch: thân vô hại hay không phải find: {cmd!r}: {got!r}")
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
     linear(f"find_exec trên {what}", lambda c: a.find_exec(c) if hasattr(a, "find_exec") else None, mk)
