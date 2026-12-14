@@ -2321,6 +2321,43 @@ for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf 
             "find . -exec watch 'ls src' \\;"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec su/watch: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+# 2.8: lệnh đầu nhánh của case (sau `PATTERN)`) ở vị trí lệnh, mà OTHER_SH, su_c, watch_c, quoted_cmd, tiền tố mở rộng chỉ nhận vị trí
+# sau `;|&\n({`; mọi bản trả [] (`bash -c` thì main đọc ở mọi chỗ).
+for cmd in ("case x in x) ksh -c 'rm -rf src';; esac", "case x in (x) ksh -c 'rm -rf src';; esac",
+            "case x in a|x) ksh -c 'rm -rf src';; esac", "case x in a) ls;; x) ksh -c 'rm -rf src';; esac",
+            "case x in a) ls;& x) ksh -c 'rm -rf src';; esac", "case x in a) ls;;& x) ksh -c 'rm -rf src';; esac",
+            "case x in x) su -c 'rm -rf src';; esac", "case x in x) 'rm' -rf src;; esac",
+            "case x in x) sudo -u r ksh -c 'rm -rf src';; esac", "case x in x) watch 'rm -rf src';; esac",
+            "case $1 in *) ksh -c 'rm -rf src';; esac", "case x in 'a b'|\"c\") ksh -c 'rm -rf src';; esac",
+            "case x in\nx) ksh -c 'rm -rf src';;\nesac", "if true; then case x in x) ksh -c 'rm -rf src';; esac; fi"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"case PATTERN) CMD: xoá src: {cmd!r}: {got!r}")
+for cmd in ("case x in x) ksh -c 'ls src';; esac", "case x in x) echo ksh -c 'rm -rf src';; esac",
+            "git commit -m \"in x) ksh -c 'rm -rf src'\"", "echo case x in x) ksh -c 'rm -rf src'",
+            "case x in x) grep su -c 'rm -rf src' f;; esac"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"case PATTERN) CMD: thân vô hại hay không phải nhánh case: {cmd!r}: {got!r}")
+# `esac` sau `;;` (hay ngay sau `in`) là từ khoá, không phải pattern: `$(case …;; esac)` không được mất `esac)` (reviewer: báo nhầm
+# biến của phép gán sau đó khi case không đóng).
+# `)` khớp nhầm ngoài nhánh case (`((…;;i++))`, `(in out)`, `$(grep -c in log)`, backtick) cũng không được mất (reviewer lần hai).
+for cmd in ('x=$(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"', '(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"',
+            'for ((i=0;;i++)); do case $i in 3) break;; esac; done; D=/tmp/w; rm -rf "$D/src"',
+            'case $1 in a) ;; esac; y=$(echo `case $a in b) echo y;; esac`); D=/tmp/w; rm -rf "$D/src"',
+            'case $1 in a) ;; esac; dirs=(in out); D=/tmp/w; rm -rf "$D/src"',
+            'case $1 in a) ;; esac; n=$(grep -c in log); D=/tmp/w; rm -rf "$D/src"'):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"case_arm: esac không phải pattern: {cmd!r}: {got!r}")
+for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", "case a in b) ls;;\nesac\n)"):
+    got = a.case_arm(cmd) if hasattr(a, "case_arm") else None
+    check(got is None or "esac" in got and got.count(")") == cmd.count(")"),
+          f"case_arm: giữ `esac` và mọi `)`: {cmd!r} → {got!r}")
+for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
+                 ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
+                 ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
+                 ("khoảng trắng sau ;;", lambda k: ("case x in a) ;;" + " " * 2000 + "\n") * 10 * k),
+                 ("khoảng trắng sau (", lambda k: "case x in (" + " " * 20000 * k), ("nháy lẻ", lambda k: "case x in " + "'a" * 20000 * k),
+                 ("nhiều nhánh", lambda k: "case x in " + "a) ls;; " * 20000 * k + "esac")):
+    linear(f"case_arm trên {what}", lambda c: a.case_arm(c) if hasattr(a, "case_arm") else None, mk)
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
     linear(f"find_exec trên {what}", lambda c: a.find_exec(c) if hasattr(a, "find_exec") else None, mk)
