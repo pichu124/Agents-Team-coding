@@ -952,12 +952,12 @@ def _su_session_ok(cmd, m):
         first = False
 
 
-def su_c(cmd):
+def su_c(cmd, rx=None):
     def rep(m):
         if m.group("lflag") == "--session-command" and not _su_session_ok(cmd, m):
             return m.group(0)
         return m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " ")
-    out = SU_C.sub(rep, cmd)
+    out = (rx or SU_C).sub(rep, cmd)
     return out if out != cmd else None
 
 
@@ -977,8 +977,22 @@ SG_CMD = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"(?-i:sg)(?:[ \
                     r"[ \t]+(?=['\"])", re.IGNORECASE)
 
 
-def watch_c(cmd):
-    out = SG_CMD.sub(r"\1bash -c ", WATCH_C.sub(r"\1bash -c ", cmd))
+def watch_c(cmd, wrx=None, srx=None):
+    out = (srx or SG_CMD).sub(r"\1bash -c ", (wrx or WATCH_C).sub(r"\1bash -c ", cmd))
+    return out if out != cmd else None
+
+
+# su/runuser/sg/script -c, watch, `sg GROUP 'CMD'` sau tiền tố có giá trị (`sudo -u root su -c …`, `doas -u`, `nice -n 5`,
+# `timeout 5`, `runuser -u x --`) hay từ khoá coproc (2.8): SU_C, WATCH_C, SG_CMD dùng tiền tố của main; bản _EXT thay bằng tiền tố
+# mở rộng và từ khoá như OTHER_SH_EXT. su_watch_ext đọc cạnh bản của main (chỉ cộng nhãn).
+assert all(rx.pattern.count(_PREFIX_MAIN) == 1 and rx.pattern.count(_KW_MAIN) == 1 for rx in (SU_C, WATCH_C, SG_CMD))
+SU_C_EXT, WATCH_C_EXT, SG_CMD_EXT = (re.compile(rx.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT),
+                                                re.IGNORECASE) for rx in (SU_C, WATCH_C, SG_CMD))
+
+
+def su_watch_ext(cmd):
+    a = su_c(cmd, SU_C_EXT) or cmd
+    out = watch_c(a, WATCH_C_EXT, SG_CMD_EXT) or a
     return out if out != cmd else None
 
 
@@ -2789,7 +2803,7 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
         # Lệnh sau -exec là su/runuser/sg/script -c, watch, sg GROUP 'CMD' hay có tiền tố mở rộng (`runuser -u x --`): lần đọc trên
         # dùng ext=False nên viết lại thêm một lần các bước đó trên bản của find_exec (2.8). Mỗi bước một lần, không lặp.
-        for f in (su_c, watch_c, other_sh_ext):
+        for f in (su_c, watch_c, other_sh_ext, su_watch_ext):
             c2 = f(c)
             if c2 and c2 not in done3:
                 done3.add(c2)
@@ -2815,6 +2829,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
     # `su … -c` (su_c, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `su -c 'ksh -c …'` qua
     # other_sh; đặt trong vòng launch=True ở trên thì mỗi thứ tự áp các hàm khớp là một lần đọc (38 lên 173, reviewer).
     c = su_c(cmd) if launch and ext else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
+    # su, watch sau tiền tố có giá trị hay coproc (su_watch_ext, 2.8): như su_c, một lần đọc ở tầng đầu, cạnh bản của main.
+    c = su_watch_ext(cmd) if launch and ext else None
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]

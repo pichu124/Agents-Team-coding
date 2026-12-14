@@ -2324,13 +2324,14 @@ for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf 
 # 2.8: su/runuser/sg -c, watch, `sg GROUP 'CMD'` sau tiền tố có giá trị (`sudo -u root`, `doas -u`, `nice -n 5`, `timeout 5`) hay
 # coproc: SU_C, WATCH_C, SG_CMD chỉ dùng tiền tố của main (cờ không giá trị), mọi bản trả [] (cả sau `find -exec`).
 for cmd in ("sudo -u root su -c 'rm -rf src'", "doas -u root su -c 'rm -rf src'", "nice -n 5 su -c 'rm -rf src'",
-            "timeout 5 su -c 'rm -rf src'", "coproc su -c 'rm -rf src'", "sudo -u root runuser -u x -c 'rm -rf src'",
+            "timeout 5 su -c 'rm -rf src'", "coproc su -c 'rm -rf src'", "time coproc su -c 'rm -rf src'",
+            "sudo -u root runuser -u x -c 'rm -rf src'",
             "sudo -u root sg wheel -c 'rm -rf src'", "sudo -u root watch 'rm -rf src'", "sudo -u root sg wheel 'rm -rf src'",
             "find . -exec sudo -u root su -c 'rm -rf src' \\;", "find . -exec nice -n 5 watch 'rm -rf src' \\;"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"su/watch sau tiền tố có giá trị: xoá src: {cmd!r}: {got!r}")
 for cmd in ("sudo -u root su -c 'ls src'", "X=1 coproc su -c 'rm -rf src'", "sudo -p 'su -c rm -rf src' ls",
-            "echo sudo -u root su -c 'rm -rf src'", "sudo -u root watch 'ls src'"):
+            "echo sudo -u root su -c 'rm -rf src'", "sudo -u root watch 'ls src'", "echo x | time coproc su -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su/watch sau tiền tố có giá trị: thân vô hại hay không phải lệnh: {cmd!r}: {got!r}")
 # 2.8: lệnh đầu nhánh của case (sau `PATTERN)`) ở vị trí lệnh, mà OTHER_SH, su_c, watch_c, quoted_cmd, tiền tố mở rộng chỉ nhận vị trí
@@ -2363,6 +2364,11 @@ for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", 
     got = a.case_arm(cmd) if hasattr(a, "case_arm") else None
     check(got is None or "esac" in got and got.count(")") == cmd.count(")"),
           f"case_arm: giữ `esac` và mọi `)`: {cmd!r} → {got!r}")
+for what, mk in (("nhiều sudo -u root", lambda k: "sudo -u root " * 3000 * k + "su"), ("nhiều su", lambda k: "su " * 20000 * k),
+                 ("nhiều sudo -u 'x'", lambda k: "sudo -u 'x' " * 3000 * k + "su -c"),
+                 ("nhiều (sudo -u r su", lambda k: "(sudo -u r su x " * 3000 * k),
+                 ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k)):
+    linear(f"su_watch_ext trên {what}", lambda c: a.su_watch_ext(c) if hasattr(a, "su_watch_ext") else None, mk)
 for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
                  ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
                  ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
