@@ -2321,6 +2321,18 @@ for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf 
             "find . -exec watch 'ls src' \\;"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec su/watch: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+# 2.8: su/runuser/sg -c, watch, `sg GROUP 'CMD'` sau tiền tố có giá trị (`sudo -u root`, `doas -u`, `nice -n 5`, `timeout 5`) hay
+# coproc: SU_C, WATCH_C, SG_CMD chỉ dùng tiền tố của main (cờ không giá trị), mọi bản trả [] (cả sau `find -exec`).
+for cmd in ("sudo -u root su -c 'rm -rf src'", "doas -u root su -c 'rm -rf src'", "nice -n 5 su -c 'rm -rf src'",
+            "timeout 5 su -c 'rm -rf src'", "coproc su -c 'rm -rf src'", "sudo -u root runuser -u x -c 'rm -rf src'",
+            "sudo -u root sg wheel -c 'rm -rf src'", "sudo -u root watch 'rm -rf src'", "sudo -u root sg wheel 'rm -rf src'",
+            "find . -exec sudo -u root su -c 'rm -rf src' \\;", "find . -exec nice -n 5 watch 'rm -rf src' \\;"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"su/watch sau tiền tố có giá trị: xoá src: {cmd!r}: {got!r}")
+for cmd in ("sudo -u root su -c 'ls src'", "X=1 coproc su -c 'rm -rf src'", "sudo -p 'su -c rm -rf src' ls",
+            "echo sudo -u root su -c 'rm -rf src'", "sudo -u root watch 'ls src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"su/watch sau tiền tố có giá trị: thân vô hại hay không phải lệnh: {cmd!r}: {got!r}")
 # 2.8: lệnh đầu nhánh của case (sau `PATTERN)`) ở vị trí lệnh, mà OTHER_SH, su_c, watch_c, quoted_cmd, tiền tố mở rộng chỉ nhận vị trí
 # sau `;|&\n({`; mọi bản trả [] (`bash -c` thì main đọc ở mọi chỗ).
 for cmd in ("case x in x) ksh -c 'rm -rf src';; esac", "case x in (x) ksh -c 'rm -rf src';; esac",
