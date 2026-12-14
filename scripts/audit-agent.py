@@ -1021,22 +1021,23 @@ def source_sub(cmd):
 
 
 # Lệnh đầu nhánh của case (2.8): sau `PATTERN)` là vị trí lệnh (`case x in x) ksh -c 'rm -rf src';; esac`), mà OTHER_SH, su_c,
-# watch_c, quoted_cmd và tiền tố mở rộng chỉ nhận vị trí sau `;|&\n({` (`bash -c` thì main đọc ở mọi chỗ). case_arm viết
-# `PATTERN)` (cả `(PATTERN)`, `a|b)`, từ có nháy) ngay sau `in` hay sau `;;`, `;&`, `;;&` thành `;`, chỉ khi lệnh có từ khoá case ở
-# vị trí lệnh (chuỗi `in x) …` trong commit message không phải nhánh case). `esac` đứng riêng ở đó là từ khoá, không phải
-# pattern: `$(case …;; esac)` giữ `esac)` (reviewer). Từ của pattern không chứa khoảng trắng, `;|&()<>` hay nháy lẻ, mỗi ký tự
-# đầu một nhánh, và `in` phải theo sau là khoảng trắng nên mỗi lần thử chỉ quét một nhánh; khoảng trắng mỗi chỗ chỉ một đoạn lặp
-# nhận (không chia giữa hai đoạn `[ \t]*`): tuyến tính.
+# watch_c, quoted_cmd và tiền tố mở rộng chỉ nhận vị trí sau `;|&\n({` (`bash -c` thì main đọc ở mọi chỗ). case_arm chèn `;` sau
+# `PATTERN)` (cả `(PATTERN)`, `a|b)`, từ có nháy) ngay sau `in` hay sau `;;`, `;&`, `;;&`, chỉ khi lệnh có từ khoá case ở vị trí
+# lệnh (chuỗi `in x) …` trong commit message không phải nhánh case). Chỉ chèn, không xoá: regex có thể khớp `)` ngoài nhánh case
+# (`for ((i=0;;i++))`, `dirs=(in out)`, `$(grep -c in log)`), và xoá nó làm lệch ngoặc, cách đọc pure bỏ biến của phép gán sau
+# đó nên `D=/tmp/w; rm -rf "$D/src"` bị báo nhầm (reviewer). `esac` đứng riêng ở đó là từ khoá, không phải pattern. Từ của pattern
+# không chứa khoảng trắng, `;|&()<>` hay nháy lẻ, mỗi ký tự đầu một nhánh, và `in` phải theo sau là khoảng trắng nên mỗi lần thử
+# chỉ quét một nhánh; khoảng trắng mỗi chỗ chỉ một đoạn lặp nhận (không chia giữa hai đoạn `[ \t]*`): tuyến tính.
 CASE_AT = re.compile(r"(?:^|(?<=[;|&\n({]))[ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}case[ \t]")
 _CASE_WORD = r"(?:[^\s;|&()<>'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
-CASE_ARM = re.compile(r"((?<![\w$.-])in(?=[ \t\n])|;;&?|;&)[ \t\n]*(?!esac(?![^\s;|&()<>'\"]))(?:\([ \t]*)?"
+CASE_ARM = re.compile(r"(?:(?<![\w$.-])in(?=[ \t\n])|;;&?|;&)[ \t\n]*(?!esac(?![^\s;|&()<>'\"`]))(?:\([ \t]*)?"
                       + _CASE_WORD + r"(?:[ \t]*\|[ \t]*" + _CASE_WORD + r")*[ \t]*\)")
 
 
 def case_arm(cmd):
     if not CASE_AT.search(cmd):
         return None
-    out = CASE_ARM.sub(r"\1;", cmd)
+    out = CASE_ARM.sub(r"\g<0>;", cmd)
     return out if out != cmd else None
 
 
