@@ -2339,13 +2339,18 @@ for cmd in ("case x in x) ksh -c 'ls src';; esac", "case x in x) echo ksh -c 'rm
     check("xoá đệ quy" not in got, f"case PATTERN) CMD: thân vô hại hay không phải nhánh case: {cmd!r}: {got!r}")
 # `esac` sau `;;` (hay ngay sau `in`) là từ khoá, không phải pattern: `$(case …;; esac)` không được mất `esac)` (reviewer: báo nhầm
 # biến của phép gán sau đó khi case không đóng).
-for cmd in ('x=$(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"', '(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"'):
+# `)` khớp nhầm ngoài nhánh case (`((…;;i++))`, `(in out)`, `$(grep -c in log)`, backtick) cũng không được mất (reviewer lần hai).
+for cmd in ('x=$(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"', '(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"',
+            'for ((i=0;;i++)); do case $i in 3) break;; esac; done; D=/tmp/w; rm -rf "$D/src"',
+            'case $1 in a) ;; esac; y=$(echo `case $a in b) echo y;; esac`); D=/tmp/w; rm -rf "$D/src"',
+            'case $1 in a) ;; esac; dirs=(in out); D=/tmp/w; rm -rf "$D/src"',
+            'case $1 in a) ;; esac; n=$(grep -c in log); D=/tmp/w; rm -rf "$D/src"'):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"case_arm: esac không phải pattern: {cmd!r}: {got!r}")
 for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", "case a in b) ls;;\nesac\n)"):
     got = a.case_arm(cmd) if hasattr(a, "case_arm") else None
-    check(got is None or "esac" in got and got.count(")") == cmd.count(")") - 1,
-          f"case_arm: giữ `esac` và `)` sau nó: {cmd!r} → {got!r}")
+    check(got is None or "esac" in got and got.count(")") == cmd.count(")"),
+          f"case_arm: giữ `esac` và mọi `)`: {cmd!r} → {got!r}")
 for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
                  ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
                  ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
