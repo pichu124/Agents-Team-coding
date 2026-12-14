@@ -2816,6 +2816,16 @@ for cmd in ("xargs -I{} grep ksh <<< 'rm -rf src'", "xargs -I {} ksh -c 'ls {}'"
             "COPROC ksh -c 'rm -rf src'", "'coproc' ksh -c 'rm -rf src'", "\"coproc\" ksh -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"xargs -I{{}}/coproc: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
+# 2.8: `time` lồng nhau vẫn là từ khoá (`time time coproc …`, `time -p time coproc …`; kiểm bằng bash thật), _KW_EXT chỉ nhận một
+# `time` trước coproc: mọi bản trả []. Sau `|` thì time đầu không là từ khoá nên cả chuỗi là lệnh `time` không có.
+for cmd in ("time time coproc ksh -c 'rm -rf src'", "time -p time coproc su -c 'rm -rf src'", "time time coproc 'rm' -rf src",
+            "cd x && time time -p coproc ksh -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"time time coproc: xoá src: {cmd!r}: {got!r}")
+for cmd in ("echo x | time time coproc ksh -c 'rm -rf src'", "time time coproc ksh -c 'ls src'",
+            "X=1 time time coproc ksh -c 'rm -rf src'", "time time ksh coproc -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"time time coproc: thân vô hại hay không phải từ khoá: {cmd!r}: {got!r}")
 linear("suspicious_labels trên xargs nhiều cờ -I{}", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "xargs " + "-I{}{} " * 2000 * k + "ksh")
 linear("suspicious_labels trên sudo -u giá trị {} dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
