@@ -2829,6 +2829,10 @@ for cmd in ("echo x | time time coproc ksh -c 'rm -rf src'", "time time coproc k
             "time 'time' time coproc ksh -c 'rm -rf src'", "time 'time' coproc ksh -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"time time coproc: thân vô hại hay không phải từ khoá: {cmd!r}: {got!r}")
+for what, mk in (("nhiều ;time time time time time", lambda k: ";time time time time time " * 3000 * k),
+                 ("nhiều time rồi coproc", lambda k: "time " * 20000 * k + "coproc ksh"),
+                 ("nhiều 'time' time coproc", lambda k: "'time' time coproc x;" * 3000 * k)):
+    linear(f"suspicious_labels trên {what}", lambda c: a.suspicious_labels(c, a.SUSPICIOUS), mk)
 linear("suspicious_labels trên xargs nhiều cờ -I{}", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "xargs " + "-I{}{} " * 2000 * k + "ksh")
 linear("suspicious_labels trên sudo -u giá trị {} dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),

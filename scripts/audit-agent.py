@@ -874,8 +874,9 @@ _NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT,
 _QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
 
 
-# `'time'` có nháy không là từ khoá: quoted_cmd không bỏ nháy nó khi theo sau là coproc (bản mở rộng sẽ đọc `time coproc`).
-_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?coproc[ \t]")
+# `'time'` có nháy không là từ khoá: quoted_cmd không bỏ nháy nó khi theo sau là coproc, kể cả qua time lồng nhau như _KW_EXT
+# (`'time' time coproc`; bản mở rộng sẽ đọc `time time coproc`; reviewer).
+_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?(?:time[ \t]+(?:-p[ \t]+)?){0,3}coproc[ \t]")
 
 
 def quoted_cmd(cmd, rx=None):
