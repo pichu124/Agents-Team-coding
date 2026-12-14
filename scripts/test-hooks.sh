@@ -1879,6 +1879,46 @@ tb_guard allow 'T-f: hai lần git 2 giây vẫn cho qua' "cd \"$tmp/axb\" && gi
 # sau ~8 giây. git giả là script có sleep con: phải giết cả nhóm tiến trình, không thì $(…) đợi sleep.
 rm -f "$tmp/tbgit46.once"
 tb_guard ask 'T-g: không bắt đầu git chậm sau mốc' "cd \"$tmp/tbslow\" && git push origin HEAD" PATH="$tmp/tbgit46:$PATH"
+# T-i: hạn chót GDEAD tính theo giây thật. SECONDS đếm ranh giới giây đồng hồ, nên có thể kém giây thật gần một giây:
+# git_branch gọi lúc 0,95 giây thấy SECONDS=0 và ngủ GDEAD giây trọn, nên giết git ở giây ~8,95 chứ không phải 8. Cộng khởi động và thoát trên Windows là quá timeout
+# 10 giây (long-manydotdot của test-install trên CI Windows của PR #158: tổng 10,1–10,2 giây, 5,5 giây sau mốc cuối). tr giả ngủ
+# 0,6 giây (ba lần gọi ở bước đếm byte và đọc JSON, input trên RAW_MAX/6) trước lần đọc nhánh đầu: git bắt đầu ở ~1,85
+# giây, SECONDS=1. git giả không bao giờ xong. Bản sai trả lời ở ~GDEAD + 0,85 giây, bản đúng ở ~GDEAD − 0,15. SECONDS của
+# bash đếm ranh giới giây đồng hồ (time() trừ lúc đặt), nên perl đợi tới đầu một giây đồng hồ rồi mới chạy guard: bản đúng
+# giết git trước giây GDEAD tính từ lúc đó dù git bắt đầu lúc nào. Ca chỉ đỏ oan nếu env + bash khởi động lâu hơn ~0,9 giây
+# hay phần sau khi giết (wait, ask_exit, thoát) lâu hơn ~0,5 giây. Đo bằng perl (bash 3.2 không có EPOCHREALTIME); perl không
+# có Time::HiRes thì bỏ qua. Trên Git Bash chỉ kiểm guard hỏi, không kiểm số giây: mỗi lần gọi tr giả tốn thêm 0,1–0,2 giây
+# nên lúc git bắt đầu gần như ngẫu nhiên trong giây, và fork, thoát tiến trình trên Cygwin có thể quá 0,5 giây (reviewer).
+# Linux và macOS vẫn bắt bản sai (~8,85 so với ~7,85).
+mkdir -p "$tmp/tbtr09" "$tmp/tbgitinf"
+printf '#!/bin/sh\nsleep 0.6\nexec "%s" "$@"\n' "$real_tr" > "$tmp/tbtr09/tr"
+printf '#!/bin/sh\nsleep 30\n' > "$tmp/tbgitinf/git"
+chmod +x "$tmp/tbtr09/tr" "$tmp/tbgitinf/git"
+# JSON dựng bằng printf vào file: lệnh ~45 KB quá giới hạn đối số của python.exe trên Windows (~32K ký tự, như long-blob).
+# perl chuyển stdout của guard vào $tmp/ti.out, stderr vào $tmp/ti.err, và chỉ in số giây ra stdout của nó.
+if perl -MTime::HiRes -e 1 >/dev/null 2>&1; then
+  {
+    printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"echo ' "$work"
+    printf 'x%.0s' $(seq 45000)
+    printf '; git push origin HEAD","description":"test"}}\n'
+  } > "$tmp/ti.json"
+  el="$(TI_OUT="$tmp/ti.out" TI_ERR="$tmp/ti.err" \
+    perl -MTime::HiRes=time,sleep -e 'open(my $o, ">&", \*STDOUT) or die; open(STDOUT, ">", $ENV{TI_OUT}) or die;
+      open(STDERR, ">", $ENV{TI_ERR}) or die; sleep(0.01) while time - int(time) > 0.05; $t0 = time; system @ARGV;
+      printf $o "%.2f", time - $t0' \
+      env PATH="$tmp/tbtr09:$tmp/tbgitinf:$PATH" KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh" < "$tmp/ti.json")"
+  case "$(cat "$tmp/ti.out")" in
+    '{"hookSpecificOutput":{'*'"permissionDecision":"ask"'*'không kiểm kịp trong'*'}}') ok ;;
+    *) bad "T-i: guard phải hỏi vì ngân sách khi git treo → [$(cat "$tmp/ti.out")] $(cat "$tmp/ti.err")" ;;
+  esac
+  gdead="$(awk -F= '/^TMAX=/ { t = $2 } /^GDEAD=/ { match($0, /\+ *[0-9]+/); print t + substr($0, RSTART + 1, RLENGTH - 1); exit }' \
+    "$hooks/guard-irreversible.sh")"
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *) assert "T-i: git treo được giết trước giây GDEAD thật ($gdead) dù SECONDS kém giây thật: guard trả lời sau ${el} giây" \
+         awk -v e="$el" -v g="$gdead" 'BEGIN { exit !(e != "" && e + 0 <= g + 0.5) }' ;;
+  esac
+fi
 # Một lần grep của vòng quét cd cũng không ngắt được: tiền tố gán biến của CDA (`x= `×66000, long-xassign) làm nó bậc hai,
 # 0,4 giây ở máy 4 CPU nhưng 5,1 giây ở một runner CI Linux (hai dạng là quá 10 giây; PR #96); máy chậm hơn thì một lần là
 # quá. grep giả ngủ 11 giây khi mẫu là mẫu quét cd: cd_scan giết nó ở giây TMAX + 2, guard hỏi trước timeout.

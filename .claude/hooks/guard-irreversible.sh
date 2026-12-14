@@ -14,6 +14,10 @@ TMAX=6
 case "${KIT_GUARD_SECS-}" in [0-5]) TMAX="$KIT_GUARD_SECS" ;; esac
 # Một lần git không ngắt được bằng mốc (mốc chỉ ở giữa các bước): CI Windows từng có một lần git 5,6 giây bắt đầu ở ~4,6
 # giây, tổng 10,2 giây (guard_gaps, PR #95). git_branch giết lần đọc nhánh nào chưa xong ở giây GDEAD = TMAX + 2.
+# Giây thật: SECONDS đếm ranh giới giây đồng hồ, nên lúc gọi giây thật nằm trong (SECONDS - 1, SECONDS + 1). Ngủ
+# GDEAD - SECONDS - 1 giây thì git bị giết trong (GDEAD - 2, GDEAD) giây thật, lúc SECONDS >= TMAX + 1 nên vẫn hỏi vì ngân
+# sách. Ngủ GDEAD - SECONDS thì giết muộn tới gần một giây (long-manydotdot của test-install trên CI Windows của PR #158:
+# tổng 10,1–10,2 giây).
 GDEAD=$((TMAX + 2))
 reason=""
 # shellcheck source=SCRIPTDIR/lib.sh
@@ -34,7 +38,7 @@ budget() { [ "$SECONDS" -lt "$TMAX" ] || ask_exit "${reason:-không kiểm kịp
 # (macOS không có, Windows có thể gặp timeout.exe khác cú pháp) hay file tạm: git chạy nền, một subshell ngủ rồi giết nó;
 # subshell đó ghi ra /dev/null nên $(…) không đợi nó, bị giết khi git xong (sleep con của nó tự hết sau ≤ GDEAD giây).
 git_branch() {
-  local t=$((GDEAD - SECONDS)) gp wp rc
+  local t=$((GDEAD - SECONDS - 1)) gp wp rc
   if [ "$t" -lt 1 ]; then printf '?'; return 0; fi
   # set -m (chỉ trong $(…) này): job nền có nhóm tiến trình riêng, giết cả nhóm để tiến trình con của git (hay của wrapper)
   # không giữ pipe của $(…). Giết nhóm không được thì giết git.
@@ -58,7 +62,7 @@ git_branch() {
 # hỏng thì kill pid chỉ giết subshell. Dạng ngắn (≤ 32 KB) chạy thẳng, không fork thêm: bậc hai ở 32 KB là ~0,15 giây
 # trên runner chậm đó, còn ba fork mỗi lần gọi làm Git Bash chậm thêm (CI Windows PR #97).
 cd_scan() {
-  local t=$((GDEAD - SECONDS)) gp wp rc
+  local t=$((GDEAD - SECONDS - 1)) gp wp rc
   if [ "$t" -lt 1 ]; then printf '?\n'; return 0; fi
   if [ "${#1}" -le 32768 ]; then
     printf '%s' "$1" | LC_ALL="$2" grep -Eio -- "$3" | LC_ALL=C awk "$CDCUT"
