@@ -2823,7 +2823,10 @@ for cmd in ("time time coproc ksh -c 'rm -rf src'", "time -p time coproc su -c '
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" in got, f"time time coproc: xoá src: {cmd!r}: {got!r}")
 for cmd in ("echo x | time time coproc ksh -c 'rm -rf src'", "time time coproc ksh -c 'ls src'",
-            "X=1 time time coproc ksh -c 'rm -rf src'", "time time ksh coproc -c 'rm -rf src'"):
+            "X=1 time time coproc ksh -c 'rm -rf src'", "time time ksh coproc -c 'rm -rf src'",
+            # Reviewer: `'time'` có nháy là lệnh /usr/bin/time (chạy lệnh `time`, rồi `coproc` không có), kể cả trước time lồng nhau.
+            "'time' time coproc ksh -c 'rm -rf src'", "\"time\" -p time coproc ksh -c 'rm -rf src'",
+            "time 'time' time coproc ksh -c 'rm -rf src'", "time 'time' coproc ksh -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"time time coproc: thân vô hại hay không phải từ khoá: {cmd!r}: {got!r}")
 linear("suspicious_labels trên xargs nhiều cờ -I{}", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
