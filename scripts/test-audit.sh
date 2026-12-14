@@ -2376,7 +2376,8 @@ for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", 
 for what, mk in (("nhiều sudo -u root", lambda k: "sudo -u root " * 3000 * k + "su"), ("nhiều su", lambda k: "su " * 20000 * k),
                  ("nhiều sudo -u 'x'", lambda k: "sudo -u 'x' " * 3000 * k + "su -c"),
                  ("nhiều (sudo -u r su", lambda k: "(sudo -u r su x " * 3000 * k),
-                 ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k)):
+                 ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k),
+                 ("nhiều watch --", lambda k: "watch -- " * 5000 * k), ("watch rồi nhiều --", lambda k: "watch " + "-- " * 20000 * k)):
     linear(f"su_watch_ext trên {what}", lambda c: a.su_watch_ext(c) if hasattr(a, "su_watch_ext") else None, mk)
 for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
                  ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
