@@ -2321,6 +2321,15 @@ for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf 
             "find . -exec watch 'ls src' \\;"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec su/watch: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+# 2.8: `--` kết thúc cờ của watch rồi tới chuỗi lệnh (`watch -- 'rm -rf src'`, `watch -n 1 -- '…'`): WATCH_C chỉ nhận cờ có chữ sau
+# `--`, mọi bản trả [].
+for cmd in ("watch -- 'rm -rf src'", "watch -n 1 -- 'rm -rf src'", "sudo -u root watch -- 'rm -rf src'",
+            "find . -exec watch -- 'rm -rf src' \\;"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"watch --: xoá src: {cmd!r}: {got!r}")
+for cmd in ("watch -- 'ls src'", "watch -x -- 'rm -rf src'", "watch -- -x 'rm -rf src'", "echo watch -- 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"watch --: thân vô hại, -x hay không phải lệnh: {cmd!r}: {got!r}")
 # 2.8: su/runuser/sg -c, watch, `sg GROUP 'CMD'` sau tiền tố có giá trị (`sudo -u root`, `doas -u`, `nice -n 5`, `timeout 5`) hay
 # coproc: SU_C, WATCH_C, SG_CMD chỉ dùng tiền tố của main (cờ không giá trị), mọi bản trả [] (cả sau `find -exec`).
 for cmd in ("sudo -u root su -c 'rm -rf src'", "doas -u root su -c 'rm -rf src'", "nice -n 5 su -c 'rm -rf src'",
