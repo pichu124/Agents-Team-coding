@@ -689,10 +689,11 @@ assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 # stdin của coprocess là ống riêng nối với shell.
 _KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
 # `time` (cả `-p`) là từ khoá, coproc sau nó vẫn là từ khoá (`time coproc ksh -c …`, reviewer PR #154); chỉ nhận time khi theo sau là
-# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main.
+# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main. time lồng nhau vẫn là từ khoá (`time time coproc …`, `time -p time
+# coproc …`; kiểm bằng bash thật), tối đa 4 lần; mỗi lần bắt đầu bằng chữ time nên không chồng nhau.
 # Sau `|`, `|&` time không là từ khoá (bash: time_command_acceptable), `||` thì có: lookbehind độ dài cố định, tới hai khoảng trắng.
 _TIME_NOT_PIPE = r"(?<![^|]\|)(?<![^|]\|[ \t])(?<![^|]\|[ \t][ \t])(?<!\|&)(?<!\|&[ \t])(?<!\|&[ \t][ \t])"
-_KW_EXT = (_KW_MAIN + r"(?:" + _TIME_NOT_PIPE + r"(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?(?=(?-i:coproc)[ \t]))?"
+_KW_EXT = (_KW_MAIN + r"(?:" + _TIME_NOT_PIPE + r"(?:(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?){1,4}(?=(?-i:coproc)[ \t]))?"
            r"(?:(?-i:coproc)[ \t]+)?")
 assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
