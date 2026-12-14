@@ -2321,6 +2321,15 @@ for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf 
             "find . -exec watch 'ls src' \\;"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec su/watch: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+# 2.8: `--` kết thúc cờ của watch rồi tới chuỗi lệnh (`watch -- 'rm -rf src'`, `watch -n 1 -- '…'`): WATCH_C chỉ nhận cờ có chữ sau
+# `--`, mọi bản trả [].
+for cmd in ("watch -- 'rm -rf src'", "watch -n 1 -- 'rm -rf src'", "sudo -u root watch -- 'rm -rf src'",
+            "find . -exec watch -- 'rm -rf src' \\;"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"watch --: xoá src: {cmd!r}: {got!r}")
+for cmd in ("watch -- 'ls src'", "watch -x -- 'rm -rf src'", "watch -- -x 'rm -rf src'", "echo watch -- 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"watch --: thân vô hại, -x hay không phải lệnh: {cmd!r}: {got!r}")
 # 2.8: su/runuser/sg -c, watch, `sg GROUP 'CMD'` sau tiền tố có giá trị (`sudo -u root`, `doas -u`, `nice -n 5`, `timeout 5`) hay
 # coproc: SU_C, WATCH_C, SG_CMD chỉ dùng tiền tố của main (cờ không giá trị), mọi bản trả [] (cả sau `find -exec`).
 for cmd in ("sudo -u root su -c 'rm -rf src'", "doas -u root su -c 'rm -rf src'", "nice -n 5 su -c 'rm -rf src'",
@@ -2367,7 +2376,8 @@ for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", 
 for what, mk in (("nhiều sudo -u root", lambda k: "sudo -u root " * 3000 * k + "su"), ("nhiều su", lambda k: "su " * 20000 * k),
                  ("nhiều sudo -u 'x'", lambda k: "sudo -u 'x' " * 3000 * k + "su -c"),
                  ("nhiều (sudo -u r su", lambda k: "(sudo -u r su x " * 3000 * k),
-                 ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k)):
+                 ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k),
+                 ("nhiều watch --", lambda k: "watch -- " * 5000 * k), ("watch rồi nhiều --", lambda k: "watch " + "-- " * 20000 * k)):
     linear(f"su_watch_ext trên {what}", lambda c: a.su_watch_ext(c) if hasattr(a, "su_watch_ext") else None, mk)
 for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
                  ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),

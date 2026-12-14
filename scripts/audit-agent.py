@@ -963,10 +963,11 @@ def su_c(cmd, rx=None):
 
 # `watch [cờ] 'CMD'` (2.8): procps watch ghép đối số rồi chạy bằng `sh -c` (`watch 'rm -rf src'`, `watch -n 1 "rm -rf src"`); viết
 # lại `watch [cờ] ` thành `bash -c ` khi đối số kế là chuỗi nháy. Không với `-x`/`--exec` (exec thẳng, không qua shell). Cờ: nhóm
-# cờ ngắn không có x, cờ dài (kèm `=giá trị`), số (giá trị của `-n`); tối đa 8, không chứa nháy hay ký tự mở vị trí lệnh: tuyến tính.
+# cờ ngắn không có x, cờ dài (kèm `=giá trị`), số (giá trị của `-n`); tối đa 8, không chứa nháy hay ký tự mở vị trí lệnh, rồi có thể
+# `--` (kết thúc cờ, chuỗi sau vẫn chạy bằng sh): tuyến tính.
 WATCH_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"watch"
                      r"(?:[ \t]+(?-i:-[a-wyzA-WYZ]+(?:[\d.]+|=[^\s;|&({'\"]*)?|--(?!exec\b)[\w-]+(?:=[^\s;|&({'\"]*)?|[\d.]+)){0,8}"
-                     r"[ \t]+(?=['\"])",
+                     r"(?:[ \t]+--)?[ \t]+(?=['\"])",
                      re.IGNORECASE)
 
 
