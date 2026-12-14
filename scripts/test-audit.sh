@@ -2337,6 +2337,13 @@ for cmd in ("case x in x) ksh -c 'ls src';; esac", "case x in x) echo ksh -c 'rm
             "case x in x) grep su -c 'rm -rf src' f;; esac"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"case PATTERN) CMD: thân vô hại hay không phải nhánh case: {cmd!r}: {got!r}")
+for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
+                 ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
+                 ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
+                 ("khoảng trắng sau ;;", lambda k: ("case x in a) ;;" + " " * 2000 + "\n") * 10 * k),
+                 ("khoảng trắng sau (", lambda k: "case x in (" + " " * 20000 * k), ("nháy lẻ", lambda k: "case x in " + "'a" * 20000 * k),
+                 ("nhiều nhánh", lambda k: "case x in " + "a) ls;; " * 20000 * k + "esac")):
+    linear(f"case_arm trên {what}", lambda c: a.case_arm(c) if hasattr(a, "case_arm") else None, mk)
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
     linear(f"find_exec trên {what}", lambda c: a.find_exec(c) if hasattr(a, "find_exec") else None, mk)

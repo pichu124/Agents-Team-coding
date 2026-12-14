@@ -1020,6 +1020,25 @@ def source_sub(cmd):
     return out if out != cmd else None
 
 
+# Lệnh đầu nhánh của case (2.8): sau `PATTERN)` là vị trí lệnh (`case x in x) ksh -c 'rm -rf src';; esac`), mà OTHER_SH, su_c,
+# watch_c, quoted_cmd và tiền tố mở rộng chỉ nhận vị trí sau `;|&\n({` (`bash -c` thì main đọc ở mọi chỗ). case_arm viết
+# `PATTERN)` (cả `(PATTERN)`, `a|b)`, từ có nháy) ngay sau `in` hay sau `;;`, `;&`, `;;&` thành `;`, chỉ khi lệnh có từ khoá case ở
+# vị trí lệnh (chuỗi `in x) …` trong commit message không phải nhánh case). Từ của pattern không chứa khoảng trắng, `;|&()<>` hay
+# nháy lẻ, mỗi ký tự đầu một nhánh, và `in` phải theo sau là khoảng trắng nên mỗi lần thử chỉ quét một nhánh; khoảng trắng mỗi chỗ chỉ một
+# đoạn lặp nhận (không chia giữa hai đoạn `[ \t]*`): tuyến tính.
+CASE_AT = re.compile(r"(?:^|(?<=[;|&\n({]))[ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}case[ \t]")
+_CASE_WORD = r"(?:[^\s;|&()<>'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
+CASE_ARM = re.compile(r"((?<![\w$.-])in(?=[ \t\n])|;;&?|;&)[ \t\n]*(?:\([ \t]*)?" + _CASE_WORD + r"(?:[ \t]*\|[ \t]*" + _CASE_WORD
+                      + r")*[ \t]*\)")
+
+
+def case_arm(cmd):
+    if not CASE_AT.search(cmd):
+        return None
+    out = CASE_ARM.sub(r"\1;", cmd)
+    return out if out != cmd else None
+
+
 def distro_run(cmd):
     """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
     hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
@@ -2573,7 +2592,7 @@ def reading_combos(cmd, tool="Bash"):
     return combos
 
 
-def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True, src=True):
+def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True, src=True, cs=True):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
@@ -2808,6 +2827,12 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
     if c and c not in done3:
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
+    # Lệnh đầu nhánh case (case_arm, 2.8): đọc lại đủ mọi bước (launch, ext: su_c, tiền tố mở rộng) một lần ở tầng đầu; lần đọc đó
+    # không viết lại nhánh case nữa (cs=False) và không viết lại backtick (bt=False, như pipe_group).
+    c = case_arm(cmd) if launch and ext and cs and tool != "PowerShell" else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False, cs=False) if x not in labels]
     # `watch [cờ] 'CMD'` (watch_c, 2.8): như su_c, một lần đọc ở tầng đầu.
     c = watch_c(cmd) if launch and ext else None
     if c and c not in done3:
