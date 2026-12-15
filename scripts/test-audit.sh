@@ -1623,7 +1623,9 @@ check(not diff, f"SUSPICIOUS phải khớp đúng những chuỗi mẫu cũ kh�
 check(multi >= 25 and staged >= 20, f"lô vi sai phải đi qua dòng nhiều X trước Y ({multi}) và restore sau --staged ({staged})")
 # 2.4: đường bậc hai theo độ dài lệnh. Assert tỉ lệ (không phụ thuộc tốc độ máy, runner Windows và macOS chậm hơn nhiều):
 # gấp 4 độ dài thì chậm dưới 8 lần, giữa tuyến tính ~4 và bậc hai ~16. Lấy min 3 lần đo; bậc hai thì lượt nào cũng ~16, nên
-# đo lại tối đa 3 lượt để một lần máy khựng không đỏ oan. limit chỉ để khỏi đo lại lâu trên bản bậc hai.
+# đo lại tối đa 3 lượt để một lần máy khựng không đỏ oan, lượt sau ở cỡ nền gấp đôi lượt trước (1, 2, 4): bậc chi phí
+# giữa n và 4n (cache) làm mọi lượt cùng cỡ đỏ như nhau, còn bậc hai thì cỡ nào cũng ~16. limit chỉ để khỏi đo lại lâu
+# trên bản bậc hai.
 def best_time(f, x, runs=3, limit=1):
     """Thời gian một lần gọi f(x), lấy min của `runs` mẫu. Mỗi mẫu lặp f tới khi đủ 50 ms: lần đo vài ms gọn trong một lát
     lập lịch nên luôn sạch, còn lần đo 4n bị chen khi CPU bị tranh, tỉ lệ đỏ oan (reviewer PR #45: 8 tiến trình chiếm CPU)."""
@@ -1642,7 +1644,7 @@ def best_time(f, x, runs=3, limit=1):
     return best
 def linear_ok(f, make):
     """(đạt, cỡ nền, t1, t4): t4 là thời gian trên make(4 × cỡ nền), phải dưới 8 × t1."""
-    for s in (1, 1, 1):
+    for s in (1, 2, 4):
         t1 = best_time(f, make(s))
         t4 = best_time(f, make(4 * s), limit=8 * t1)
         if t4 < 8 * t1:
