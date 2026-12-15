@@ -2321,6 +2321,15 @@ for cmd in ("find . -exec su -c 'ls src' \\;", "echo find . -exec su -c 'rm -rf 
             "find . -exec watch 'ls src' \\;"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"find -exec su/watch: thân vô hại hay không phải find: {cmd!r}: {got!r}")
+# 2.8: từ có nháy giữa su và -c chứa `;|&({` (`su "$(id -un)" -c …`, `su 'a;b' -c …`): _SU_WORD loại các ký tự đó trong nháy để
+# các lần thử không chồng nhau, nên mọi bản trả [].
+for cmd in ("su \"$(id -un)\" -c 'rm -rf src'", "su 'a;b' -c 'rm -rf src'", "sudo su \"$(whoami)\" -c 'rm -rf src'",
+            "su - \"${U:-root}\" -c 'rm -rf src'", "runuser \"$(id -un)\" -c 'rm -rf src'"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"su với từ nháy chứa ;|&({{: xoá src: {cmd!r}: {got!r}")
+for cmd in ("su \"$(id -un)\" -c 'ls src'", "echo su \"$(id -un)\" -c 'rm -rf src'", "grep 'su \"a;b\" -c' f"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"su với từ nháy chứa ;|&({{: thân vô hại hay không phải lệnh: {cmd!r}: {got!r}")
 # 2.8: `--` kết thúc cờ của watch rồi tới chuỗi lệnh (`watch -- 'rm -rf src'`, `watch -n 1 -- '…'`): WATCH_C chỉ nhận cờ có chữ sau
 # `--`, mọi bản trả [].
 for cmd in ("watch -- 'rm -rf src'", "watch -n 1 -- 'rm -rf src'", "sudo -u root watch -- 'rm -rf src'",
@@ -2384,6 +2393,9 @@ for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", 
     got = a.case_arm(cmd) if hasattr(a, "case_arm") else None
     check(got is None or "esac" in got and got.count(")") == cmd.count(")"),
           f"case_arm: giữ `esac` và mọi `)`: {cmd!r} → {got!r}")
+for what, mk in (("nhiều su \"a;\"", lambda k: 'su "a;" ' * 3000 * k), ("nhiều ;su \"", lambda k: ';su "' * 5000 * k),
+                 ("nhiều (su x \"", lambda k: 'su "' + '(su x "' * 3000 * k), ("nhiều su 'x;' tám từ", lambda k: "su 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;';" * 800 * k)):
+    linear(f"su_c với SU_C_Q trên {what}", lambda c: a.su_c(c, a.SU_C_Q) if hasattr(a, "SU_C_Q") else None, mk)
 for what, mk in (("nhiều sudo -u root", lambda k: "sudo -u root " * 3000 * k + "su"), ("nhiều su", lambda k: "su " * 20000 * k),
                  ("nhiều sudo -u 'x'", lambda k: "sudo -u 'x' " * 3000 * k + "su -c"),
                  ("nhiều (sudo -u r su", lambda k: "(sudo -u r su x " * 3000 * k),

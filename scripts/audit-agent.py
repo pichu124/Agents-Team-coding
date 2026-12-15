@@ -999,6 +999,15 @@ def su_watch_ext(cmd):
     return out if out != cmd else None
 
 
+# Từ có nháy giữa su và -c chứa `;|&({` (2.8): `su "$(id -un)" -c …`, `su - "${U:-root}" -c …`. _SU_WORD loại các ký tự đó cả trong
+# nháy để các lần thử không chồng nhau; bản _Q nhận mọi đoạn nháy đóng trên cùng dòng và chỉ đọc khi lệnh có đoạn nháy như thế
+# (_SU_QSEP), một lần ở tầng đầu, cạnh bản của main. Mỗi lần thử vẫn tối đa 8 từ, mỗi từ dừng ở khoảng trắng hay `;|&({` ngoài nháy.
+_SU_WORD_Q = r"(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
+assert SU_C.pattern.count(_SU_WORD) == 1
+SU_C_Q = re.compile(SU_C.pattern.replace(_SU_WORD, _SU_WORD_Q), re.IGNORECASE)
+_SU_QSEP = re.compile(r"'[^'\n;|&({]*[;|&({][^'\n]*'|\"[^\"\n;|&({]*[;|&({][^\"\n]*\"")
+
+
 # Ống vào shell qua nhóm lệnh hay hàng đợi (2.8): `| (bash)`, `| { sh -s; }`, `| (sudo bash)` vẫn là lệnh đọc stdin; `| at now`,
 # `| at -m 10:00`, `| batch` đọc lệnh từ stdin rồi chạy bằng sh. Viết `| ( X )`, `| { X; }` thành `| X` (X không có nháy, `;|&()<>{}`
 # hay xuống dòng), `| at …`/`| batch` thành `| bash` (trừ cờ -f, -l, -r, -d, -c, -V kể cả gộp `-mf`, `-fFILE`: không đọc stdin), rồi
@@ -2853,6 +2862,11 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
         done3.add(c)
         labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     # su, watch sau tiền tố có giá trị hay coproc (su_watch_ext, 2.8): như su_c, một lần đọc ở tầng đầu, cạnh bản của main.
+    # su với từ nháy chứa `;|&({` (su_c với SU_C_Q, 2.8): một lần đọc ở tầng đầu khi lệnh có đoạn nháy như thế.
+    c = su_c(cmd, SU_C_Q) if launch and ext and _SU_QSEP.search(cmd) else None
+    if c and c not in done3:
+        done3.add(c)
+        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
     c = su_watch_ext(cmd) if launch and ext else None
     if c and c not in done3:
         done3.add(c)
