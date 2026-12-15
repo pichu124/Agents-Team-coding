@@ -1737,7 +1737,9 @@ hook_limit() {
 # guard_gaps <json> <mode> [biến=giá trị…]: chẩn đoán khi một ca canh thời gian đỏ. Chạy lại guard với dấu thời gian ở mỗi
 # mốc budget (EPOCHREALTIME, bash ≥ 5; không có thì không đo), trần 30 giây, in tổng và ba khoảng dài nhất giữa hai mốc
 # (số dòng của guard). Đặt ở đầu thông báo đỏ: test-install chỉ in 300 ký tự đầu mỗi dòng đỏ của lần chạy trong repo đích
-# (long-xassign đỏ ở đó trên CI Linux mà lần chạy chính cùng job xanh; PR #91–#94).
+# (long-xassign đỏ ở đó trên CI Linux mà lần chạy chính cùng job xanh; PR #91–#94). Thêm dấu ở đầu và sau `wait` của mỗi
+# lần git_branch (thư mục, mã thoát) và ở ask_exit, in ngay sau "sau mốc cuối": long-manydotdot của test-install trên CI
+# Windows mất 5,5 giây sau mốc cuối (PR #164, main 0967b48) mà T-j cho thấy git treo vẫn bị giết, nên cần biết bước nào.
 guard_gaps() {
   local j="$1" m="$2" d="$tmp/gprof" t0 t1
   shift 2
@@ -1745,7 +1747,12 @@ guard_gaps() {
   mkdir -p "$d"
   cp "$hooks/lib.sh" "$d/lib.sh"
   sed 's/^budget() { /budget() { printf "B %s %s\\n" "$EPOCHREALTIME" "${BASH_LINENO[0]}" >\&2; /' \
-    "$hooks/guard-irreversible.sh" > "$d/g.sh"
+    "$hooks/guard-irreversible.sh" |
+    awk '/^git_branch\(\) \{/ { print; print "  printf \"G0 %s %s\\n\" \"$EPOCHREALTIME\" \"$PWD\" >&2"; ig = 1; next }
+      ig && /^  rc=\$\?$/ { print; print "  printf \"G1 %s %s\\n\" \"$EPOCHREALTIME\" \"$rc\" >&2"; next }
+      ig && /^}/ { ig = 0 }
+      /^ask_exit\(\) \{/ { print; print "  printf \"A %s\\n\" \"$EPOCHREALTIME\" >&2"; next }
+      { print }' > "$d/g.sh"
   chmod +x "$d/g.sh"
   t0="$EPOCHREALTIME"
   env LC_ALL=C.UTF-8 KIT_JSON_TOOL="$m" "$@" bash -c 'guard_timeout=30; '"$(declare -f hook_limit)"'; hook_limit "$0"' \
@@ -1753,10 +1760,18 @@ guard_gaps() {
   t1="$EPOCHREALTIME"
   awk -v s="$t0" -v e="$t1" '$1 == "B" { g = $2 - (pt == "" ? s : pt); k = (pl == "" ? "đầu" : pl) "->" $3
       n++; gap[n] = g; key[n] = k; pt = $2; pl = $3 }
-    END { printf "tổng %.2fs, %d mốc", e - s, n
+    $1 == "G0" { g0 = $2; gd = $0; sub(/^G0 [^ ]* /, "", gd); g0b = pt }
+    $1 == "G1" && g0 != "" { d = $2 - g0; if (d > gmax) { gmax = d; gdir = gd; grc = $3 } lg0 = g0; lg1 = $2; lgb = g0b; g0 = "" }
+    $1 == "A" { at = $2 }
+    END { printf "tổng %.2fs", e - s
+      if (pt != "") printf "; sau mốc cuối %.2fs", e - pt
+      if (gmax != "") printf "; git dài nhất %.2fs (rc %s, …%s)", gmax, grc, substr(gdir, length(gdir) > 24 ? length(gdir) - 23 : 1)
+      if (g0 != "") printf "; git cuối chưa xong (bắt đầu %.2fs sau mốc cuối)", g0 - pt
+      else if (lg0 != "" && lgb == pt) printf "; git cuối %.2f→%.2fs sau mốc cuối", lg0 - pt, lg1 - pt
+      if (at != "") printf "; ask %.2fs sau mốc cuối", at - pt
+      printf "; %d mốc", n
       for (r = 0; r < 3; r++) { b = 0; for (i = 1; i <= n; i++) if (!(i in used) && (b == 0 || gap[i] > gap[b])) b = i
-        if (b) { used[b] = 1; printf "; %s %.2fs", key[b], gap[b] } }
-      if (pt != "") printf "; sau mốc cuối %.2fs", e - pt }' "$d/log"
+        if (b) { used[b] = 1; printf "; %s %.2fs", key[b], gap[b] } } }' "$d/log"
 }
 # Fixture canh thời gian phải nằm dưới RAW_MAX, không thì trần hỏi trước và ca không còn đi qua đường code nó canh
 # (reviewer PR #85: long-ansi, long-ansiesc, long-csv từng vượt). long-qword490 cố ý trên trần.
@@ -1919,22 +1934,24 @@ if perl -MTime::HiRes -e 1 >/dev/null 2>&1; then
          awk -v e="$el" -v g="$gdead" 'BEGIN { exit !(e != "" && e + 0 <= g + 0.5) }' ;;
   esac
 fi
-# T-j (chỉ Git Bash/Cygwin): git thật trên Windows là git.exe, tiến trình Windows thuần. `kill` builtin của MSYS không dừng
-# nó, git.exe vẫn giữ pipe của `$(…)` nên guard chờ tới khi git tự xong: long-manydotdot của test-install trên CI Windows
-# tổng 10,1–10,2 giây, 5,5 giây sau mốc cuối, không đổi trước và sau T-i (PR #158, #164, main 0967b48). T-g, T-h, T-i dùng git
-# giả bằng sh (tiến trình MSYS, giết được) nên không bắt. Ở đây git giả exec ping.exe (Windows thuần, giữ stdout ~19 giây).
+# T-j (chỉ Git Bash/Cygwin): git thật trên Windows là git.exe, tiến trình Windows thuần, khác git giả bằng sh của T-g, T-h, T-i.
+# Git giả ở đây exec PING.EXE (Windows thuần, giữ stdout ~19 giây): lần giết của git_branch phải dừng được nó để guard hỏi
+# trong timeout. CI Windows của PR #165 cho thấy kill của MSYS dừng được (giả thuyết kill không dừng git.exe sai), nên
+# long-manydotdot quá 10 giây (5,5 giây sau mốc cuối, PR #164, main 0967b48) có nguyên nhân khác; guard_gaps in thêm từng
+# lần git_branch để tìm. Ca này giữ lại để canh hồi quy.
 case "$OSTYPE" in
   msys* | cygwin*)
-    winping="$(command -v ping 2>/dev/null)"
+    # PING.EXE của Windows theo SYSTEMROOT, không theo PATH: MSYS2/Cygwin có inetutils thì `ping` trong PATH là bản MSYS.
+    winping="$(cygpath -u "${SYSTEMROOT:-C:/Windows}/System32/PING.EXE" 2>/dev/null)"
     case "$winping" in
-      */[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/*)
+      /*)
         mkdir -p "$tmp/tbgitwin"
         printf '#!/bin/sh\nexec "%s" -n 20 127.0.0.1\n' "$winping" > "$tmp/tbgitwin/git"
         chmod +x "$tmp/tbgitwin/git"
         tb_guard ask 'T-j: git là tiến trình Windows thuần treo' "cd \"$tmp/tbslow\" && git push origin HEAD" \
           PATH="$tmp/tbgitwin:$PATH"
         ;;
-      *) bad "T-j: không tìm thấy ping.exe của Windows ($winping)" ;;
+      *) bad "T-j: không đổi được đường PING.EXE của Windows (SYSTEMROOT=${SYSTEMROOT-})" ;;
     esac
     ;;
 esac
