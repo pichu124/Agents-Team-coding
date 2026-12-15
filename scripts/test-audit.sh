@@ -2395,7 +2395,10 @@ for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), 
                  ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
                  ("khoảng trắng sau ;;", lambda k: ("case x in a) ;;" + " " * 2000 + "\n") * 10 * k),
                  ("khoảng trắng sau (", lambda k: "case x in (" + " " * 20000 * k), ("nháy lẻ", lambda k: "case x in " + "'a" * 20000 * k),
-                 ("nhiều nhánh", lambda k: "case x in " + "a) ls;; " * 20000 * k + "esac")):
+                 ("nhiều nhánh", lambda k: "case x in " + "a) ls;; " * 20000 * k + "esac"),
+                 ("nhiều ;; # không xuống dòng", lambda k: "case x in " + ";; #" * 10000 * k),
+                 ("nhiều in # không xuống dòng", lambda k: "case x in " + "in #" * 10000 * k),
+                 ("nhiều dòng comment", lambda k: "case x in" + " #c\n" * 20000 * k + "x) ls;; esac")):
     linear(f"case_arm trên {what}", lambda c: a.case_arm(c) if hasattr(a, "case_arm") else None, mk)
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
