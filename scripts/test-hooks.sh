@@ -1748,7 +1748,9 @@ guard_gaps() {
   cp "$hooks/lib.sh" "$d/lib.sh"
   sed 's/^budget() { /budget() { printf "B %s %s\\n" "$EPOCHREALTIME" "${BASH_LINENO[0]}" >\&2; /' \
     "$hooks/guard-irreversible.sh" |
-    awk '/^git_branch\(\) \{/ { print; print "  printf \"G0 %s %s\\n\" \"$EPOCHREALTIME\" \"$PWD\" >&2"; ig = 1; next }
+    awk '/^git_branch\(\) \{/ { print; ig = 1; next }
+      ig && /^  if \[ "\$t" -lt 1 \]/ { print "  [ \"$t\" -ge 1 ] || printf \"GQ %s\\n\" \"$EPOCHREALTIME\" >&2"; print
+        print "  printf \"G0 %s %s\\n\" \"$EPOCHREALTIME\" \"$PWD\" >&2"; next }
       ig && /^  rc=\$\?$/ { print; print "  printf \"G1 %s %s\\n\" \"$EPOCHREALTIME\" \"$rc\" >&2"; next }
       ig && /^}/ { ig = 0 }
       /^ask_exit\(\) \{/ { print; print "  printf \"A %s\\n\" \"$EPOCHREALTIME\" >&2"; next }
@@ -1762,13 +1764,17 @@ guard_gaps() {
       n++; gap[n] = g; key[n] = k; pt = $2; pl = $3 }
     $1 == "G0" { g0 = $2; gd = $0; sub(/^G0 [^ ]* /, "", gd); g0b = pt }
     $1 == "G1" && g0 != "" { d = $2 - g0; if (d > gmax) { gmax = d; gdir = gd; grc = $3 } lg0 = g0; lg1 = $2; lgb = g0b; g0 = "" }
+    $1 == "GQ" { gq++ }
     $1 == "A" { at = $2 }
     END { printf "tổng %.2fs", e - s
       if (pt != "") printf "; sau mốc cuối %.2fs", e - pt
       if (gmax != "") printf "; git dài nhất %.2fs (rc %s, …%s)", gmax, grc, substr(gdir, length(gdir) > 24 ? length(gdir) - 23 : 1)
-      if (g0 != "") printf "; git cuối chưa xong (bắt đầu %.2fs sau mốc cuối)", g0 - pt
-      else if (lg0 != "" && lgb == pt) printf "; git cuối %.2f→%.2fs sau mốc cuối", lg0 - pt, lg1 - pt
-      if (at != "") printf "; ask %.2fs sau mốc cuối", at - pt
+      if (gq) printf "; %d lần hết hạn trước khi gọi git", gq
+      if (pt != "") {
+        if (g0 != "") printf "; git cuối chưa xong (bắt đầu %.2fs sau mốc cuối)", g0 - pt
+        else if (lg0 != "" && lgb == pt) printf "; git cuối %.2f→%.2fs sau mốc cuối", lg0 - pt, lg1 - pt
+        if (at != "") printf "; ask %.2fs sau mốc cuối", at - pt
+      } else if (at != "") printf "; ask %.2fs sau đầu", at - s
       printf "; %d mốc", n
       for (r = 0; r < 3; r++) { b = 0; for (i = 1; i <= n; i++) if (!(i in used) && (b == 0 || gap[i] > gap[b])) b = i
         if (b) { used[b] = 1; printf "; %s %.2fs", key[b], gap[b] } } }' "$d/log"
