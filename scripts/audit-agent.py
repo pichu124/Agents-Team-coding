@@ -1042,20 +1042,37 @@ def source_sub(cmd):
 # `PATTERN)` (cả `(PATTERN)`, `a|b)`, từ có nháy) ngay sau `in` hay sau `;;`, `;&`, `;;&`, chỉ khi lệnh có từ khoá case ở vị trí
 # lệnh (chuỗi `in x) …` trong commit message không phải nhánh case). Chỉ chèn, không xoá: regex có thể khớp `)` ngoài nhánh case
 # (`for ((i=0;;i++))`, `dirs=(in out)`, `$(grep -c in log)`), và xoá nó làm lệch ngoặc, cách đọc pure bỏ biến của phép gán sau
-# đó nên `D=/tmp/w; rm -rf "$D/src"` bị báo nhầm (reviewer). `esac` đứng riêng ở đó là từ khoá, không phải pattern. Từ của pattern
+# đó nên `D=/tmp/w; rm -rf "$D/src"` bị báo nhầm (reviewer). `esac` đứng riêng ở đó là từ khoá, không phải pattern. Dòng comment
+# (`#` ở đầu từ tới hết dòng) giữa `in`/`;;` và nhánh được bỏ qua: bash vẫn chạy nhánh sau nó; mỗi vòng cần một `#`. Từ của pattern
 # không chứa khoảng trắng, `;|&()<>` hay nháy lẻ, mỗi ký tự đầu một nhánh, và `in` phải theo sau là khoảng trắng nên mỗi lần thử
 # chỉ quét một nhánh; khoảng trắng mỗi chỗ chỉ một đoạn lặp nhận (không chia giữa hai đoạn `[ \t]*`): tuyến tính.
 CASE_AT = re.compile(r"(?:^|(?<=[;|&\n({]))[ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}case[ \t]")
 _CASE_WORD = r"(?:[^\s;|&()<>'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
-CASE_ARM = re.compile(r"(?:(?<![\w$.-])in(?=[ \t\n])|;;&?|;&)[ \t\n]*(?!esac(?![^\s;|&()<>'\"`]))(?:\([ \t]*)?"
-                      + _CASE_WORD + r"(?:[ \t]*\|[ \t]*" + _CASE_WORD + r")*[ \t]*\)")
+_CASE_HEAD = r"(?:(?<![\w$.-])in(?=[ \t\n])|;;&?|;&)"
+_CASE_TAIL = (r"[ \t\n]*(?!esac(?![^\s;|&()<>'\"`]))(?:\([ \t]*)?" + _CASE_WORD + r"(?:[ \t]*\|[ \t]*" + _CASE_WORD
+              + r")*[ \t]*\)")
+CASE_ARM = re.compile(_CASE_HEAD + _CASE_TAIL)
+# Đầu nhánh rồi một hay nhiều dòng comment: luôn khớp tới hết dòng (hay hết chuỗi) nên các lần khớp không chồng nhau; regex đòi
+# comment kết thúc bằng xuống dòng thì mỗi `;;` trong một dòng comment dài không xuống dòng quét lại tới cuối (bậc hai).
+CASE_HEAD_COMMENT = re.compile(_CASE_HEAD + r"(?:[ \t\n]*#[^\n]*(?:\n|$))+")
+CASE_TAIL = re.compile(_CASE_TAIL)
 
 
 def case_arm(cmd):
     if not CASE_AT.search(cmd):
         return None
-    out = CASE_ARM.sub(r"\g<0>;", cmd)
-    return out if out != cmd else None
+    cuts = {m.end() for m in CASE_ARM.finditer(cmd)}
+    for m in CASE_HEAD_COMMENT.finditer(cmd):
+        t = CASE_TAIL.match(cmd, m.end())
+        if t:
+            cuts.add(t.end())
+    if not cuts:
+        return None
+    parts, last = [], 0
+    for c in sorted(cuts):
+        parts += [cmd[last:c], ";"]
+        last = c
+    return "".join(parts) + cmd[last:]
 
 
 def distro_run(cmd):

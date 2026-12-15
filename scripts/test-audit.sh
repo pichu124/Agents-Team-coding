@@ -2359,6 +2359,17 @@ for cmd in ("case x in x) ksh -c 'ls src';; esac", "case x in x) echo ksh -c 'rm
             "case x in x) grep su -c 'rm -rf src' f;; esac"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"case PATTERN) CMD: thân vô hại hay không phải nhánh case: {cmd!r}: {got!r}")
+# 2.8: dòng comment giữa `in`/`;;` và nhánh sau (`;; # c⏎x) …`, `in # c⏎x) …`, `;;#c⏎x)`; kiểm bằng bash thật) vẫn để nhánh đó
+# chạy; CASE_ARM dừng ở `#` nên mọi bản trả [].
+for cmd in ("case x in a) ls;; # c\nx) ksh -c 'rm -rf src';; esac", "case x in # c\nx) ksh -c 'rm -rf src';; esac",
+            "case x in\n  # c1\n  # c2\n  x) ksh -c 'rm -rf src';;\nesac", "case x in a) ls;;#c\nx) ksh -c 'rm -rf src';; esac"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" in got, f"case sau comment: xoá src: {cmd!r}: {got!r}")
+# (Comment chứa lệnh như `;; # x) ksh -c '…'` thì main đã báo nhầm từ trước: audit không bỏ comment.)
+for cmd in ("case x in a) ls;; # c\nx) ksh -c 'ls src';; esac", "echo a;; # c\nx) ksh -c 'rm -rf src'",
+            "case x in a) ls;; # c\nesac"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
+    check("xoá đệ quy" not in got, f"case sau comment: thân vô hại hay không có case: {cmd!r}: {got!r}")
 # `esac` sau `;;` (hay ngay sau `in`) là từ khoá, không phải pattern: `$(case …;; esac)` không được mất `esac)` (reviewer: báo nhầm
 # biến của phép gán sau đó khi case không đóng).
 # `)` khớp nhầm ngoài nhánh case (`((…;;i++))`, `(in out)`, `$(grep -c in log)`, backtick) cũng không được mất (reviewer lần hai).
@@ -2384,7 +2395,10 @@ for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), 
                  ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
                  ("khoảng trắng sau ;;", lambda k: ("case x in a) ;;" + " " * 2000 + "\n") * 10 * k),
                  ("khoảng trắng sau (", lambda k: "case x in (" + " " * 20000 * k), ("nháy lẻ", lambda k: "case x in " + "'a" * 20000 * k),
-                 ("nhiều nhánh", lambda k: "case x in " + "a) ls;; " * 20000 * k + "esac")):
+                 ("nhiều nhánh", lambda k: "case x in " + "a) ls;; " * 20000 * k + "esac"),
+                 ("nhiều ;; # không xuống dòng", lambda k: "case x in " + ";; #" * 10000 * k),
+                 ("nhiều in # không xuống dòng", lambda k: "case x in " + "in #" * 10000 * k),
+                 ("nhiều dòng comment", lambda k: "case x in" + " #c\n" * 20000 * k + "x) ls;; esac")):
     linear(f"case_arm trên {what}", lambda c: a.case_arm(c) if hasattr(a, "case_arm") else None, mk)
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
