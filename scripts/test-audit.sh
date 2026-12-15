@@ -1661,7 +1661,9 @@ def linear(what, f, make):
 # dài hơn 300 KB, tỉ lệ ~16 ở n = 200 KB, ~4 ở cỡ nền 2 và 4. Hàm bậc hai thật (đếm từ mỗi vị trí bội 100 tới cuối chuỗi) vẫn phải đỏ.
 _step = lambda x: sum(range(len(x) // 4 * (4 if len(x) > 300_000 else 1)))
 ok, s, t1, t4 = linear_ok(_step, lambda k: "a" * 200_000 * k)
-check(ok, f"linear không đỏ oan với chi phí nhảy bậc một lần giữa n và 4n: cỡ nền {s}, {t1:.4f} → {t4:.4f} s")
+# s > 1: lượt đầu (cỡ nền 1, ~16 lần) phải đỏ, để ca chứng minh nhánh đo lại ở cỡ lớn hơn chứ không xanh suông (reviewer).
+check(ok and s > 1, f"linear không đỏ oan với chi phí nhảy bậc một lần giữa n và 4n, qua lượt đo lại: cỡ nền {s}, "
+                    f"{t1:.4f} → {t4:.4f} s")
 ok, s, t1, t4 = linear_ok(lambda x: [x.count("a", i) for i in range(0, len(x), 100)], lambda k: "a" * 20_000 * k)
 check(not ok, f"linear vẫn bắt hàm bậc hai: cỡ nền {s}, {t1:.4f} → {t4:.4f} s ({t4 / t1:.1f} lần)")
 suspicious = lambda s: [re.search(rx, s, re.IGNORECASE) for rx, _l in a.SUSPICIOUS]
