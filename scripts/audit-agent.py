@@ -689,10 +689,11 @@ assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
 # stdin của coprocess là ống riêng nối với shell.
 _KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
 # `time` (cả `-p`) là từ khoá, coproc sau nó vẫn là từ khoá (`time coproc ksh -c …`, reviewer PR #154); chỉ nhận time khi theo sau là
-# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main.
+# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main. time lồng nhau vẫn là từ khoá (`time time coproc …`, `time -p time
+# coproc …`; kiểm bằng bash thật), tối đa 4 lần; mỗi lần bắt đầu bằng chữ time nên không chồng nhau.
 # Sau `|`, `|&` time không là từ khoá (bash: time_command_acceptable), `||` thì có: lookbehind độ dài cố định, tới hai khoảng trắng.
 _TIME_NOT_PIPE = r"(?<![^|]\|)(?<![^|]\|[ \t])(?<![^|]\|[ \t][ \t])(?<!\|&)(?<!\|&[ \t])(?<!\|&[ \t][ \t])"
-_KW_EXT = (_KW_MAIN + r"(?:" + _TIME_NOT_PIPE + r"(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?(?=(?-i:coproc)[ \t]))?"
+_KW_EXT = (_KW_MAIN + r"(?:" + _TIME_NOT_PIPE + r"(?:(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?){1,4}(?=(?-i:coproc)[ \t]))?"
            r"(?:(?-i:coproc)[ \t]+)?")
 assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
 OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
@@ -873,8 +874,9 @@ _NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT,
 _QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
 
 
-# `'time'` có nháy không là từ khoá: quoted_cmd không bỏ nháy nó khi theo sau là coproc (bản mở rộng sẽ đọc `time coproc`).
-_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?coproc[ \t]")
+# `'time'` có nháy không là từ khoá: quoted_cmd không bỏ nháy nó khi theo sau là coproc, kể cả qua time lồng nhau như _KW_EXT
+# (`'time' time coproc`; bản mở rộng sẽ đọc `time time coproc`; reviewer).
+_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?(?:time[ \t]+(?:-p[ \t]+)?){0,3}coproc[ \t]")
 
 
 def quoted_cmd(cmd, rx=None):
