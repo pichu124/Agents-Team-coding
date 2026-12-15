@@ -1919,6 +1919,25 @@ if perl -MTime::HiRes -e 1 >/dev/null 2>&1; then
          awk -v e="$el" -v g="$gdead" 'BEGIN { exit !(e != "" && e + 0 <= g + 0.5) }' ;;
   esac
 fi
+# T-j (chỉ Git Bash/Cygwin): git thật trên Windows là git.exe, tiến trình Windows thuần. `kill` builtin của MSYS không dừng
+# nó, git.exe vẫn giữ pipe của `$(…)` nên guard chờ tới khi git tự xong: long-manydotdot của test-install trên CI Windows
+# tổng 10,1–10,2 giây, 5,5 giây sau mốc cuối, không đổi trước và sau T-i (PR #158, #164, main 0967b48). T-g, T-h, T-i dùng git
+# giả bằng sh (tiến trình MSYS, giết được) nên không bắt. Ở đây git giả exec ping.exe (Windows thuần, giữ stdout ~19 giây).
+case "$OSTYPE" in
+  msys* | cygwin*)
+    winping="$(command -v ping 2>/dev/null)"
+    case "$winping" in
+      */[Ww][Ii][Nn][Dd][Oo][Ww][Ss]/*)
+        mkdir -p "$tmp/tbgitwin"
+        printf '#!/bin/sh\nexec "%s" -n 20 127.0.0.1\n' "$winping" > "$tmp/tbgitwin/git"
+        chmod +x "$tmp/tbgitwin/git"
+        tb_guard ask 'T-j: git là tiến trình Windows thuần treo' "cd \"$tmp/tbslow\" && git push origin HEAD" \
+          PATH="$tmp/tbgitwin:$PATH"
+        ;;
+      *) bad "T-j: không tìm thấy ping.exe của Windows ($winping)" ;;
+    esac
+    ;;
+esac
 # Một lần grep của vòng quét cd cũng không ngắt được: tiền tố gán biến của CDA (`x= `×66000, long-xassign) làm nó bậc hai,
 # 0,4 giây ở máy 4 CPU nhưng 5,1 giây ở một runner CI Linux (hai dạng là quá 10 giây; PR #96); máy chậm hơn thì một lần là
 # quá. grep giả ngủ 11 giây khi mẫu là mẫu quét cd: cd_scan giết nó ở giây TMAX + 2, guard hỏi trước timeout.
