@@ -1961,6 +1961,29 @@ case "$OSTYPE" in
     esac
     ;;
 esac
+# T-k: ở thư mục gốc `/`, "$gr/.git" thành "//.git". Cygwin/MSYS đọc `//tên` là máy chủ mạng (UNC) và tra tên mạng, có khi
+# vài giây: long-manydotdot (299 `cd ..` qua gốc) của CI Windows PR #165, guard_gaps đo 5,59 giây giữa mốc cuối và lần
+# git_branch kế, rồi hỏi ở giây 10,3 (quá timeout). Guard không được tự ghép ra đường bắt đầu bằng `//`. Bản sao guard
+# với `[` và `test` là hàm ghi lại mọi đối số bắt đầu bằng `//` (builtin [ vẫn chạy như cũ), mọi hệ điều hành.
+unc="$tmp/uncg"
+mkdir -p "$unc"
+cp "$hooks/lib.sh" "$unc/lib.sh"
+unc_fn='function [ { local a; for a in "$@"; do case "$a" in //*) printf "UNC %s\n" "$a" >&2 ;; esac; done; builtin [ "$@"; }
+function test { [ "$@" ]; }'
+{
+  printf '%s\n' '#!/usr/bin/env bash' "$unc_fn"
+  sed 1d "$hooks/guard-irreversible.sh"
+} > "$unc/g.sh"
+chmod +x "$unc/g.sh"
+out="$(bash -c "$unc_fn"'
+[ -e //kit-unc-probe/.git ]' 2>&1)"
+assert "T-k: hàm [ của bản sao ghi được đường // (tự kiểm) [$out]" text_grep "$out" -q '^UNC //kit-unc-probe/.git$'
+for mode in $modes; do
+  out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" < "$tmp/long-manydotdot.json" 2> "$unc/err")"
+  assert "T-k [$mode]: bản sao guard vẫn hỏi với long-manydotdot [$out]" text_grep "$out" -q '"permissionDecision":"ask"'
+  assert "T-k [$mode]: guard không tự ghép đường // ở thư mục gốc (UNC trên Windows) [$(head -c 300 "$unc/err")]" \
+    eval '! grep -q "^UNC " "$unc/err"'
+done
 # Một lần grep của vòng quét cd cũng không ngắt được: tiền tố gán biến của CDA (`x= `×66000, long-xassign) làm nó bậc hai,
 # 0,4 giây ở máy 4 CPU nhưng 5,1 giây ở một runner CI Linux (hai dạng là quá 10 giây; PR #96); máy chậm hơn thì một lần là
 # quá. grep giả ngủ 11 giây khi mẫu là mẫu quét cd: cd_scan giết nó ở giây TMAX + 2, guard hỏi trước timeout.
