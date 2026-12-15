@@ -1656,9 +1656,10 @@ def linear(what, f, make):
               f"(phải dưới 8 lần; tuyến tính ~4, bậc hai ~16)")
 # Chính phép đo: hàm tuyến tính mà chi phí mỗi byte nhảy bậc một lần giữa n và 4n (chuỗi vừa cache ở n, không vừa ở 4n)
 # không được đỏ oan. Job check Linux của main a3d8647: pipe_sh_path trên nhiều ống đường dài 0,007 → 0,058 s, cả ba lượt
-# ~8,3 lần, mà ở máy khác cùng ca là 3,9 lần (gấp 16 là 13,4). Hàm giả: đếm 3 lần khi chuỗi dài hơn 300 KB, 1 lần khi
-# ngắn hơn (tỉ lệ 12 ở n = 200 KB; ở cỡ MB chính count đã nhảy bậc vì cache: 2 → 8 MB và 4 → 16 MB đều ~8 lần). Hàm bậc hai thật (đếm từ mỗi vị trí bội 100 tới cuối chuỗi) vẫn phải đỏ.
-_step = lambda x: [x.count("a") for _ in range(3 if len(x) > 300_000 else 1)]
+# ~8,3 lần, mà ở máy khác cùng ca là 3,9 lần (gấp 16 là 13,4). Hàm giả chỉ tốn CPU, không đọc chuỗi (count đọc chuỗi
+# thì chính nó nhảy bậc vì cache: 2 → 8 MB và 4 → 16 MB đều ~8 lần ở một máy; reviewer): gấp 4 việc mỗi byte khi chuỗi
+# dài hơn 300 KB, tỉ lệ ~16 ở n = 200 KB, ~4 ở cỡ nền 2 và 4. Hàm bậc hai thật (đếm từ mỗi vị trí bội 100 tới cuối chuỗi) vẫn phải đỏ.
+_step = lambda x: sum(range(len(x) // 4 * (4 if len(x) > 300_000 else 1)))
 ok, s, t1, t4 = linear_ok(_step, lambda k: "a" * 200_000 * k)
 check(ok, f"linear không đỏ oan với chi phí nhảy bậc một lần giữa n và 4n: cỡ nền {s}, {t1:.4f} → {t4:.4f} s")
 ok, s, t1, t4 = linear_ok(lambda x: [x.count("a", i) for i in range(0, len(x), 100)], lambda k: "a" * 20_000 * k)
