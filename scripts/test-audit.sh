@@ -1640,14 +1640,27 @@ def best_time(f, x, runs=3, limit=1):
         if best >= limit and i:
             break
     return best
-def linear(what, f, make):
-    for _ in range(3):
-        t1 = best_time(f, make(1))
-        t4 = best_time(f, make(4), limit=8 * t1)
+def linear_ok(f, make):
+    """(đạt, cỡ nền, t1, t4): t4 là thời gian trên make(4 × cỡ nền), phải dưới 8 × t1."""
+    for s in (1, 1, 1):
+        t1 = best_time(f, make(s))
+        t4 = best_time(f, make(4 * s), limit=8 * t1)
         if t4 < 8 * t1:
             break
-    check(t4 < 8 * t1, f"{what} tuyến tính: {make(1)[:14]!r}… mất {t1:.3f} s, gấp 4 độ dài mất {t4:.3f} s "
-                       f"(phải dưới 8 lần; tuyến tính ~4, bậc hai ~16)")
+    return t4 < 8 * t1, s, t1, t4
+def linear(what, f, make):
+    ok, s, t1, t4 = linear_ok(f, make)
+    check(ok, f"{what} tuyến tính: {make(s)[:14]!r}… (cỡ nền {s}) mất {t1:.3f} s, gấp 4 độ dài mất {t4:.3f} s "
+              f"(phải dưới 8 lần; tuyến tính ~4, bậc hai ~16)")
+# Chính phép đo: hàm tuyến tính mà chi phí mỗi byte nhảy bậc một lần giữa n và 4n (chuỗi vừa cache ở n, không vừa ở 4n)
+# không được đỏ oan. Job check Linux của main a3d8647: pipe_sh_path trên nhiều ống đường dài 0,007 → 0,058 s, cả ba lượt
+# ~8,3 lần, mà ở máy khác cùng ca là 3,9 lần (gấp 16 là 13,4). Hàm giả: đếm 3 lần khi chuỗi dài hơn 300 KB, 1 lần khi
+# ngắn hơn (tỉ lệ 12 ở n = 200 KB; ở cỡ MB chính count đã nhảy bậc vì cache: 2 → 8 MB và 4 → 16 MB đều ~8 lần). Hàm bậc hai thật (đếm từ mỗi vị trí bội 100 tới cuối chuỗi) vẫn phải đỏ.
+_step = lambda x: [x.count("a") for _ in range(3 if len(x) > 300_000 else 1)]
+ok, s, t1, t4 = linear_ok(_step, lambda k: "a" * 200_000 * k)
+check(ok, f"linear không đỏ oan với chi phí nhảy bậc một lần giữa n và 4n: cỡ nền {s}, {t1:.4f} → {t4:.4f} s")
+ok, s, t1, t4 = linear_ok(lambda x: [x.count("a", i) for i in range(0, len(x), 100)], lambda k: "a" * 20_000 * k)
+check(not ok, f"linear vẫn bắt hàm bậc hai: cỡ nền {s}, {t1:.4f} → {t4:.4f} s ({t4 / t1:.1f} lần)")
 suspicious = lambda s: [re.search(rx, s, re.IGNORECASE) for rx, _l in a.SUSPICIOUS]
 for w in ("push", "reset", "clean", "checkout", "branch", "rm", "remove-item", "npm", "docker", "terraform", "helm", "gh",
           "filter-branch"):
