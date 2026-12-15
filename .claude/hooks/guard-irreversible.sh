@@ -840,6 +840,8 @@ gone() {
 git_unread() {
   local g
   g="$(CDPATH='' cd -P -- "$1" 2>/dev/null && printf '%s' "$PWD")" || return 1
+  # Gốc `/` thành rỗng: "//.git" là đường mạng (UNC) trên Cygwin/MSYS, tra tên có khi vài giây (T-k).
+  g="${g%/}"
   while :; do
     if [ -e "$g/.git" ] || [ -e "$g/HEAD" ] || [ -L "$g/HEAD" ]; then return 0; fi
     [ -n "$g" ] || return 1
@@ -1378,8 +1380,10 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # sách thời gian. Không gom được thì vẫn gọi git. nsub vẫn đếm mọi thư mục. Gom giả định git dò repo chỉ theo nội dung
     # các tầng, không theo cwd: GIT_DIR hay GIT_COMMON_DIR trong env (tương đối thì git ghép với từng cwd: `GIT_DIR=meta`,
     # a/meta ở feature, b/meta ở main) phá giả định đó, nên khi có thì không gom (reviewer). GIT_CEILING_DIRECTORIES và
-    # ranh giới filesystem chỉ làm git đọc lỗi (nhánh rỗng, không nhớ), không đổi repo.
-    gr="$p"
+    # ranh giới filesystem chỉ làm git đọc lỗi (nhánh rỗng, không nhớ), không đổi repo. Gốc `/` là gr rỗng (như mọi đường
+    # đi hết lên gốc), không ghép "//.git": Cygwin/MSYS đọc `//tên` là máy chủ mạng và tra tên mạng, có khi vài giây
+    # (long-manydotdot quá timeout trên CI Windows, T-k).
+    gr="${p%/}"
     while [ ! -e "$gr/.git" ] && [ ! -e "$gr/HEAD" ] && [ ! -L "$gr/HEAD" ] && [ -n "$gr" ]; do gr="${gr%/*}"; done
     # Có `.git` hay HEAD ở một tầng (p là đường vật lý): dùng cho nhánh rỗng ở dưới, thay git_unread (khỏi một subshell).
     gm=""
