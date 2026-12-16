@@ -1965,7 +1965,10 @@ esac
 # vài giây: long-manydotdot (299 `cd ..` qua gốc) của CI Windows PR #165, guard_gaps đo 5,59 giây giữa mốc cuối và lần
 # git_branch kế, rồi hỏi ở giây 10,3 (quá timeout). Guard không được tự ghép ra đường bắt đầu bằng `//`. Bản sao guard
 # với `[` và `test` là hàm ghi lại mọi đối số bắt đầu bằng `//` (builtin [ vẫn chạy như cũ), mọi hệ điều hành. Tự kiểm
-# hàm bằng `-n` (không chạm filesystem: `-e //tên` trên Windows là tra tên mạng thật).
+# hàm bằng `-n` (không chạm filesystem: `-e //tên` trên Windows là tra tên mạng thật). Lệnh là `cd / && cd <repo main>`:
+# đi qua gốc bằng 3 thư mục, xong dưới 1 giây. Bản đầu dùng long-manydotdot (299 `cd ..`): hàm `[` cộng 299 thư mục làm
+# macOS chậm (push run main 09d8855) hết ngân sách 6 giây trước khi tới gốc, guard hỏi vì ngân sách và ca đỏ dù không có
+# đường // nào. Dạng ngắn vẫn đỏ với guard trước PR #165 (//.git một lần, //HEAD hai lần).
 unc="$tmp/uncg"
 mkdir -p "$unc"
 cp "$hooks/lib.sh" "$unc/lib.sh"
@@ -1980,9 +1983,10 @@ out="$(bash -c "$unc_fn"'
 [ -n //kit-unc-probe/.git ]' 2>&1)"
 assert "T-k: hàm [ của bản sao ghi được đường // (tự kiểm) [$out]" text_grep "$out" -q '^UNC //kit-unc-probe/.git$'
 for mode in $modes; do
-  out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" < "$tmp/long-manydotdot.json" 2> "$unc/err")"
+  out="$(bash_input "cd / && cd \"$on_main\" && git push" "$work" |
+    LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" 2> "$unc/err")"
   # Hỏi vì nhánh main (không vì ngân sách): guard đi hết vòng đọc nhánh, qua thư mục gốc, nên ca không xanh suông (reviewer).
-  assert "T-k [$mode]: bản sao guard hỏi vì nhánh main với long-manydotdot [$out]" text_grep "$out" -q 'push khi đang ở nhánh main'
+  assert "T-k [$mode]: bản sao guard hỏi vì nhánh main sau cd / [$out]" text_grep "$out" -q 'push khi đang ở nhánh main'
   assert "T-k [$mode]: guard không tự ghép đường // ở thư mục gốc (UNC trên Windows) [$(head -c 300 "$unc/err")]" \
     eval '! grep -q "^UNC " "$unc/err"'
 done
