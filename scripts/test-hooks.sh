@@ -1140,6 +1140,13 @@ EOF
   # `cd` không đối số tới $HOME: HOME gán lại thì hỏi; không gán lại thì đọc nhánh ở $HOME (dotfiles ở main).
   expect_guard ask "HOME='$on_main'; cd && git push"
   HOME="$on_main" expect_guard ask 'cd && git push'
+  # cd trần cũng đổi $PWD; cd có option hay redirect mà không có thư mục vẫn tới $HOME (reviewer PR #172).
+  # shellcheck disable=SC2016
+  HOME="$tmp" expect_guard ask 'cd; git -C "$PWD/main repo" push'
+  HOME="$on_main" expect_guard ask 'cd -- && git push'
+  HOME="$on_main" expect_guard ask 'cd -P && git push'
+  HOME="$on_main" expect_guard ask 'cd 2>/dev/null && git push'
+  expect_guard ask "HOME='$on_main'; cd -- && git push"
   # PowerShell gán biến môi trường qua Set-Item hay trong khối.
   TOOL=PowerShell expect_guard ask "Set-Item Env:HOME '$on_main'; Set-Location \$env:HOME; git push"
   TOOL=PowerShell expect_guard ask "if (1) {\$env:HOME='$on_main'}; Set-Location \$env:HOME; git push"
