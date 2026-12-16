@@ -1232,10 +1232,10 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     shopt -u nocasematch
   fi
   # Đích của redirect có thể cách toán tử (`cd 2> /dev/null`); comment sau khoảng trắng là hết lệnh (`cd # x`), còn
-  # `cd#x` là một từ.
+  # `cd#x` là một từ. Đích giữ cả `<>`: `cd </dev/null>/dev/null` là hai redirect dính liền, vẫn là cd trần (reviewer).
   if [ -n "$cdq" ]; then
     LC_ALL=C text_grep "$cdsrc" -Eiq -- \
-      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|<>]*))*([[:space:]]*(\$|[;&|)}])|[[:space:]]+#)" &&
+      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|]*))*([[:space:]]*(\$|[;&|)}])|[[:space:]]+#)" &&
       cdbare=1
   fi
   kpc=""
