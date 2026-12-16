@@ -1266,8 +1266,10 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
       [ "$fx" -ge "$nf" ] && continue
       budget
+      ngm=0
       for m in $(printf '%s' "$f" | grep -Eo -- "$GDRE"); do
         [ -n "$m" ] || continue
+        ngm=$((ngm + 1))
         budget
         ngx=$((ngx + 1))
         if [ "$ngx" -gt "$GCX_MAX" ]; then
@@ -1312,6 +1314,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       # mỗi -C riêng vào thư mục cd (<cwd>/b, `gone` bỏ, push lên main ở a/b lọt; reviewer PR #169). Chỉ nối trong chuỗi
       # (giữa các -C chỉ có khoảng trắng): -C của các lệnh git khác nhau (`git -C a add; git -C b add`) không nối vào nhau.
       # Mỗi bước giữ các thư mục có thật của bước trước (không quá số thư mục cd), lần ghép tính vào GC_MAX như trên.
+      # Chỉ khi dạng này có từ hai -C trở lên: một lần fork grep cho mỗi (lượt, dạng) là ~0,1 giây trên Git Bash, đủ đẩy
+      # lệnh vốn sát ngân sách qua mốc (`git commit -F - <<'EOF'` của test-install trên CI Windows PR #171).
+      [ "$ngm" -ge 2 ] || continue
       for ch in $(printf '%s' "$f" | grep -Eo -- "$GCRE"); do
         [ -n "$ch" ] || continue
         budget
