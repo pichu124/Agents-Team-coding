@@ -1134,6 +1134,38 @@ EOF
   CLAUDE_PROJECT_DIR="$work" expect_guard allow 'cd "$CLAUDE_PROJECT_DIR" && git push'
   # shellcheck disable=SC2016
   CLAUDE_PROJECT_DIR="$on_main" expect_guard ask 'cd "$CLAUDE_PROJECT_DIR" && git push'
+  # Biến quen thuộc bị gán lại trong chính lệnh (HOME=, export, read…) không còn giá trị của môi trường hook; $PWD sau
+  # một cd là thư mục sau cd, không phải thư mục của phiên (reviewer PR #170). Từng thay bằng giá trị cũ, `gone` bỏ
+  # đường, push lên main cho qua.
+  expect_guard ask "HOME='$on_main'; cd \"\$HOME\" && git push"
+  expect_guard ask "export HOME='$on_main' && git -C \"\$HOME\" push"
+  expect_guard ask "HOME='$on_main'; cd ~ && git push"
+  CLAUDE_PROJECT_DIR="$work" expect_guard ask "CLAUDE_PROJECT_DIR='$on_main'; cd \"\$CLAUDE_PROJECT_DIR\" && git push"
+  expect_guard ask "cd '$tmp' && cd \"\$PWD/main repo\" && git push"
+  expect_guard ask "cd '$tmp' && git -C \"\$PWD/main repo\" push"
+  # Cd không đổi thư mục của shell (trong subshell, trong chuỗi, popd, cd -) cũng làm $PWD không còn là thư mục sau cd
+  # cuối: sau mọi cd thì $PWD là chưa biết (hỏi), không đi theo chỗ đứng của guard (reviewer PR #172).
+  expect_guard ask "(cd '$work' && true) && cd \"\$PWD/main repo\" && git push" "$tmp"
+  expect_guard ask "echo \"cd $work\" && cd \"\$PWD/main repo\" && git push" "$tmp"
+  # `cd` không đối số tới $HOME: HOME gán lại thì hỏi; không gán lại thì đọc nhánh ở $HOME (dotfiles ở main).
+  expect_guard ask "HOME='$on_main'; cd && git push"
+  HOME="$on_main" expect_guard ask 'cd && git push'
+  # cd trần cũng đổi $PWD; cd có option hay redirect mà không có thư mục vẫn tới $HOME (reviewer PR #172).
+  # shellcheck disable=SC2016
+  HOME="$tmp" expect_guard ask 'cd; git -C "$PWD/main repo" push'
+  HOME="$on_main" expect_guard ask 'cd -- && git push'
+  HOME="$on_main" expect_guard ask 'cd -P && git push'
+  HOME="$on_main" expect_guard ask 'cd 2>/dev/null && git push'
+  expect_guard ask "HOME='$on_main'; cd -- && git push"
+  # cd trần rồi xuống dòng, và cd trần có `\` nối dòng (reviewer PR #172).
+  HOME="$on_main" expect_guard ask $'cd\ngit push'
+  HOME="$on_main" expect_guard ask $'cd \\\n  && git push'
+  # PowerShell gán biến môi trường qua Set-Item hay trong khối.
+  TOOL=PowerShell expect_guard ask "Set-Item Env:HOME '$on_main'; Set-Location \$env:HOME; git push"
+  TOOL=PowerShell expect_guard ask "if (1) {\$env:HOME='$on_main'}; Set-Location \$env:HOME; git push"
+  # $PWD trước mọi cd là thư mục của phiên: không hỏi thừa.
+  # shellcheck disable=SC2016
+  expect_guard allow 'cd "$PWD/." && git push'
   # Tên biến khác chỉ trùng phần đầu ($HOMEDIR, $PWDX, $HOME_X, $CLAUDE_PROJECT_DIRS, $env:HOMEPATH của Windows) là biến
   # chưa biết: từng bị thay như $HOME, $PWD… rồi ghép phần đuôi (`/home/uDIR`), `gone` bỏ đường, push cho qua (reviewer
   # PR #169). Phải hỏi như mọi biến chưa biết.
