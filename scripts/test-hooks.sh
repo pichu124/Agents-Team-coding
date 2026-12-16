@@ -1171,6 +1171,7 @@ EOF
   HOME="$on_main" expect_guard ask 'cd>/dev/null && git push'
   HOME="$on_main" expect_guard ask 'cd</dev/null && git push'
   HOME="$on_main" expect_guard allow 'cd2>x && git push'
+  HOME="$on_main" expect_guard ask 'cd -P>/dev/null && git push'
   # Giữ hành vi đúng (bắt qua đường khác, không qua regex cd trần): `bash -c` lồng trong lệnh PowerShell có `\` nối
   # dòng, \cd và tên cd trong nháy.
   HOME="$on_main" TOOL=PowerShell expect_guard ask $'bash -c \'cd \\\n&& git push\''
