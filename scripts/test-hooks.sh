@@ -327,6 +327,10 @@ EOF
   expect_guard ask "git -C \"${tmp%/*}\" -C \"${tmp##*/}\" -C \"main repo\" push"
   expect_guard ask "git -C \"$tmp\" -C . -C \"main repo\" push"
   expect_guard ask "cd \"$tmp\" && git -C . -C \"main repo\" push"
+  # `-C ""` là đứng yên (git bỏ qua): chuỗi không được dừng ở đó (reviewer PR #171).
+  expect_guard ask "git -C \"$tmp\" -C \"\" -C \"main repo\" push"
+  # Chuỗi tới repo nhánh feature thì cho qua (không hỏi thừa).
+  expect_guard allow "git -C \"$tmp\" -C work push"
   # Đường dẫn chứa chữ git/push, nhiều lệnh push, git log --grep=push: không được đánh lừa.
   expect_guard ask "git -C \"$odd\" push"
   expect_guard ask "git -C \"$on_main\" push && git -C \"$work\" push"
