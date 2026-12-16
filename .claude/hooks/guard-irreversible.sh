@@ -1274,8 +1274,11 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     [ "$a" = "$ARG_PSQ" ] && um="ps" && q=1
     [ "$a" = "$ARG_BSQE" ] && q=e
     # Redirect đứng trước thư mục (`cd >/dev/null M`, `cd 2> err M`) đọc như option: từng bị lấy làm thư mục (không có
-    # thật, bỏ) và thư mục thật phía sau không được đọc (reviewer PR #173). Đích cách toán tử bằng khoảng trắng cũng là đích.
-    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9]*[<>]+&?${S}*[^[:space:];&|]+))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    # thật, bỏ) và thư mục thật phía sau không được đọc (reviewer PR #173). Toán tử: `&>`, `2>&`, `>|`, PowerShell `*>`;
+    # đích cách toán tử bằng khoảng trắng cũng là đích, đích có đoạn trong nháy (`>"a b"`). Dính liền tên lệnh
+    # (`cd>/dev/null M`) thì không có số đứng trước: `cd2>x` là lệnh khác.
+    CDRT="${S}*(\"[^\"]*\"|'[^']*'|[^[:space:];&|\"'])+"
+    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|(&|[0-9*]*)[<>]+[&|]?${CDRT})|[<>]+[&|]?${CDRT})*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
