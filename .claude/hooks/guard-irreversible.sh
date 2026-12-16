@@ -980,6 +980,29 @@ expand_dir() {
   return 0
 }
 
+# k_var <HOME|PWD|CLAUDE_PROJECT_DIR|USERPROFILE>: 0 khi lệnh không gán lại biến đó. Biến bị gán lại trong chính lệnh (tên
+# đứng riêng, không sau `$`, `${`, `:` hay `%`: `HOME=x`, `export HOME=x`, `read HOME`, `unset PWD`; PowerShell
+# `Set-Item Env:HOME`, `$env:HOME = …` ở mọi chỗ) không còn giá trị của môi trường hook (reviewer PR #170, #172). Đếm cả chữ
+# trong chuỗi (`echo HOME`): chỉ hỏi thừa khi lệnh còn dùng biến đó làm thư mục. Tính một lần cho mỗi biến và chỉ khi
+# subst_dir gặp nó (cờ kh, kp, kc, ku: rỗng là chưa tính, 0 là không gán lại): mỗi grep là một fork, ~0,1 giây trên Git Bash.
+k_var() {
+  local f="" re
+  # shellcheck disable=SC2016
+  local vre='(^|[^$A-Za-z0-9_{:%])' envset='(^|[^$A-Za-z0-9_{])env:NAME([^A-Za-z0-9_]|$)|[$][{]?env:NAME[}]?[[:space:]]*=([^=]|$)'
+  case "$1" in HOME) f="$kh" ;; PWD) f="$kp" ;; CLAUDE_PROJECT_DIR) f="$kc" ;; USERPROFILE) f="$ku" ;; esac
+  if [ -z "$f" ]; then
+    f=0
+    re="${vre}$1([^A-Za-z0-9_]|\$)"
+    case "$1" in
+      HOME) { LC_ALL=C text_grep "$cmd" -Eq -- "$re" || LC_ALL=C text_grep "$cmd" -Eiq -- "${envset//NAME/HOME}"; } && f=1 ;;
+      USERPROFILE) LC_ALL=C text_grep "$cmd" -Eiq -- "$re|${envset//NAME/USERPROFILE}" && f=1 ;;
+      *) LC_ALL=C text_grep "$cmd" -Eq -- "$re" && f=1 ;;
+    esac
+    case "$1" in HOME) kh="$f" ;; PWD) kp="$f" ;; CLAUDE_PROJECT_DIR) kc="$f" ;; USERPROFILE) ku="$f" ;; esac
+  fi
+  [ "$f" = 0 ]
+}
+
 # subst_dir <đường> [n]: thay biến đã biết ở đầu đường (xem expand_dir), kết quả trong SD; còn biến thì trả 1.
 subst_dir() {
   local d="$1" r
@@ -994,10 +1017,10 @@ subst_dir() {
   fi
   # Biến bị gán lại trong lệnh (kh, kp, kc, ku, xem cổng push) hay $PWD sau một cd (kpc): không biết giá trị.
   case "$d" in
-    '$HOME'* | '${HOME}'* | \~ | \~/*) [ -z "${kh:-}" ] || return 1 ;;
-    '$PWD'* | '${PWD}'*) [ -z "${kp:-}${kpc:-}" ] || return 1 ;;
-    '$CLAUDE_PROJECT_DIR'* | '${CLAUDE_PROJECT_DIR}'*) [ -z "${kc:-}" ] || return 1 ;;
-    '%USERPROFILE%'*) [ -z "${ku:-}" ] || return 1 ;;
+    '$HOME'* | '${HOME}'* | \~ | \~/*) k_var HOME || return 1 ;;
+    '$PWD'* | '${PWD}'*) [ -z "${kpc:-}" ] && k_var PWD || return 1 ;;
+    '$CLAUDE_PROJECT_DIR'* | '${CLAUDE_PROJECT_DIR}'*) k_var CLAUDE_PROJECT_DIR || return 1 ;;
+    '%USERPROFILE%'*) k_var USERPROFILE || return 1 ;;
   esac
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
@@ -1016,7 +1039,7 @@ subst_dir() {
     elif [ "${2:-}" != n ]; then
       case "$r" in '' | /* | \\*) ;; *) r='$' ;; esac
     fi
-    case "${BASH_REMATCH[2]}" in h*) [ -z "${kh:-}" ] || r='$' ;; *) [ -z "${ku:-}" ] || r='$' ;; esac
+    case "${BASH_REMATCH[2]}" in h*) k_var HOME || r='$' ;; *) k_var USERPROFILE || r='$' ;; esac
     d="${USERPROFILE:-$HOME}$r"
   fi
   shopt -u nocasematch
@@ -1177,32 +1200,37 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # thì hỏi: chi phí bậc hai theo độ dài và theo mật độ ký tự ngoài ASCII, `echo "\"ı" \` ⏎ (`x=` + ı×20 + ` `)×173 rồi cd
   # (4 K ký tự) mất 11,5 giây với bash 3.2, `x='' `×3200 nối dòng (16 K) 12 giây với bash 5. Không ghi đè lý do đã có;
   # locale gốc là C thì grep đã nhanh, khỏi hỏi.
-  # Biến quen thuộc bị gán lại trong chính lệnh (tên đứng riêng, không sau `$`, `${` hay `:`: `HOME=x`, `export HOME=x`,
-  # `read HOME`, `unset PWD`) không còn giá trị của môi trường hook: subst_dir trả 1, hỏi như biến chưa biết (reviewer PR
-  # #170). Đếm cả chữ trong chuỗi (`echo HOME`): chỉ hỏi thừa khi lệnh còn dùng biến đó làm thư mục.
+  # Biến quen thuộc bị gán lại trong chính lệnh: k_var (tính lười, chỉ khi lệnh dùng biến đó làm thư mục).
   kh=""
   kp=""
   kc=""
   ku=""
-  vre='(^|[^$A-Za-z0-9_{:%])'
-  LC_ALL=C text_grep "$cmd" -Eq -- "${vre}HOME([^A-Za-z0-9_]|\$)" && kh=1
-  LC_ALL=C text_grep "$cmd" -Eq -- "${vre}PWD([^A-Za-z0-9_]|\$)" && kp=1
-  LC_ALL=C text_grep "$cmd" -Eq -- "${vre}CLAUDE_PROJECT_DIR([^A-Za-z0-9_]|\$)" && kc=1
-  LC_ALL=C text_grep "$cmd" -Eiq -- "${vre}USERPROFILE([^A-Za-z0-9_]|\$)" && ku=1
-  # PowerShell: `Set-Item Env:HOME …` (Env: không sau `$`), `$env:HOME = …` ở mọi chỗ (trong khối `{ }`, sau `if`).
-  # shellcheck disable=SC2016
-  envset='(^|[^$A-Za-z0-9_{])env:NAME([^A-Za-z0-9_]|$)|[$][{]?env:NAME[}]?[[:space:]]*=([^=]|$)'
-  LC_ALL=C text_grep "$cmd" -Eiq -- "${envset//NAME/HOME}" && kh=1
-  LC_ALL=C text_grep "$cmd" -Eiq -- "${envset//NAME/USERPROFILE}" && ku=1
   # `cd` không đối số tới $HOME: vòng cd không thấy nó (CDRE cần đối số). Có thì đọc thêm nhánh ở $HOME, HOME bị gán lại
   # thì hỏi (reviewer PR #172). Đếm cả chữ trong chuỗi: chỉ đọc thêm một thư mục.
   cdbare=""
   # Kể cả khi chỉ có option hay redirect (`cd --`, `cd -P`, `cd 2>/dev/null`), trừ `cd -` (tới OLDPWD). Xét trên lệnh gốc
   # (raw): các dạng trong cmd bỏ phần mở rộng (`pu${X}sh`), nên `cd "${PWD}"` ở đó thành `cd` trần (hỏi thừa). Nháy đứng
-  # trước cũng tính: thân `bash -c 'cd && git push'`.
-  LC_ALL=C text_grep "$raw" -Eiq -- \
-    "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[^[:space:];&|]*))*[[:space:]]*(\$|[;&|)}])" &&
-    cdbare=1
+  # trước cũng tính: thân `bash -c 'cd && git push'`. Mỗi grep là một fork (~0,1 giây trên Git Bash, ca T-f của CI Windows
+  # PR #172 từng quá ngân sách vì thêm fork): lọc trước bằng case, chỉ grep khi sau tên lệnh là hết chuỗi, dấu tách, khoảng
+  # trắng rồi `-`, số, `<>` hay dấu tách. Lệnh rất dài thì grep luôn (case trên chuỗi dài chậm ở bash 3.2 UTF-8).
+  cdq=""
+  if [ "${#raw}" -gt 4096 ]; then
+    cdq=1
+  else
+    shopt -s nocasematch
+    case "$raw" in
+      *cd | *chdir | *sl | *set-location | *cd[\;\&\|\)\}]* | *chdir[\;\&\|\)\}]* | *sl[\;\&\|\)\}]* | \
+        *set-location[\;\&\|\)\}]* | *cd[[:space:]] | *chdir[[:space:]] | *sl[[:space:]] | *set-location[[:space:]] | \
+        *cd[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | *chdir[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | \
+        *sl[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | *set-location[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]*) cdq=1 ;;
+    esac
+    shopt -u nocasematch
+  fi
+  if [ -n "$cdq" ]; then
+    LC_ALL=C text_grep "$raw" -Eiq -- \
+      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[^[:space:];&|]*))*[[:space:]]*(\$|[;&|)}])" &&
+      cdbare=1
+  fi
   kpc=""
   CDU="$USP|$(printf '\305\277|\304\261')"
   CDK_I="(i|$(printf '\304\261'))"
@@ -1370,7 +1398,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     done
   done
   if [ -n "$cdbare" ] && [ -z "$reason" ]; then
-    if [ -n "$kh" ]; then unknown=1; elif [ -n "${HOME:-}" ]; then dl+=("$HOME"); fi
+    if ! k_var HOME; then unknown=1; elif [ -n "${HOME:-}" ]; then dl+=("$HOME"); fi
   fi
   budget
   dirs="$(printf '%s\n' "${dl[@]}" | awk '!s[$0]++')"
