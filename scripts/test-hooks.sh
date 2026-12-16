@@ -321,6 +321,12 @@ EOF
   expect_guard ask "$(printf 'git -C "%s" status\ngit push' "$work")" "$on_main"
   expect_guard ask "git push && git -C \"$work\" log -1" "$on_main"
   expect_guard ask "git -C \"$work\" push" "$on_main"
+  # Nhiều -C tương đối nối nhau: git chdir lần lượt, `-C a -C b` chạy ở a/b (reviewer PR #169). Trước đây mỗi -C chỉ nối
+  # vào thư mục cd, nên <cwd>/main repo bị `gone` bỏ và push lên main cho qua.
+  expect_guard ask "git -C \"$tmp\" -C \"main repo\" push"
+  expect_guard ask "git -C \"${tmp%/*}\" -C \"${tmp##*/}\" -C \"main repo\" push"
+  expect_guard ask "git -C \"$tmp\" -C . -C \"main repo\" push"
+  expect_guard ask "cd \"$tmp\" && git -C . -C \"main repo\" push"
   # Đường dẫn chứa chữ git/push, nhiều lệnh push, git log --grep=push: không được đánh lừa.
   expect_guard ask "git -C \"$odd\" push"
   expect_guard ask "git -C \"$on_main\" push && git -C \"$work\" push"
