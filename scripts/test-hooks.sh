@@ -1132,6 +1132,14 @@ EOF
   expect_guard ask "HOME_X='$on_main'; git -C \"\$HOME_X\" push"
   CLAUDE_PROJECT_DIR="$work" expect_guard ask "CLAUDE_PROJECT_DIRS='$on_main'; cd \"\$CLAUDE_PROJECT_DIRS\" && git push"
   TOOL=PowerShell expect_guard ask "\$env:HOMEPATH = '$on_main'; Set-Location \$env:HOMEPATH; git push"
+  # shellcheck disable=SC2016
+  TOOL=PowerShell expect_guard ask 'Set-Location $env:HOMEPATH; git push'
+  # shellcheck disable=SC2016
+  TOOL=PowerShell expect_guard ask 'Set-Location ${env:HOMEX}; git push'
+  # shellcheck disable=SC2016
+  TOOL=PowerShell expect_guard ask 'Set-Location $env:USERPROFILEX; git push'
+  # shellcheck disable=SC2016
+  USERPROFILE="$work" TOOL=PowerShell expect_guard allow 'Set-Location "${env:USERPROFILE}\x"; git push'
   # Biến quen thuộc theo sau là dấu phân cách vẫn biết thư mục (không hỏi thừa).
   # shellcheck disable=SC2016
   expect_guard allow 'cd "$PWD/." && git push'
