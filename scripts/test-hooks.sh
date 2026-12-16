@@ -1181,6 +1181,18 @@ EOF
   # `cd 2 >x`: 2 là đối số (thư mục), không phải cd trần; `cd#x` là một từ, không có comment.
   HOME="$on_main" expect_guard allow 'cd 2 >x && git push'
   HOME="$on_main" expect_guard allow $'cd#x\ngit push'
+  # Redirect đứng trước thư mục thật: vòng cd từng lấy redirect làm thư mục (không có thật, bỏ) và không đọc thư mục sau
+  # (reviewer PR #173).
+  expect_guard ask "cd >/dev/null '$on_main' && git push"
+  expect_guard ask "cd 2> /dev/null '$on_main' && git push"
+  expect_guard ask "cd > out '$on_main' && git push"
+  expect_guard ask "cd </dev/null>/dev/null '$on_main' && git push"
+  expect_guard ask "cd -P >/dev/null '$on_main' && git push"
+  TOOL=PowerShell expect_guard ask "Set-Location 2>\$null '$on_main'; git push"
+  TOOL=PowerShell expect_guard ask "Set-Location *>\$null '$on_main'; git push"
+  # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
+  expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
+  expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
   # PowerShell gán biến môi trường qua Set-Item hay trong khối.
   TOOL=PowerShell expect_guard ask "Set-Item Env:HOME '$on_main'; Set-Location \$env:HOME; git push"
   TOOL=PowerShell expect_guard ask "if (1) {\$env:HOME='$on_main'}; Set-Location \$env:HOME; git push"
