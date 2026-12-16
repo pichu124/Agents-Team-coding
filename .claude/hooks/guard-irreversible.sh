@@ -1226,14 +1226,16 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       *cd"$nl"* | *chdir"$nl"* | *sl"$nl"* | *set-location"$nl"* | \
         *cd | *chdir | *sl | *set-location | *cd[\;\&\|\)\}]* | *chdir[\;\&\|\)\}]* | *sl[\;\&\|\)\}]* | \
         *set-location[\;\&\|\)\}]* | *cd[[:space:]] | *chdir[[:space:]] | *sl[[:space:]] | *set-location[[:space:]] | \
-        *cd[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | *chdir[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | \
-        *sl[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | *set-location[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]*) cdq=1 ;;
+        *cd[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]* | *chdir[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]* | \
+        *sl[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]* | *set-location[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]*) cdq=1 ;;
     esac
     shopt -u nocasematch
   fi
+  # Đích của redirect có thể cách toán tử (`cd 2> /dev/null`); comment sau khoảng trắng là hết lệnh (`cd # x`), còn
+  # `cd#x` là một từ.
   if [ -n "$cdq" ]; then
     LC_ALL=C text_grep "$cdsrc" -Eiq -- \
-      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[^[:space:];&|]*))*[[:space:]]*(\$|[;&|)}])" &&
+      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|<>]*))*([[:space:]]*(\$|[;&|)}])|[[:space:]]+#)" &&
       cdbare=1
   fi
   kpc=""
