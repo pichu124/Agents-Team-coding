@@ -1140,6 +1140,17 @@ EOF
   TOOL=PowerShell expect_guard ask 'Set-Location $env:USERPROFILEX; git push'
   # shellcheck disable=SC2016
   USERPROFILE="$work" TOOL=PowerShell expect_guard allow 'Set-Location "${env:USERPROFILE}\x"; git push'
+  # shellcheck disable=SC2016
+  USERPROFILE="$work" TOOL=PowerShell expect_guard allow 'Set-Location $env:USERPROFILE\x; git push'
+  # shellcheck disable=SC2016
+  HOME="$work" expect_guard allow 'cd $HOME/x && git push'
+  # Dạng đọc theo bash của `$HOME\x` là `$HOMEx` (mất ranh giới tên): không được hỏi thừa vì thế.
+  # shellcheck disable=SC2016
+  HOME="$work" TOOL=PowerShell expect_guard allow 'Set-Location $HOME\x; git push'
+  # Tên biến PowerShell có cả `?` và chữ Unicode (`${a}?.b` từ 7.1): chỉ biết thư mục khi sau tên là hết chuỗi hay một
+  # dấu phân cách (reviewer).
+  TOOL=PowerShell expect_guard ask "\$HOME?X = '$on_main'; Set-Location \$HOME?X; git push"
+  TOOL=PowerShell expect_guard ask "\$HOMEé = '$on_main'; Set-Location \$HOMEé; git push"
   # Biến quen thuộc theo sau là dấu phân cách vẫn biết thư mục (không hỏi thừa).
   # shellcheck disable=SC2016
   expect_guard allow 'cd "$PWD/." && git push'
