@@ -1990,6 +1990,22 @@ for mode in $modes; do
   assert "T-k [$mode]: guard không tự ghép đường // ở thư mục gốc (UNC trên Windows) [$(head -c 300 "$unc/err")]" \
     eval '! grep -q "^UNC " "$unc/err"'
 done
+# T-l: đường guard tự ghép từ thư mục gốc cũng không được thành `//`. Đó là cd hay `git -C` tương đối sau `cd /` hay khi cwd
+# là `/` (resolve_dir nối "/" + "/" + đường), `$PWD/…` và `${PWD}/…` khi cwd là `/`, `~/…` khi HOME=/ (subst_dir,
+# resolve_dir). Trên Git Bash, `cd / && cd c/repo && git push` từng thành `//c/repo`: tra tên mạng `c`, rồi `gone` thấy
+# thư mục không có nên bỏ đường, không đọc nhánh của /c/repo (reviewer PR #165, #168). Cùng bản sao guard của T-k; lệnh
+# ngắn (vài thư mục) để máy chậm không hết ngân sách; guard phải hỏi vì nhánh main.
+rel="${on_main#/}"
+for mode in $modes; do
+  for c in "/|cd \"$rel\" && git push" "/|cd \"\$PWD/$rel\" && git push" "/|cd \"\${PWD}/$rel\" && git push" \
+    "/|cd ~/\"$rel\" && git push" "$work|cd / && cd \"$rel\" && git push" "$work|cd / && git -C \"$rel\" push"; do
+    out="$(bash_input "${c#*|}" "${c%%|*}" | HOME=/ LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" 2> "$unc/err")"
+    assert "T-l [$mode] cwd ${c%%|*}, HOME=/: ${c#*|}: guard hỏi vì nhánh main [$out]" \
+      text_grep "$out" -q 'push khi đang ở nhánh main'
+    assert "T-l [$mode] cwd ${c%%|*}, HOME=/: ${c#*|}: guard không tự ghép đường // [$(head -c 300 "$unc/err")]" \
+      eval '! grep -q "^UNC " "$unc/err"'
+  done
+done
 # Một lần grep của vòng quét cd cũng không ngắt được: tiền tố gán biến của CDA (`x= `×66000, long-xassign) làm nó bậc hai,
 # 0,4 giây ở máy 4 CPU nhưng 5,1 giây ở một runner CI Linux (hai dạng là quá 10 giây; PR #96); máy chậm hơn thì một lần là
 # quá. grep giả ngủ 11 giây khi mẫu là mẫu quét cd: cd_scan giết nó ở giây TMAX + 2, guard hỏi trước timeout.
