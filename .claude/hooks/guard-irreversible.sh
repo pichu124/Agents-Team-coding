@@ -869,11 +869,11 @@ resolve_dir() {
   fi
   case "$d" in
     . | ./) RD="$1" ;; # cd . ở lại thư mục đó: không nối /. (1500 lần `cd .` thành 1500 thư mục khác chữ, 4.3)
-    # Gốc `/` (HOME=/, cd tương đối khi đang ở `/`) không nối thành `//đường`: Cygwin/MSYS đọc `//tên` là máy chủ mạng,
-    # tra tên vài giây, rồi `gone` bỏ đường vì không có thư mục đó, nhánh của đường thật không được đọc (T-l).
-    \~) RD="$HOME" ;;
-    \~/*) trim_slash "$HOME" && RD="$TS${d#\~}" ;;
+    \~ | \~/*) RD="$HOME${d#\~}" ;;
     /* | [A-Za-z]:*) RD="$d" ;;
+    # Đường tương đối từ gốc `/` (cd hay git -C sau `cd /`): bash nối thành `/đường` (không thêm `/` khi gốc đã có), không
+    # phải `//đường` mà Cygwin/MSYS đọc là máy chủ mạng (tra tên vài giây, `gone` bỏ đường, nhánh của đường thật không được
+    # đọc; T-l). `~/x` khi HOME=/ và "$HOME/x" thì bash ghép đúng chữ thành `//x` (cd thất bại trên MSYS), nên giữ như cũ.
     *) trim_slash "$1" && RD="$TS/$d" ;;
   esac
 }
@@ -982,16 +982,6 @@ expand_dir() {
 # subst_dir <đường>: thay biến đã biết ở đầu đường (xem expand_dir), kết quả trong SD; còn biến thì trả 1.
 subst_dir() {
   local d="$1"
-  # Biến theo sau là `/`: bỏ `/` cuối của giá trị trước khi nối (trim_slash), để HOME=/ hay cwd `/` không thành
-  # `//đường` (UNC trên Cygwin/MSYS, xem resolve_dir; T-l). Giá trị là đường mạng thật (`//máy/chỗ`) vẫn giữ `//` ở đầu.
-  case "$d" in
-    '$HOME/'* | '${HOME}/'*) trim_slash "$HOME" && d="$TS/${d#*/}" ;;
-    '$PWD/'* | '${PWD}/'*) trim_slash "${cwd:-.}" && d="$TS/${d#*/}" ;;
-    '%USERPROFILE%/'*) trim_slash "${USERPROFILE:-$HOME}" && d="$TS/${d#*/}" ;;
-  esac
-  if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
-    case "$d" in '$CLAUDE_PROJECT_DIR/'* | '${CLAUDE_PROJECT_DIR}/'*) trim_slash "$CLAUDE_PROJECT_DIR" && d="$TS/${d#*/}" ;; esac
-  fi
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
   d="${d/#\$PWD/${cwd:-.}}"
@@ -1000,11 +990,7 @@ subst_dir() {
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$\{CLAUDE_PROJECT_DIR\}/$CLAUDE_PROJECT_DIR}"
   d="${d/#%USERPROFILE%/${USERPROFILE:-$HOME}}"
   shopt -s nocasematch
-  if [[ $d =~ ^\$\{?env:(userprofile|home)\}?(.*)$ ]]; then
-    TS="${USERPROFILE:-$HOME}"
-    case "${BASH_REMATCH[2]}" in /*) trim_slash "$TS" ;; esac
-    d="$TS${BASH_REMATCH[2]}"
-  fi
+  [[ $d =~ ^\$\{?env:(userprofile|home)\}?(.*)$ ]] && d="${USERPROFILE:-$HOME}${BASH_REMATCH[2]}"
   shopt -u nocasematch
   case "$d" in *'$'* | *'`'* | *%*%*) return 1 ;; esac
   SD="$d"
