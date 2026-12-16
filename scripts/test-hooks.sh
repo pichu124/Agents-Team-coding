@@ -1188,8 +1188,15 @@ EOF
   expect_guard ask "cd > out '$on_main' && git push"
   expect_guard ask "cd </dev/null>/dev/null '$on_main' && git push"
   expect_guard ask "cd -P >/dev/null '$on_main' && git push"
-  TOOL=PowerShell expect_guard ask "Set-Location 2>\$null '$on_main'; git push"
-  TOOL=PowerShell expect_guard ask "Set-Location *>\$null '$on_main'; git push"
+  # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
+  TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
+  TOOL=PowerShell expect_guard ask "Set-Location *>out.txt '$on_main'; git push"
+  expect_guard ask "cd &>/dev/null '$on_main' && git push"
+  expect_guard ask "cd >|out '$on_main' && git push"
+  expect_guard ask "cd>/dev/null '$on_main' && git push"
+  expect_guard ask "cd -P>/dev/null '$on_main' && git push"
+  expect_guard ask "cd >\"a b\" '$on_main' && git push"
+  expect_guard ask "cd 2>'a b' '$on_main' && git push"
   # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
   expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
   expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
