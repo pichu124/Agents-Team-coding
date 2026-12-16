@@ -973,7 +973,10 @@ expand_dir() {
 
 # subst_dir <đường>: thay biến đã biết ở đầu đường (xem expand_dir), kết quả trong SD; còn biến thì trả 1.
 subst_dir() {
-  local d="$1"
+  local d="$1" r
+  # Tên dài hơn chỉ trùng phần đầu ($HOMEDIR, $PWDX, $HOME_X, $CLAUDE_PROJECT_DIRS) là biến chưa biết: từng bị thay
+  # như $HOME rồi ghép đuôi (`/home/uDIR`), `gone` bỏ đường, push cho qua (reviewer PR #169).
+  case "$d" in '$HOME'[A-Za-z0-9_]* | '$PWD'[A-Za-z0-9_]* | '$CLAUDE_PROJECT_DIR'[A-Za-z0-9_]*) return 1 ;; esac
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
   d="${d/#\$PWD/${cwd:-.}}"
@@ -982,7 +985,17 @@ subst_dir() {
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$\{CLAUDE_PROJECT_DIR\}/$CLAUDE_PROJECT_DIR}"
   d="${d/#%USERPROFILE%/${USERPROFILE:-$HOME}}"
   shopt -s nocasematch
-  [[ $d =~ ^\$\{?env:(userprofile|home)\}?(.*)$ ]] && d="${USERPROFILE:-$HOME}${BASH_REMATCH[2]}"
+  # Cùng lý do cho $env:… ($env:HOMEPATH là biến có thật trên Windows): có ngoặc thì sau tên phải là `}`, không ngoặc thì
+  # phần sau tên rỗng hay bắt đầu bằng / hoặc \; khác thì là biến chưa biết (r chứa `$`, hỏi ở dưới).
+  if [[ $d =~ ^\$(\{?)env:(userprofile|home)(.*)$ ]]; then
+    r="${BASH_REMATCH[3]}"
+    if [ -n "${BASH_REMATCH[1]}" ]; then
+      case "$r" in '}'*) r="${r#?}" ;; *) r='$' ;; esac
+    else
+      case "$r" in '' | /* | \\*) ;; *) r='$' ;; esac
+    fi
+    d="${USERPROFILE:-$HOME}$r"
+  fi
   shopt -u nocasematch
   case "$d" in *'$'* | *'`'* | *%*%*) return 1 ;; esac
   SD="$d"
