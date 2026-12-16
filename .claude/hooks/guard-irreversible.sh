@@ -872,10 +872,15 @@ resolve_dir() {
     # Gốc `/` (HOME=/, cd tương đối khi đang ở `/`) không nối thành `//đường`: Cygwin/MSYS đọc `//tên` là máy chủ mạng,
     # tra tên vài giây, rồi `gone` bỏ đường vì không có thư mục đó, nhánh của đường thật không được đọc (T-l).
     \~) RD="$HOME" ;;
-    \~/*) RD="${HOME%/}${d#\~}" ;;
+    \~/*) trim_slash "$HOME" && RD="$TS${d#\~}" ;;
     /* | [A-Za-z]:*) RD="$d" ;;
-    *) RD="${1%/}/$d" ;;
+    *) trim_slash "$1" && RD="$TS/$d" ;;
   esac
+}
+# trim_slash <đường>: bỏ một `/` cuối (nếu có), kết quả trong TS. Xét bằng case rồi cắt một ký tự: ${x%/} trên đường dài
+# không có `/` cuối quét cả chuỗi (180 KB: ~0,5 giây mỗi lần ở bash 5.2 UTF-8, như strip_q).
+trim_slash() {
+  case "$1" in */) TS="${1%?}" ;; *) TS="$1" ;; esac
 }
 # nb_add: cộng độ dài RD (byte) vào nb (tổng độ dài các đường đã gom); quá BYTE_MAX thì đặt reason, trả 1 để người gọi thôi duyệt.
 nb_add() {
@@ -976,16 +981,16 @@ expand_dir() {
 
 # subst_dir <đường>: thay biến đã biết ở đầu đường (xem expand_dir), kết quả trong SD; còn biến thì trả 1.
 subst_dir() {
-  local d="$1" v
-  # Biến theo sau là `/`: bỏ `/` cuối của giá trị trước khi nối, để HOME=/ hay cwd `/` không thành `//đường` (UNC trên
-  # Cygwin/MSYS, xem resolve_dir; T-l). Giá trị là đường mạng thật (`//máy/chỗ`) thì vẫn giữ nguyên `//` ở đầu.
+  local d="$1"
+  # Biến theo sau là `/`: bỏ `/` cuối của giá trị trước khi nối (trim_slash), để HOME=/ hay cwd `/` không thành
+  # `//đường` (UNC trên Cygwin/MSYS, xem resolve_dir; T-l). Giá trị là đường mạng thật (`//máy/chỗ`) vẫn giữ `//` ở đầu.
   case "$d" in
-    '$HOME/'* | '${HOME}/'*) d="${HOME%/}/${d#*/}" ;;
-    '$PWD/'* | '${PWD}/'*) v="${cwd:-.}" && d="${v%/}/${d#*/}" ;;
-    '%USERPROFILE%/'*) v="${USERPROFILE:-$HOME}" && d="${v%/}/${d#*/}" ;;
+    '$HOME/'* | '${HOME}/'*) trim_slash "$HOME" && d="$TS/${d#*/}" ;;
+    '$PWD/'* | '${PWD}/'*) trim_slash "${cwd:-.}" && d="$TS/${d#*/}" ;;
+    '%USERPROFILE%/'*) trim_slash "${USERPROFILE:-$HOME}" && d="$TS/${d#*/}" ;;
   esac
   if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
-    case "$d" in '$CLAUDE_PROJECT_DIR/'* | '${CLAUDE_PROJECT_DIR}/'*) d="${CLAUDE_PROJECT_DIR%/}/${d#*/}" ;; esac
+    case "$d" in '$CLAUDE_PROJECT_DIR/'* | '${CLAUDE_PROJECT_DIR}/'*) trim_slash "$CLAUDE_PROJECT_DIR" && d="$TS/${d#*/}" ;; esac
   fi
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
@@ -996,9 +1001,9 @@ subst_dir() {
   d="${d/#%USERPROFILE%/${USERPROFILE:-$HOME}}"
   shopt -s nocasematch
   if [[ $d =~ ^\$\{?env:(userprofile|home)\}?(.*)$ ]]; then
-    v="${USERPROFILE:-$HOME}"
-    case "${BASH_REMATCH[2]}" in /*) v="${v%/}" ;; esac
-    d="$v${BASH_REMATCH[2]}"
+    TS="${USERPROFILE:-$HOME}"
+    case "${BASH_REMATCH[2]}" in /*) trim_slash "$TS" ;; esac
+    d="$TS${BASH_REMATCH[2]}"
   fi
   shopt -u nocasematch
   case "$d" in *'$'* | *'`'* | *%*%*) return 1 ;; esac

@@ -1999,7 +1999,10 @@ rel="${on_main#/}"
 for mode in $modes; do
   for c in "/|cd \"$rel\" && git push" "/|cd \"\$PWD/$rel\" && git push" "/|cd \"\${PWD}/$rel\" && git push" \
     "/|cd ~/\"$rel\" && git push" "$work|cd / && cd \"$rel\" && git push" "$work|cd / && git -C \"$rel\" push"; do
-    out="$(bash_input "${c#*|}" "${c%%|*}" | HOME=/ LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" 2> "$unc/err")"
+    # MSYS đổi đối số `/` truyền cho python.exe thành `C:/Program Files/Git/` (cwd của JSON thành đường Windows không đi
+    # qua mount /tmp, `gone` bỏ đường, guard cho qua; reviewer): tắt đổi đường khi dựng JSON, mọi nơi không phải MSYS bỏ qua.
+    out="$( (export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'; bash_input "${c#*|}" "${c%%|*}") |
+      HOME=/ LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" 2> "$unc/err")"
     assert "T-l [$mode] cwd ${c%%|*}, HOME=/: ${c#*|}: guard hỏi vì nhánh main [$out]" \
       text_grep "$out" -q 'push khi đang ở nhánh main'
     assert "T-l [$mode] cwd ${c%%|*}, HOME=/: ${c#*|}: guard không tự ghép đường // [$(head -c 300 "$unc/err")]" \
