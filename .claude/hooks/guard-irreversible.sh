@@ -1318,6 +1318,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         gb=("${cl[@]}")
         for m in $(printf '%s' "$ch" | grep -Eo -- "$GDRE"); do
           [ -n "$m" ] || continue
+          budget
           ngx=$((ngx + 1))
           if [ "$ngx" -gt "$GCX_MAX" ]; then
             reason="push sau quá nhiều git -C: không đọc hết các thư mục"
@@ -1330,17 +1331,29 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
             uqw_reason
             break 4
           fi
+          # `-C ""`: git đứng yên, chuỗi đi tiếp từ gb (reviewer PR #171).
+          [ -n "$EO$EN" ] || continue
           gcn=()
           gcs="$nl"
+          # Như vòng -C ở trên: đọc EO, rồi EN (cờ n) khi khác EO hay EO có nháy hay \.
+          xq=""
+          case "$EO" in *[\"\'\\]*) xq=1 ;; esac
           for c in "${gb[@]}"; do
-            for x in "$EO" "$EN"; do
-              [ -n "$x" ] || continue
+            for xa in o n; do
+              if [ "$xa" = o ]; then
+                [ -n "$EO" ] || continue
+                x="$EO"
+                xa=""
+              else
+                [ -n "$EN" ] && { [ "$EN" != "$EO" ] || [ -n "$xq" ]; } || continue
+                x="$EN"
+              fi
               ngc=$((ngc + 1))
               if [ "$ngc" -gt "$GC_MAX" ]; then
                 reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
                 break 6
               fi
-              if [ "$x" = "$EO" ]; then resolve_dir "$c" "$x"; else resolve_dir "$c" "$x" n; fi
+              resolve_dir "$c" "$x" "$xa"
               nb_add || break 6
               dl+=("$RD")
               # Bỏ trùng: EO và EN (hay `-C .`) thường ra cùng thư mục, không thì gb nhân đôi mỗi bước.
