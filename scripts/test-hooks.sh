@@ -1124,6 +1124,17 @@ EOF
   CLAUDE_PROJECT_DIR="$work" expect_guard allow 'cd "$CLAUDE_PROJECT_DIR" && git push'
   # shellcheck disable=SC2016
   CLAUDE_PROJECT_DIR="$on_main" expect_guard ask 'cd "$CLAUDE_PROJECT_DIR" && git push'
+  # Biến quen thuộc bị gán lại trong chính lệnh (HOME=, export, read…) không còn giá trị của môi trường hook; $PWD sau
+  # một cd là thư mục sau cd, không phải thư mục của phiên (reviewer PR #170). Từng thay bằng giá trị cũ, `gone` bỏ
+  # đường, push lên main cho qua.
+  expect_guard ask "HOME='$on_main'; cd \"\$HOME\" && git push"
+  expect_guard ask "export HOME='$on_main' && git -C \"\$HOME\" push"
+  expect_guard ask "HOME='$on_main'; cd ~ && git push"
+  CLAUDE_PROJECT_DIR="$work" expect_guard ask "CLAUDE_PROJECT_DIR='$on_main'; cd \"\$CLAUDE_PROJECT_DIR\" && git push"
+  expect_guard ask "cd '$tmp' && cd \"\$PWD/main repo\" && git push"
+  expect_guard ask "cd '$tmp' && git -C \"\$PWD/main repo\" push"
+  # $PWD sau cd vẫn biết được trong vòng cd (thư mục sau các cd trước): không hỏi thừa.
+  expect_guard allow "cd '$work' && cd \"\$PWD/.\" && git push"
   # Tên biến khác chỉ trùng phần đầu ($HOMEDIR, $PWDX, $HOME_X, $CLAUDE_PROJECT_DIRS, $env:HOMEPATH của Windows) là biến
   # chưa biết: từng bị thay như $HOME, $PWD… rồi ghép phần đuôi (`/home/uDIR`), `gone` bỏ đường, push cho qua (reviewer
   # PR #169). Phải hỏi như mọi biến chưa biết.
