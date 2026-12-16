@@ -1213,13 +1213,18 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # trước cũng tính: thân `bash -c 'cd && git push'`. Mỗi grep là một fork (~0,1 giây trên Git Bash, ca T-f của CI Windows
   # PR #172 từng quá ngân sách vì thêm fork): lọc trước bằng case, chỉ grep khi sau tên lệnh là hết chuỗi, dấu tách, khoảng
   # trắng rồi `-`, số, `<>` hay dấu tách. Lệnh rất dài thì grep luôn (case trên chuỗi dài chậm ở bash 3.2 UTF-8).
+  # Thêm dạng đã nối dòng (joined của join_lines): `cd \` xuống dòng `&& git push` là cd trần (reviewer PR #172).
+  cdsrc="$raw"
+  [ -n "${joined:-}" ] && cdsrc="$raw$nl$joined"
   cdq=""
-  if [ "${#raw}" -gt 4096 ]; then
+  if [ "${#cdsrc}" -gt 4096 ]; then
     cdq=1
   else
     shopt -s nocasematch
-    case "$raw" in
-      *cd | *chdir | *sl | *set-location | *cd[\;\&\|\)\}]* | *chdir[\;\&\|\)\}]* | *sl[\;\&\|\)\}]* | \
+    # Xuống dòng ngay sau tên lệnh cũng là hết lệnh (grep đọc theo dòng nên vẫn khớp): `cd⏎git push`.
+    case "$cdsrc" in
+      *cd"$nl"* | *chdir"$nl"* | *sl"$nl"* | *set-location"$nl"* | \
+        *cd | *chdir | *sl | *set-location | *cd[\;\&\|\)\}]* | *chdir[\;\&\|\)\}]* | *sl[\;\&\|\)\}]* | \
         *set-location[\;\&\|\)\}]* | *cd[[:space:]] | *chdir[[:space:]] | *sl[[:space:]] | *set-location[[:space:]] | \
         *cd[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | *chdir[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | \
         *sl[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]* | *set-location[[:space:]][-0-9\<\>\;\&\|\)\}[:space:]]*) cdq=1 ;;
@@ -1227,7 +1232,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     shopt -u nocasematch
   fi
   if [ -n "$cdq" ]; then
-    LC_ALL=C text_grep "$raw" -Eiq -- \
+    LC_ALL=C text_grep "$cdsrc" -Eiq -- \
       "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[^[:space:];&|]*))*[[:space:]]*(\$|[;&|)}])" &&
       cdbare=1
   fi
