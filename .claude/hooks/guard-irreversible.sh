@@ -1283,7 +1283,10 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # của CDA: nhánh này không cần khoảng trắng, đích đi qua dấu tách thì mỗi cd trong `cd>"'`×N là một lần thử chạy tới
     # cuối dòng (bậc hai, long-cdredir).
     CDRT="${S}*[^[:space:];&|]+"
-    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|(&|[0-9*]*)[<>]+[&|]?${CDRT})|[<>]+[&|]?[^[:space:];&|\"'(\`{\$]+)*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    # `&>` cách tên lệnh cũng vậy: không cách đọc đối số nào bắt đầu bằng `&`, nên lần thử không khớp được sớm mà chạy qua
+    # mọi ` &>'cd` tới cuối dòng (long-cdredira, reviewer).
+    CDRN="[^[:space:];&|\"'(\`{\$]+"
+    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}|&[<>]+[&|]?${S}*${CDRN})|[<>]+[&|]?${CDRN})*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
