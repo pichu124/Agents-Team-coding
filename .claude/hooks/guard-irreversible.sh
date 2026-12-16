@@ -973,15 +973,25 @@ expand_dir() {
   uqw=$((uqw + UQN * (${#1} + 64) / 2))
   [ "$rc" = 1 ] && return 1
   if [ "$rc" = 0 ]; then
-    subst_dir "$UQ" || return 1
+    # n: tên biến đã được xét ở dạng gốc ($d ở trên): dạng đọc theo bash mất ranh giới tên (`$HOME\x` thành `$HOMEx`).
+    subst_dir "$UQ" n || return 1
     EN="$SD"
   fi
   return 0
 }
 
-# subst_dir <đường>: thay biến đã biết ở đầu đường (xem expand_dir), kết quả trong SD; còn biến thì trả 1.
+# subst_dir <đường> [n]: thay biến đã biết ở đầu đường (xem expand_dir), kết quả trong SD; còn biến thì trả 1.
 subst_dir() {
-  local d="$1"
+  local d="$1" r
+  # Tên dài hơn chỉ trùng phần đầu ($HOMEDIR, $PWDX, $HOME_X, $CLAUDE_PROJECT_DIRS; PowerShell còn cho `?` và chữ Unicode
+  # vào tên: $HOME?X, $HOMEé) là biến chưa biết: từng bị thay như $HOME rồi ghép đuôi (`/home/uDIR`), `gone` bỏ đường,
+  # push cho qua (reviewer PR #169). Chỉ biết tên khi sau nó là hết từ hay một dấu phân cách. Dạng đã đọc theo bash (n)
+  # thì không xét lại: `$HOME\x` (PowerShell) thành `$HOMEx` ở đó, dạng gốc đã xét.
+  if [ "${2:-}" != n ]; then
+    for r in HOME PWD CLAUDE_PROJECT_DIR; do
+      case "$d" in "\$$r"?*) case "${d#"\$$r"}" in [/\\.:\"\'-]*) ;; *) return 1 ;; esac ;; esac
+    done
+  fi
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
   d="${d/#\$PWD/${cwd:-.}}"
@@ -990,7 +1000,17 @@ subst_dir() {
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$\{CLAUDE_PROJECT_DIR\}/$CLAUDE_PROJECT_DIR}"
   d="${d/#%USERPROFILE%/${USERPROFILE:-$HOME}}"
   shopt -s nocasematch
-  [[ $d =~ ^\$\{?env:(userprofile|home)\}?(.*)$ ]] && d="${USERPROFILE:-$HOME}${BASH_REMATCH[2]}"
+  # Cùng lý do cho $env:… ($env:HOMEPATH là biến có thật trên Windows): có ngoặc thì sau tên phải là `}`, không ngoặc thì
+  # phần sau tên rỗng hay bắt đầu bằng / hoặc \; khác thì là biến chưa biết (r chứa `$`, hỏi ở dưới).
+  if [[ $d =~ ^\$(\{?)env:(userprofile|home)(.*)$ ]]; then
+    r="${BASH_REMATCH[3]}"
+    if [ -n "${BASH_REMATCH[1]}" ]; then
+      case "$r" in '}'*) r="${r#?}" ;; *) r='$' ;; esac
+    elif [ "${2:-}" != n ]; then
+      case "$r" in '' | /* | \\*) ;; *) r='$' ;; esac
+    fi
+    d="${USERPROFILE:-$HOME}$r"
+  fi
   shopt -u nocasematch
   case "$d" in *'$'* | *'`'* | *%*%*) return 1 ;; esac
   SD="$d"

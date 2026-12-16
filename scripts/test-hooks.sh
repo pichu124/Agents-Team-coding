@@ -1124,6 +1124,38 @@ EOF
   CLAUDE_PROJECT_DIR="$work" expect_guard allow 'cd "$CLAUDE_PROJECT_DIR" && git push'
   # shellcheck disable=SC2016
   CLAUDE_PROJECT_DIR="$on_main" expect_guard ask 'cd "$CLAUDE_PROJECT_DIR" && git push'
+  # Tên biến khác chỉ trùng phần đầu ($HOMEDIR, $PWDX, $HOME_X, $CLAUDE_PROJECT_DIRS, $env:HOMEPATH của Windows) là biến
+  # chưa biết: từng bị thay như $HOME, $PWD… rồi ghép phần đuôi (`/home/uDIR`), `gone` bỏ đường, push cho qua (reviewer
+  # PR #169). Phải hỏi như mọi biến chưa biết.
+  expect_guard ask "HOMEDIR='$on_main'; cd \"\$HOMEDIR\" && git push"
+  expect_guard ask "PWDX='$on_main'; cd \$PWDX && git push"
+  expect_guard ask "HOME_X='$on_main'; git -C \"\$HOME_X\" push"
+  CLAUDE_PROJECT_DIR="$work" expect_guard ask "CLAUDE_PROJECT_DIRS='$on_main'; cd \"\$CLAUDE_PROJECT_DIRS\" && git push"
+  TOOL=PowerShell expect_guard ask "\$env:HOMEPATH = '$on_main'; Set-Location \$env:HOMEPATH; git push"
+  # shellcheck disable=SC2016
+  TOOL=PowerShell expect_guard ask 'Set-Location $env:HOMEPATH; git push'
+  # shellcheck disable=SC2016
+  TOOL=PowerShell expect_guard ask 'Set-Location ${env:HOMEX}; git push'
+  # shellcheck disable=SC2016
+  TOOL=PowerShell expect_guard ask 'Set-Location $env:USERPROFILEX; git push'
+  # shellcheck disable=SC2016
+  USERPROFILE="$work" TOOL=PowerShell expect_guard allow 'Set-Location "${env:USERPROFILE}\x"; git push'
+  # shellcheck disable=SC2016
+  USERPROFILE="$work" TOOL=PowerShell expect_guard allow 'Set-Location $env:USERPROFILE\x; git push'
+  # shellcheck disable=SC2016
+  HOME="$work" expect_guard allow 'cd $HOME/x && git push'
+  # Dạng đọc theo bash của `$HOME\x` là `$HOMEx` (mất ranh giới tên): không được hỏi thừa vì thế.
+  # shellcheck disable=SC2016
+  HOME="$work" TOOL=PowerShell expect_guard allow 'Set-Location $HOME\x; git push'
+  # Tên biến PowerShell có cả `?` và chữ Unicode (`${a}?.b` từ 7.1): chỉ biết thư mục khi sau tên là hết chuỗi hay một
+  # dấu phân cách (reviewer).
+  TOOL=PowerShell expect_guard ask "\$HOME?X = '$on_main'; Set-Location \$HOME?X; git push"
+  TOOL=PowerShell expect_guard ask "\$HOMEé = '$on_main'; Set-Location \$HOMEé; git push"
+  # Biến quen thuộc theo sau là dấu phân cách vẫn biết thư mục (không hỏi thừa).
+  # shellcheck disable=SC2016
+  expect_guard allow 'cd "$PWD/." && git push'
+  # shellcheck disable=SC2016
+  expect_guard allow 'cd "${PWD}" && git push'
   # \\ cuối dòng là dấu \ thật, không phải dấu nối; PowerShell lồng trong Bash vẫn nối bằng `.
   expect_guard ask $'echo \\\\\nrm -rf \\\n  ~'
   expect_guard ask $'echo \\\\\nnpm \\\n run deploy'
