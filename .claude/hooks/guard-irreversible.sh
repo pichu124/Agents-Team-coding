@@ -1176,6 +1176,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
+    # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
+    GCRE="(^|[[:space:];&|(])-C${S}+${a}(${S}+-C${S}+${a})+"
     for fx in "${!cforms[@]}"; do
       budget
       f="${cforms[$fx]}"
@@ -1296,6 +1298,51 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
             nb_add || break 4
             dl+=("$RD")
           fi
+        done
+      done
+      # Chuỗi -C liền nhau của một lệnh git: git đổi thư mục lần lượt, `git -C a -C b push` chạy ở a/b, còn vòng trên nối
+      # mỗi -C riêng vào thư mục cd (<cwd>/b, `gone` bỏ, push lên main ở a/b lọt; reviewer PR #169). Chỉ nối trong chuỗi
+      # (giữa các -C chỉ có khoảng trắng): -C của các lệnh git khác nhau (`git -C a add; git -C b add`) không nối vào nhau.
+      # Mỗi bước giữ các thư mục có thật của bước trước (không quá số thư mục cd), lần ghép tính vào GC_MAX như trên.
+      for ch in $(printf '%s' "$f" | grep -Eo -- "$GCRE"); do
+        [ -n "$ch" ] || continue
+        budget
+        gb=("${cl[@]}")
+        for m in $(printf '%s' "$ch" | grep -Eo -- "$GDRE"); do
+          [ -n "$m" ] || continue
+          ngx=$((ngx + 1))
+          if [ "$ngx" -gt "$GCX_MAX" ]; then
+            reason="push sau quá nhiều git -C: không đọc hết các thư mục"
+            break 4
+          fi
+          last_arg "$m" "$a"
+          [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue 2; }
+          expand_dir "$LA" "$um" || { unknown=1; break 4; }
+          if [ "$uqw" -gt "$UQW_MAX" ]; then
+            uqw_reason
+            break 4
+          fi
+          gcn=()
+          gcs="$nl"
+          for c in "${gb[@]}"; do
+            for x in "$EO" "$EN"; do
+              [ -n "$x" ] || continue
+              ngc=$((ngc + 1))
+              if [ "$ngc" -gt "$GC_MAX" ]; then
+                reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
+                break 6
+              fi
+              if [ "$x" = "$EO" ]; then resolve_dir "$c" "$x"; else resolve_dir "$c" "$x" n; fi
+              nb_add || break 6
+              dl+=("$RD")
+              # Bỏ trùng: EO và EN (hay `-C .`) thường ra cùng thư mục, không thì gb nhân đôi mỗi bước.
+              if ! gone "$RD"; then
+                case "$gcs" in *"$nl$RD$nl"*) ;; *) gcn+=("$RD") && gcs="$gcs$RD$nl" ;; esac
+              fi
+            done
+          done
+          [ "${#gcn[@]}" -gt 0 ] || continue 2
+          gb=("${gcn[@]}")
         done
       done
     done
