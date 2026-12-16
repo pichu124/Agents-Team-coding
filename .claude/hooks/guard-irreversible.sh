@@ -992,18 +992,17 @@ subst_dir() {
       case "$d" in "\$$r"?*) case "${d#"\$$r"}" in [/\\.:\"\'-]*) ;; *) return 1 ;; esac ;; esac
     done
   fi
-  # Biến bị gán lại trong lệnh (kh, kp, kc, ku, xem cổng push) hay $PWD trong vòng -C sau một cd (kpc): không biết giá trị.
+  # Biến bị gán lại trong lệnh (kh, kp, kc, ku, xem cổng push) hay $PWD sau một cd (kpc): không biết giá trị.
   case "$d" in
-    '$HOME'* | '${HOME}'* | '~' | '~/'*) [ -z "${kh:-}" ] || return 1 ;;
+    '$HOME'* | '${HOME}'* | \~ | \~/*) [ -z "${kh:-}" ] || return 1 ;;
     '$PWD'* | '${PWD}'*) [ -z "${kp:-}${kpc:-}" ] || return 1 ;;
     '$CLAUDE_PROJECT_DIR'* | '${CLAUDE_PROJECT_DIR}'*) [ -z "${kc:-}" ] || return 1 ;;
     '%USERPROFILE%'*) [ -z "${ku:-}" ] || return 1 ;;
   esac
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
-  # $PWD trong vòng cd là thư mục sau các cd trước (pwdv), không phải thư mục của phiên (reviewer PR #170).
-  d="${d/#\$PWD/${pwdv:-${cwd:-.}}}"
-  d="${d/#\$\{PWD\}/${pwdv:-${cwd:-.}}}"
+  d="${d/#\$PWD/${cwd:-.}}"
+  d="${d/#\$\{PWD\}/${cwd:-.}}"
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$CLAUDE_PROJECT_DIR/$CLAUDE_PROJECT_DIR}"
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$\{CLAUDE_PROJECT_DIR\}/$CLAUDE_PROJECT_DIR}"
   d="${d/#%USERPROFILE%/${USERPROFILE:-$HOME}}"
@@ -1185,12 +1184,20 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   kp=""
   kc=""
   ku=""
-  vre='(^|[^$A-Za-z0-9_{:])'
+  vre='(^|[^$A-Za-z0-9_{:%])'
   LC_ALL=C text_grep "$cmd" -Eq -- "${vre}HOME([^A-Za-z0-9_]|\$)" && kh=1
   LC_ALL=C text_grep "$cmd" -Eq -- "${vre}PWD([^A-Za-z0-9_]|\$)" && kp=1
   LC_ALL=C text_grep "$cmd" -Eq -- "${vre}CLAUDE_PROJECT_DIR([^A-Za-z0-9_]|\$)" && kc=1
   LC_ALL=C text_grep "$cmd" -Eiq -- "${vre}USERPROFILE([^A-Za-z0-9_]|\$)" && ku=1
-  pwdv=""
+  # PowerShell: `Set-Item Env:HOME …` (Env: không sau `$`), `$env:HOME = …` ở mọi chỗ (trong khối `{ }`, sau `if`).
+  # shellcheck disable=SC2016
+  envset='(^|[^$A-Za-z0-9_{])env:NAME([^A-Za-z0-9_]|$)|[$][{]?env:NAME[}]?[[:space:]]*=([^=]|$)'
+  LC_ALL=C text_grep "$cmd" -Eiq -- "${envset//NAME/HOME}" && kh=1
+  LC_ALL=C text_grep "$cmd" -Eiq -- "${envset//NAME/USERPROFILE}" && ku=1
+  # `cd` không đối số tới $HOME: vòng cd không thấy nó (CDRE cần đối số). Có thì đọc thêm nhánh ở $HOME, HOME bị gán lại
+  # thì hỏi (reviewer PR #172). Đếm cả chữ trong chuỗi: chỉ đọc thêm một thư mục.
+  cdbare=""
+  LC_ALL=C text_grep "$cmd" -Eiq -- '(^|[;&|({[:space:]])(cd|chdir|set-location|sl)[[:space:]]*($|[;&|)}])' && cdbare=1
   kpc=""
   CDU="$USP|$(printf '\305\277|\304\261')"
   CDK_I="(i|$(printf '\304\261'))"
@@ -1240,9 +1247,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       fi
       cur="$base"
       cl=("$base")
-      # $PWD trong vòng cd là thư mục sau các cd trước (pwdv = cur); trong vòng -C, sau một cd thật thì không biết là thư
-      # mục nào (kpc, subst_dir trả 1). Trước cd đầu tiên vẫn là thư mục của phiên.
-      pwdv=""
+      # $PWD là thư mục của phiên tới cd có thật đầu tiên. Sau đó không biết (kpc, subst_dir trả 1): chỗ đứng của guard (cur)
+      # còn đổi theo cd không đổi thư mục của shell (trong `( … )`, trong chuỗi, popd, `cd -`; reviewer PR #172).
       kpc=""
       ncd=0
       # Locale theo flc (ở trên): tiền tố gán biến của CDA (`x= `×66000) bậc hai ở locale UTF-8. Dạng có khoảng trắng Unicode
@@ -1274,12 +1280,13 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue; }
         # Đã unknown thì chắc hỏi: thôi đọc. continue thì từ hơn 64 đoạn (unquote_word trả 1 ở đoạn 65, lần đọc đắt nhất)
         # bỏ qua ngân sách bên dưới: 740 `git -C ("a"'b')×33` rồi push từng mất 10,9 giây với bash 3.2 (reviewer PR #83).
-        pwdv="$cur"
         expand_dir "$LA" "$um" || { unknown=1; break 2; }
         if [ "$uqw" -gt "$UQW_MAX" ]; then
           uqw_reason
           break 2
         fi
+        # Từ cd này trở đi $PWD là chưa biết, kể cả cd tới thư mục chưa có (lệnh có thể mkdir trước khi cd).
+        kpc=1
         # Lượt ARG_BS/ARG_PS nối cd sau theo cách đọc cũ (gom đúng các thư mục như trước) và xét thêm cách mới; lượt từ
         # ghép thì ngược lại.
         t="$EO"
@@ -1308,8 +1315,6 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
-      pwdv=""
-      [ "${#cl[@]}" -gt 1 ] && kpc=1
       # Dạng che không giúp vòng -C (GDRE nhận -C sau mọi khoảng trắng, `echo "x\" -C q"` vẫn nuốt), mà tiêu chung GC_MAX:
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
       [ "$fx" -ge "$nf" ] && continue
@@ -1358,6 +1363,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       done
     done
   done
+  if [ -n "$cdbare" ] && [ -z "$reason" ]; then
+    if [ -n "$kh" ]; then unknown=1; elif [ -n "${HOME:-}" ]; then dl+=("$HOME"); fi
+  fi
   budget
   dirs="$(printf '%s\n' "${dl[@]}" | awk '!s[$0]++')"
   [ -n "$unknown" ] && reason="push vào thư mục chưa biết trước (biến hoặc lệnh lồng)"
