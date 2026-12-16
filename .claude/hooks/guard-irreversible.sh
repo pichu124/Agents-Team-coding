@@ -1197,7 +1197,12 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # `cd` không đối số tới $HOME: vòng cd không thấy nó (CDRE cần đối số). Có thì đọc thêm nhánh ở $HOME, HOME bị gán lại
   # thì hỏi (reviewer PR #172). Đếm cả chữ trong chuỗi: chỉ đọc thêm một thư mục.
   cdbare=""
-  LC_ALL=C text_grep "$cmd" -Eiq -- '(^|[;&|({[:space:]])(cd|chdir|set-location|sl)[[:space:]]*($|[;&|)}])' && cdbare=1
+  # Kể cả khi chỉ có option hay redirect (`cd --`, `cd -P`, `cd 2>/dev/null`), trừ `cd -` (tới OLDPWD). Xét trên lệnh gốc
+  # (raw): các dạng trong cmd bỏ phần mở rộng (`pu${X}sh`), nên `cd "${PWD}"` ở đó thành `cd` trần (hỏi thừa). Nháy đứng
+  # trước cũng tính: thân `bash -c 'cd && git push'`.
+  LC_ALL=C text_grep "$raw" -Eiq -- \
+    "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[^[:space:];&|]*))*[[:space:]]*(\$|[;&|)}])" &&
+    cdbare=1
   kpc=""
   CDU="$USP|$(printf '\305\277|\304\261')"
   CDK_I="(i|$(printf '\304\261'))"
@@ -1249,7 +1254,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       cl=("$base")
       # $PWD là thư mục của phiên tới cd có thật đầu tiên. Sau đó không biết (kpc, subst_dir trả 1): chỗ đứng của guard (cur)
       # còn đổi theo cd không đổi thư mục của shell (trong `( … )`, trong chuỗi, popd, `cd -`; reviewer PR #172).
-      kpc=""
+      # cd trần (cdbare, vòng cd không thấy nó) cũng đổi $PWD (reviewer PR #172).
+      kpc="$cdbare"
       ncd=0
       # Locale theo flc (ở trên): tiền tố gán biến của CDA (`x= `×66000) bậc hai ở locale UTF-8. Dạng có khoảng trắng Unicode
       # hay ſ, ı giữ locale gốc: dạng đổi sang ASCII (un) đổi cả chữ trong tên thư mục (en dash, nháy cong), nên dạng gốc vẫn
