@@ -1273,7 +1273,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     [ "$a" = "$ARG_BSQ" ] && q=1
     [ "$a" = "$ARG_PSQ" ] && um="ps" && q=1
     [ "$a" = "$ARG_BSQE" ] && q=e
-    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    # Redirect đứng trước thư mục (`cd >/dev/null M`, `cd 2> err M`) đọc như option: từng bị lấy làm thư mục (không có
+    # thật, bỏ) và thư mục thật phía sau không được đọc (reviewer PR #173). Đích cách toán tử bằng khoảng trắng cũng là đích.
+    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9]*[<>]+&?${S}*[^[:space:];&|]+))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
