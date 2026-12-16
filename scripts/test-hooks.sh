@@ -1147,6 +1147,9 @@ EOF
   HOME="$on_main" expect_guard ask 'cd -P && git push'
   HOME="$on_main" expect_guard ask 'cd 2>/dev/null && git push'
   expect_guard ask "HOME='$on_main'; cd -- && git push"
+  # cd trần rồi xuống dòng, và cd trần có `\` nối dòng (reviewer PR #172).
+  HOME="$on_main" expect_guard ask $'cd\ngit push'
+  HOME="$on_main" expect_guard ask $'cd \\\n  && git push'
   # PowerShell gán biến môi trường qua Set-Item hay trong khối.
   TOOL=PowerShell expect_guard ask "Set-Item Env:HOME '$on_main'; Set-Location \$env:HOME; git push"
   TOOL=PowerShell expect_guard ask "if (1) {\$env:HOME='$on_main'}; Set-Location \$env:HOME; git push"
