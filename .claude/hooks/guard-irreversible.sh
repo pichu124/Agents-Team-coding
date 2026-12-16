@@ -992,10 +992,18 @@ subst_dir() {
       case "$d" in "\$$r"?*) case "${d#"\$$r"}" in [/\\.:\"\'-]*) ;; *) return 1 ;; esac ;; esac
     done
   fi
+  # Biến bị gán lại trong lệnh (kh, kp, kc, ku, xem cổng push) hay $PWD trong vòng -C sau một cd (kpc): không biết giá trị.
+  case "$d" in
+    '$HOME'* | '${HOME}'* | '~' | '~/'*) [ -z "${kh:-}" ] || return 1 ;;
+    '$PWD'* | '${PWD}'*) [ -z "${kp:-}${kpc:-}" ] || return 1 ;;
+    '$CLAUDE_PROJECT_DIR'* | '${CLAUDE_PROJECT_DIR}'*) [ -z "${kc:-}" ] || return 1 ;;
+    '%USERPROFILE%'*) [ -z "${ku:-}" ] || return 1 ;;
+  esac
   d="${d/#\$HOME/$HOME}"
   d="${d/#\$\{HOME\}/$HOME}"
-  d="${d/#\$PWD/${cwd:-.}}"
-  d="${d/#\$\{PWD\}/${cwd:-.}}"
+  # $PWD trong vòng cd là thư mục sau các cd trước (pwdv), không phải thư mục của phiên (reviewer PR #170).
+  d="${d/#\$PWD/${pwdv:-${cwd:-.}}}"
+  d="${d/#\$\{PWD\}/${pwdv:-${cwd:-.}}}"
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$CLAUDE_PROJECT_DIR/$CLAUDE_PROJECT_DIR}"
   [ -n "${CLAUDE_PROJECT_DIR:-}" ] && d="${d/#\$\{CLAUDE_PROJECT_DIR\}/$CLAUDE_PROJECT_DIR}"
   d="${d/#%USERPROFILE%/${USERPROFILE:-$HOME}}"
@@ -1009,6 +1017,7 @@ subst_dir() {
     elif [ "${2:-}" != n ]; then
       case "$r" in '' | /* | \\*) ;; *) r='$' ;; esac
     fi
+    case "${BASH_REMATCH[2]}" in h*) [ -z "${kh:-}" ] || r='$' ;; *) [ -z "${ku:-}" ] || r='$' ;; esac
     d="${USERPROFILE:-$HOME}$r"
   fi
   shopt -u nocasematch
@@ -1169,6 +1178,20 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # thì hỏi: chi phí bậc hai theo độ dài và theo mật độ ký tự ngoài ASCII, `echo "\"ı" \` ⏎ (`x=` + ı×20 + ` `)×173 rồi cd
   # (4 K ký tự) mất 11,5 giây với bash 3.2, `x='' `×3200 nối dòng (16 K) 12 giây với bash 5. Không ghi đè lý do đã có;
   # locale gốc là C thì grep đã nhanh, khỏi hỏi.
+  # Biến quen thuộc bị gán lại trong chính lệnh (tên đứng riêng, không sau `$`, `${` hay `:`: `HOME=x`, `export HOME=x`,
+  # `read HOME`, `unset PWD`) không còn giá trị của môi trường hook: subst_dir trả 1, hỏi như biến chưa biết (reviewer PR
+  # #170). Đếm cả chữ trong chuỗi (`echo HOME`): chỉ hỏi thừa khi lệnh còn dùng biến đó làm thư mục.
+  kh=""
+  kp=""
+  kc=""
+  ku=""
+  vre='(^|[^$A-Za-z0-9_{:])'
+  LC_ALL=C text_grep "$cmd" -Eq -- "${vre}HOME([^A-Za-z0-9_]|\$)" && kh=1
+  LC_ALL=C text_grep "$cmd" -Eq -- "${vre}PWD([^A-Za-z0-9_]|\$)" && kp=1
+  LC_ALL=C text_grep "$cmd" -Eq -- "${vre}CLAUDE_PROJECT_DIR([^A-Za-z0-9_]|\$)" && kc=1
+  LC_ALL=C text_grep "$cmd" -Eiq -- "${vre}USERPROFILE([^A-Za-z0-9_]|\$)" && ku=1
+  pwdv=""
+  kpc=""
   CDU="$USP|$(printf '\305\277|\304\261')"
   CDK_I="(i|$(printf '\304\261'))"
   CDK_S="(s|$(printf '\305\277'))"
@@ -1217,6 +1240,10 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       fi
       cur="$base"
       cl=("$base")
+      # $PWD trong vòng cd là thư mục sau các cd trước (pwdv = cur); trong vòng -C, sau một cd thật thì không biết là thư
+      # mục nào (kpc, subst_dir trả 1). Trước cd đầu tiên vẫn là thư mục của phiên.
+      pwdv=""
+      kpc=""
       ncd=0
       # Locale theo flc (ở trên): tiền tố gán biến của CDA (`x= `×66000) bậc hai ở locale UTF-8. Dạng có khoảng trắng Unicode
       # hay ſ, ı giữ locale gốc: dạng đổi sang ASCII (un) đổi cả chữ trong tên thư mục (en dash, nháy cong), nên dạng gốc vẫn
@@ -1247,6 +1274,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue; }
         # Đã unknown thì chắc hỏi: thôi đọc. continue thì từ hơn 64 đoạn (unquote_word trả 1 ở đoạn 65, lần đọc đắt nhất)
         # bỏ qua ngân sách bên dưới: 740 `git -C ("a"'b')×33` rồi push từng mất 10,9 giây với bash 3.2 (reviewer PR #83).
+        pwdv="$cur"
         expand_dir "$LA" "$um" || { unknown=1; break 2; }
         if [ "$uqw" -gt "$UQW_MAX" ]; then
           uqw_reason
@@ -1280,6 +1308,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
+      pwdv=""
+      [ "${#cl[@]}" -gt 1 ] && kpc=1
       # Dạng che không giúp vòng -C (GDRE nhận -C sau mọi khoảng trắng, `echo "x\" -C q"` vẫn nuốt), mà tiêu chung GC_MAX:
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
       [ "$fx" -ge "$nf" ] && continue
