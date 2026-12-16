@@ -1160,11 +1160,15 @@ EOF
   # cd trần rồi xuống dòng, và cd trần có `\` nối dòng (reviewer PR #172).
   HOME="$on_main" expect_guard ask $'cd\ngit push'
   HOME="$on_main" expect_guard ask $'cd \\\n  && git push'
-  # Dạng cd trần còn lọt (reviewer PR #172, có sẵn từ trước): redirect có dấu cách trước đích, comment sau cd, `bash -c`
-  # lồng trong lệnh PowerShell có `\` nối dòng (chỉ dạng both nối dấu này), \cd và tên cd trong nháy.
+  # Dạng cd trần còn lọt (reviewer PR #172, có sẵn từ trước): redirect có dấu cách trước đích, comment sau cd. Hai
+  # redirect dính liền (đích của redirect đầu chứa `<>` của redirect sau) vẫn là cd trần.
   HOME="$on_main" expect_guard ask 'cd 2> /dev/null && git push'
   HOME="$on_main" expect_guard ask 'cd > /dev/null && git push'
   HOME="$on_main" expect_guard ask $'cd # về nhà\ngit push'
+  HOME="$on_main" expect_guard ask 'cd </dev/null>/dev/null && git push'
+  HOME="$on_main" expect_guard ask 'cd 2>>err>out && git push'
+  # Giữ hành vi đúng (bắt qua đường khác, không qua regex cd trần): `bash -c` lồng trong lệnh PowerShell có `\` nối
+  # dòng, \cd và tên cd trong nháy.
   HOME="$on_main" TOOL=PowerShell expect_guard ask $'bash -c \'cd \\\n&& git push\''
   HOME="$on_main" expect_guard ask '\cd && git push'
   HOME="$on_main" expect_guard ask '"cd" && git push'
