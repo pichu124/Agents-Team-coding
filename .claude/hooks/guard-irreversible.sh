@@ -1206,7 +1206,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   kc=""
   ku=""
   # `cd` không đối số tới $HOME: vòng cd không thấy nó (CDRE cần đối số). Có thì đọc thêm nhánh ở $HOME, HOME bị gán lại
-  # thì hỏi (reviewer PR #172). Đếm cả chữ trong chuỗi: chỉ đọc thêm một thư mục.
+  # thì hỏi (reviewer PR #172). Đếm cả chữ trong chuỗi (`-m "cd #1"`): đọc thêm một thư mục,
+  # và $PWD sau đó thành chưa biết (kpc) nên có thể hỏi.
   cdbare=""
   # Kể cả khi chỉ có option hay redirect (`cd --`, `cd -P`, `cd 2>/dev/null`), trừ `cd -` (tới OLDPWD). Xét trên lệnh gốc
   # (raw): các dạng trong cmd bỏ phần mở rộng (`pu${X}sh`), nên `cd "${PWD}"` ở đó thành `cd` trần (hỏi thừa). Nháy đứng
@@ -1224,8 +1225,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # Xuống dòng ngay sau tên lệnh cũng là hết lệnh (grep đọc theo dòng nên vẫn khớp): `cd⏎git push`.
     case "$cdsrc" in
       *cd"$nl"* | *chdir"$nl"* | *sl"$nl"* | *set-location"$nl"* | \
-        *cd | *chdir | *sl | *set-location | *cd[\;\&\|\)\}]* | *chdir[\;\&\|\)\}]* | *sl[\;\&\|\)\}]* | \
-        *set-location[\;\&\|\)\}]* | *cd[[:space:]] | *chdir[[:space:]] | *sl[[:space:]] | *set-location[[:space:]] | \
+        *cd | *chdir | *sl | *set-location | *cd[\;\&\|\)\}\<\>]* | *chdir[\;\&\|\)\}\<\>]* | *sl[\;\&\|\)\}\<\>]* | \
+        *set-location[\;\&\|\)\}\<\>]* | *cd[[:space:]] | *chdir[[:space:]] | *sl[[:space:]] | *set-location[[:space:]] | \
         *cd[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]* | *chdir[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]* | \
         *sl[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]* | *set-location[[:space:]][-0-9\<\>\;\&\|\)\}\#[:space:]]*) cdq=1 ;;
     esac
@@ -1233,9 +1234,10 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   fi
   # Đích của redirect có thể cách toán tử (`cd 2> /dev/null`); comment sau khoảng trắng là hết lệnh (`cd # x`), còn
   # `cd#x` là một từ. Đích giữ cả `<>`: `cd </dev/null>/dev/null` là hai redirect dính liền, vẫn là cd trần (reviewer).
+  # Redirect dính liền tên lệnh cũng tách được (`cd>/dev/null`), còn `cd2>x` là lệnh khác (số cần khoảng trắng trước).
   if [ -n "$cdq" ]; then
     LC_ALL=C text_grep "$cdsrc" -Eiq -- \
-      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|]*))*([[:space:]]*(\$|[;&|)}])|[[:space:]]+#)" &&
+      "(^|[;&|({[:space:]'\"])(cd|chdir|set-location|sl)([[:space:]]+(-[-A-Za-z@]+|[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|]*)|[<>]+&?[[:space:]]*[^[:space:];&|]*)*([[:space:]]*(\$|[;&|)}])|[[:space:]]+#)" &&
       cdbare=1
   fi
   kpc=""
