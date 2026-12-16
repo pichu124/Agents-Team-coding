@@ -1990,6 +1990,24 @@ for mode in $modes; do
   assert "T-k [$mode]: guard không tự ghép đường // ở thư mục gốc (UNC trên Windows) [$(head -c 300 "$unc/err")]" \
     eval '! grep -q "^UNC " "$unc/err"'
 done
+# T-l: cd hay `git -C` tương đối từ thư mục gốc (sau `cd /` hay khi cwd là `/`) cũng không được thành `//đường`: bash nối
+# thành `/đường`, còn resolve_dir từng nối "/" + "/" + đường. Trên Git Bash, `cd / && cd c/repo && git push` thành
+# `//c/repo`: tra tên mạng `c`, rồi `gone` thấy thư mục không có nên bỏ đường, không đọc nhánh của /c/repo (reviewer PR
+# #165, #168). `~/x` khi HOME=/ và "$PWD/x" khi đang ở `/` thì bash ghép đúng chữ thành `//x`, guard giữ như bash nên không
+# có ở đây (reviewer). Cùng bản sao guard của T-k; lệnh ngắn để máy chậm không hết ngân sách; guard phải hỏi vì nhánh main.
+rel="${on_main#/}"
+for mode in $modes; do
+  for c in "/|cd \"$rel\" && git push" "$work|cd / && cd \"$rel\" && git push" "$work|cd / && git -C \"$rel\" push"; do
+    # MSYS đổi đối số `/` truyền cho python.exe thành `C:/Program Files/Git/` (cwd của JSON thành đường Windows không đi
+    # qua mount /tmp, `gone` bỏ đường, guard cho qua; reviewer): tắt đổi đường khi dựng JSON, mọi nơi không phải MSYS bỏ qua.
+    out="$( (export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'; bash_input "${c#*|}" "${c%%|*}") |
+      LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$unc/g.sh" 2> "$unc/err")"
+    assert "T-l [$mode] cwd ${c%%|*}: ${c#*|}: guard hỏi vì nhánh main [$out]" \
+      text_grep "$out" -q 'push khi đang ở nhánh main'
+    assert "T-l [$mode] cwd ${c%%|*}: ${c#*|}: guard không tự ghép đường // [$(head -c 300 "$unc/err")]" \
+      eval '! grep -q "^UNC " "$unc/err"'
+  done
+done
 # Một lần grep của vòng quét cd cũng không ngắt được: tiền tố gán biến của CDA (`x= `×66000, long-xassign) làm nó bậc hai,
 # 0,4 giây ở máy 4 CPU nhưng 5,1 giây ở một runner CI Linux (hai dạng là quá 10 giây; PR #96); máy chậm hơn thì một lần là
 # quá. grep giả ngủ 11 giây khi mẫu là mẫu quét cd: cd_scan giết nó ở giây TMAX + 2, guard hỏi trước timeout.

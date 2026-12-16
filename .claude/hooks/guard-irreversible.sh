@@ -871,8 +871,16 @@ resolve_dir() {
     . | ./) RD="$1" ;; # cd . ở lại thư mục đó: không nối /. (1500 lần `cd .` thành 1500 thư mục khác chữ, 4.3)
     \~ | \~/*) RD="$HOME${d#\~}" ;;
     /* | [A-Za-z]:*) RD="$d" ;;
-    *) RD="$1/$d" ;;
+    # Đường tương đối từ gốc `/` (cd hay git -C sau `cd /`): bash nối thành `/đường` (không thêm `/` khi gốc đã có), không
+    # phải `//đường` mà Cygwin/MSYS đọc là máy chủ mạng (tra tên vài giây, `gone` bỏ đường, nhánh của đường thật không được
+    # đọc; T-l). `~/x` khi HOME=/ và "$HOME/x" thì bash ghép đúng chữ thành `//x` (cd thất bại trên MSYS), nên giữ như cũ.
+    *) trim_slash "$1" && RD="$TS/$d" ;;
   esac
+}
+# trim_slash <đường>: bỏ một `/` cuối (nếu có), kết quả trong TS. Xét bằng case rồi cắt một ký tự: ${x%/} trên đường dài
+# không có `/` cuối quét cả chuỗi (180 KB: ~0,5 giây mỗi lần ở bash 5.2 UTF-8, như strip_q).
+trim_slash() {
+  case "$1" in */) TS="${1%?}" ;; *) TS="$1" ;; esac
 }
 # nb_add: cộng độ dài RD (byte) vào nb (tổng độ dài các đường đã gom); quá BYTE_MAX thì đặt reason, trả 1 để người gọi thôi duyệt.
 nb_add() {
