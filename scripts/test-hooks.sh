@@ -1167,6 +1167,10 @@ EOF
   HOME="$on_main" expect_guard ask $'cd # về nhà\ngit push'
   HOME="$on_main" expect_guard ask 'cd </dev/null>/dev/null && git push'
   HOME="$on_main" expect_guard ask 'cd 2>>err>out && git push'
+  # Redirect dính liền tên lệnh: bash tách `cd>x` thành cd và redirect (reviewer).
+  HOME="$on_main" expect_guard ask 'cd>/dev/null && git push'
+  HOME="$on_main" expect_guard ask 'cd</dev/null && git push'
+  HOME="$on_main" expect_guard allow 'cd2>x && git push'
   # Giữ hành vi đúng (bắt qua đường khác, không qua regex cd trần): `bash -c` lồng trong lệnh PowerShell có `\` nối
   # dòng, \cd và tên cd trong nháy.
   HOME="$on_main" TOOL=PowerShell expect_guard ask $'bash -c \'cd \\\n&& git push\''
