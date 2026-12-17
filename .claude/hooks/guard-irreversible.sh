@@ -1109,7 +1109,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # CDCUT cắt phần trước cd của mỗi kết quả grep, tuyến tính: last_arg chạy regex ($re)$ bậc hai theo độ dài từ không có
   # dấu cách, nên phép gán dài trước cd (x=<190 KB> cd M) từng quá timeout (reviewer 4.10). Kết quả bắt đầu bằng N khi cd
   # chỉ khớp nhờ tiền tố mới (phép gán, time, !, while, until, elif, eval), O khi không.
-  # Redirect trong tiền tố (chỉ lượt R, Q khớp được, CDA_R): bỏ qua như phép gán, kể cả đích tách bằng khoảng trắng.
+  # Redirect trong tiền tố (chỉ lượt P khớp được, CDA_R): bỏ qua như phép gán, kể cả đích tách bằng khoảng trắng.
   CDCUT='{ s = $0; n = length(s); p = 1; nw = 0; rt = 0
     while (p <= n) {
       c = substr(s, p, 1)
@@ -1126,7 +1126,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     }
     print (nw ? "N" : "O") substr(s, p) }'
   CDA='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|elif|if|while|until|time|eval|builtin|command|exec|!)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*'
-  # Lượt R, Q: tiền tố còn nhận redirect (`>/dev/null cd M`, `2> err cd M`), như phép gán (dạng N: chỉ thêm thư mục).
+  # Lượt P: tiền tố còn nhận redirect (`>/dev/null cd M`, `2> err cd M`), như phép gán (dạng N: chỉ thêm thư mục).
   # Đích không rỗng, không chứa dấu tách của CDA: lần thử từ mỗi dấu tách dừng ở dấu tách kế tiếp (không bậc hai), và
   # `> cd M` (chạy M, ghi ra tệp cd) không đọc thành cd.
   CDA_R='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|elif|if|while|until|time|eval|builtin|command|exec|!)[[:space:]])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*|[0-9]*[<>]+[&|]?[[:space:]]*[^[:space:];&|"'"'"'(`{$]+)[[:space:]]+)*'
@@ -1280,27 +1280,39 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # Chỉ chạy khi một lượt trên lấy phải token redirect làm thư mục (rdir): lệnh thường không tốn thêm fork.
   rdir=""
   # Redirect đứng trước tên lệnh cd (`>/dev/null cd M`): các lượt trên không khớp cd này nên không bật rdir. Lệnh không quá
-  # 4096 ký tự có `<>` rồi khoảng trắng rồi tên lệnh cd thì lượt R, Q chạy (case, không fork; rộng hơn cần cũng chỉ tốn
-  # thêm lượt). Lệnh dài hơn: chưa đọc (case trên chuỗi dài chậm ở bash 3.2 UTF-8).
+  # 4096 ký tự có `<>` và có tên lệnh cd giữa khoảng trắng thì lượt P chạy (case, không fork; rộng hơn cần chỉ tốn thêm
+  # lượt). Hai case lồng nhau, mỗi mẫu chỉ một `*` đầu: mẫu `*[<>]*[[:space:]]cd…` thử lớp ký tự ở mọi cặp vị trí, bậc hai
+  # với lệnh dày `<>` (HTML trong here-doc) trên bash 3.2 (reviewer). Lệnh dài hơn 4096 ký tự: chưa đọc (case trên chuỗi
+  # dài chậm ở bash 3.2 UTF-8; trong lượt P đoạn khớp m vì vậy không quá 4096, last_arg không bậc hai).
   rpre=""
-  if [ "${#cmd}" -le 4096 ]; then
-    shopt -s nocasematch
+  if [ -z "$reason" ] && [ "${#cmd}" -le 4096 ]; then
     case "$cmd" in
-      *[\<\>]*[[:space:]]cd[[:space:]]* | *[\<\>]*[[:space:]]chdir[[:space:]]* | *[\<\>]*[[:space:]]pushd[[:space:]]* | \
-        *[\<\>]*[[:space:]]sl[[:space:]]* | *[\<\>]*[[:space:]]set-location[[:space:]]* | \
-        *[\<\>]*[[:space:]]push-location[[:space:]]*) rpre=1 ;;
+      *[\<\>]*)
+        shopt -s nocasematch
+        case "$cmd" in
+          *[[:space:]]cd[[:space:]]* | *[[:space:]]chdir[[:space:]]* | *[[:space:]]pushd[[:space:]]* | *[[:space:]]sl[[:space:]]* | \
+            *[[:space:]]set-location[[:space:]]* | *[[:space:]]push-location[[:space:]]*) rpre=1 ;;
+        esac
+        shopt -u nocasematch
+        ;;
     esac
-    shopt -u nocasematch
   fi
   # Lượt Q, cũng chỉ khi có rdir: như R mà đích được có đoạn trong nháy (`>"a b"`, `2>'x'`) và fd có tên (`{fd}>`). Lượt
   # RIÊNG, không thay R: với cd có redirect R là cách đọc duy nhất thấy thư mục, nháy đích nối nhầm sang chuỗi sau
   # (`echo "cd >"; cd 2>/dev/null M; …; echo "a b"`) thì nuốt cd thật mà R vẫn đọc (reviewer).
-  for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE" R Q; do
+  # Lượt P (chỉ khi có rpre): như R mà tiền tố CDA_R nhận redirect trước tên lệnh. Lượt RIÊNG, R và Q giữ CDA: tiền tố
+  # mới cho lần khớp giả sớm hơn (`echo ">x cd "; cd 2>/dev/null M; …; echo "y"`), đối số trong nháy của nó nuốt cd có
+  # redirect thật mà R vẫn đọc (reviewer). P chỉ thêm thư mục (dạng N), không chạy vòng -C.
+  for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE" R Q P; do
     # Đã hỏi chắc (thư mục của phiên ở nhánh chính, hay thư mục chưa biết): khỏi duyệt cd.
     [ -n "$reason$unknown" ] && break
     rp=""
-    if [ "$a" = R ] || [ "$a" = Q ]; then
-      [ -n "$rdir$rpre" ] || continue
+    if [ "$a" = R ] || [ "$a" = Q ] || [ "$a" = P ]; then
+      if [ "$a" = P ]; then
+        [ -n "$rpre" ] || continue
+      else
+        [ -n "$rdir" ] || continue
+      fi
       rp="$a"
       a="$ARG_BS"
       [ "$tool" = PowerShell ] && a="$ARG_PS"
@@ -1317,7 +1329,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # khớp. Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*` hay `<>`: token như vậy cũng là một đối số hợp lệ,
     # nên lần thử nào cũng có điểm khớp và grep đi tuyến tính; redirect dính liền tên lệnh (`cd>x M`) hay `&>` thì không
     # (`cd>&`×7900: bậc hai, long-cdredir*), chưa đọc.
-    if [ "$rp" = R ]; then
+    if [ "$rp" = R ] || [ "$rp" = P ]; then
       CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
       CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     elif [ "$rp" = Q ]; then
@@ -1326,7 +1338,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9*]*)[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     fi
     CDAX="$CDA"
-    [ -n "$rp" ] && CDAX="$CDA_R"
+    [ "$rp" = P ] && CDAX="$CDA_R"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
@@ -1424,6 +1436,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
+      # Lượt P chỉ thêm thư mục dạng N (cl không đổi): vòng -C không có gì mới.
+      [ "$rp" = P ] && continue
       # Lượt R, Q cũng chạy vòng -C với thư mục chúng đọc ra: -C tương đối sau cd có redirect
       # (`cd 2>/dev/null D && git -C repo push`). Chỉ thêm thư mục; lần ghép, lần đọc -C tính chung GC_MAX, GCX_MAX nên
       # chạm trần thì hỏi.
