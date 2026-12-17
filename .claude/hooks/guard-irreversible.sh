@@ -1270,13 +1270,16 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # cũ vẫn thấy (`echo "cd >x "; cd M; …; echo "ok"`, `X="cd >x " cd M`, đích có `$(…)` bị cắt đôi: sáu lần reviewer).
   # Chỉ chạy khi một lượt trên lấy phải token redirect làm thư mục (rdir): lệnh thường không tốn thêm fork.
   rdir=""
-  for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE" R; do
+  # Lượt Q, cũng chỉ khi có rdir: như R mà đích được có đoạn trong nháy (`>"a b"`, `2>'x'`) và fd có tên (`{fd}>`). Lượt
+  # RIÊNG, không thay R: với cd có redirect R là cách đọc duy nhất thấy thư mục, nháy đích nối nhầm sang chuỗi sau
+  # (`echo "cd >"; cd 2>/dev/null M; …; echo "a b"`) thì nuốt cd thật mà R vẫn đọc (reviewer).
+  for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE" R Q; do
     # Đã hỏi chắc (thư mục của phiên ở nhánh chính, hay thư mục chưa biết): khỏi duyệt cd.
     [ -n "$reason$unknown" ] && break
     rp=""
-    if [ "$a" = R ]; then
+    if [ "$a" = R ] || [ "$a" = Q ]; then
       [ -n "$rdir" ] || continue
-      rp=1
+      rp="$a"
       a="$ARG_BS"
       [ "$tool" = PowerShell ] && a="$ARG_PS"
     fi
@@ -1287,14 +1290,16 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     [ "$a" = "$ARG_PSQ" ] && um="ps" && q=1
     [ "$a" = "$ARG_BSQE" ] && q=e
     CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
-    # Lượt R: redirect trong nhóm option. Toán tử `2>&`, `>|`, PowerShell `*>`, fd có tên `{fd}>`; đích cách toán tử bằng
-    # khoảng trắng cũng là đích. Đích gồm ký tự thường (chữ, số, `-_./~+@%:,=<>`) và đoạn trong nháy (`>"a b"`,
-    # `>/tmp/"a b"`); `$`, backtick, `\` ngoài nháy thì nhánh này không khớp (mở rộng có khoảng trắng bị cắt đôi). Lượt R
-    # chỉ thêm thư mục: nháy của đích nối nhầm sang chuỗi khác thì chỉ mất thư mục của lượt này, các lượt trên vẫn đọc như
-    # main. Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*`, `{` hay `<>`: token như vậy cũng là một đối số
-    # hợp lệ, nên lần thử nào cũng có điểm khớp; luồng trong nháy dừng ở nháy cùng loại kế tiếp, nên grep đi tuyến tính.
-    # Redirect dính liền tên lệnh (`cd>x M`) hay `&>` thì không (`cd>&`×7900: bậc hai, long-cdredir*), chưa đọc.
-    if [ -n "$rp" ]; then
+    # Lượt R: redirect trong nhóm option. Toán tử `2>&`, `>|`, PowerShell `*>`; đích cách toán tử bằng khoảng trắng cũng
+    # là đích. Đích chỉ gồm ký tự thường (chữ, số, `-_./~+@%:,=<>`): đích có nháy, `$`, backtick, `\` thì nhánh này không
+    # khớp. Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*` hay `<>`: token như vậy cũng là một đối số hợp lệ,
+    # nên lần thử nào cũng có điểm khớp và grep đi tuyến tính; redirect dính liền tên lệnh (`cd>x M`) hay `&>` thì không
+    # (`cd>&`×7900: bậc hai, long-cdredir*), chưa đọc.
+    if [ "$rp" = R ]; then
+      CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
+      CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    elif [ "$rp" = Q ]; then
+      # Luồng trong nháy dừng ở nháy cùng loại kế tiếp (các khoảng rời nhau), token `{` cũng là đối số hợp lệ: tuyến tính.
       CDRT="${S}*(\"[^\"]*\"|'[^']*'|[-A-Za-z0-9_./~+@%:,=<>])+"
       CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9*]*)[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     fi
