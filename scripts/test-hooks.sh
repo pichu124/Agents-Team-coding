@@ -1160,6 +1160,27 @@ EOF
   # cd trần rồi xuống dòng, và cd trần có `\` nối dòng (reviewer PR #172).
   HOME="$on_main" expect_guard ask $'cd\ngit push'
   HOME="$on_main" expect_guard ask $'cd \\\n  && git push'
+  # Dạng cd trần còn lọt (reviewer PR #172, có sẵn từ trước): redirect có dấu cách trước đích, comment sau cd. Hai
+  # redirect dính liền (đích của redirect đầu chứa `<>` của redirect sau) vẫn là cd trần.
+  HOME="$on_main" expect_guard ask 'cd 2> /dev/null && git push'
+  HOME="$on_main" expect_guard ask 'cd > /dev/null && git push'
+  HOME="$on_main" expect_guard ask $'cd # về nhà\ngit push'
+  HOME="$on_main" expect_guard ask 'cd </dev/null>/dev/null && git push'
+  HOME="$on_main" expect_guard ask 'cd 2>>err>out && git push'
+  # Redirect dính liền tên lệnh: bash tách `cd>x` thành cd và redirect (reviewer).
+  HOME="$on_main" expect_guard ask 'cd>/dev/null && git push'
+  HOME="$on_main" expect_guard ask 'cd</dev/null && git push'
+  HOME="$on_main" expect_guard allow 'cd2>x && git push'
+  HOME="$on_main" expect_guard ask 'cd -P>/dev/null && git push'
+  # Giữ hành vi đúng (bắt qua đường khác, không qua regex cd trần): `bash -c` lồng trong lệnh PowerShell có `\` nối
+  # dòng, \cd và tên cd trong nháy.
+  HOME="$on_main" TOOL=PowerShell expect_guard ask $'bash -c \'cd \\\n&& git push\''
+  HOME="$on_main" expect_guard ask '\cd && git push'
+  HOME="$on_main" expect_guard ask '"cd" && git push'
+  HOME="$on_main" expect_guard ask "'cd' && git push"
+  # `cd 2 >x`: 2 là đối số (thư mục), không phải cd trần; `cd#x` là một từ, không có comment.
+  HOME="$on_main" expect_guard allow 'cd 2 >x && git push'
+  HOME="$on_main" expect_guard allow $'cd#x\ngit push'
   # PowerShell gán biến môi trường qua Set-Item hay trong khối.
   TOOL=PowerShell expect_guard ask "Set-Item Env:HOME '$on_main'; Set-Location \$env:HOME; git push"
   TOOL=PowerShell expect_guard ask "if (1) {\$env:HOME='$on_main'}; Set-Location \$env:HOME; git push"
