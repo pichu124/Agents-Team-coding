@@ -1189,6 +1189,7 @@ EOF
   expect_guard ask "cd </dev/null>/dev/null '$on_main' && git push"
   expect_guard ask "cd -P >/dev/null '$on_main' && git push"
   expect_guard ask "cd 2>&1 >/dev/null '$on_main' && git push"
+  expect_guard ask "cd 100>/dev/null '$on_main' && git push"
   # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
   TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
   TOOL=PowerShell expect_guard ask "Set-Location *>out.txt '$on_main'; git push"
@@ -1200,16 +1201,15 @@ EOF
   expect_guard ask "git commit -m \"x (cd>/dev/null)\" && cd '$on_main' && git push && echo \"pushed to main\""
   # Chưa đọc (bỏ ở reviewer PR #173 vì chạy bậc hai trên chuỗi lặp, long-cdredirb..d): `cd &>x M`, redirect dính liền
   # tên lệnh hay option (`cd>x M`, `cd -P>x M`).
-  # Chuỗi có khoảng trắng trước nháy đóng ngay sau redirect: đối số đọc theo nháy nuốt cả cd thật ở sau; main vẫn hỏi
-  # (đoạn khớp dừng ở redirect), nên có redirect mà đối số cuối chứa `;&|` thì hỏi (reviewer PR #173).
+  # Không thu hẹp so với main (reviewer PR #173): đọc redirect như option ở mọi lượt thì đối số đọc theo nháy sau nó nuốt
+  # được cd thật mà cách đọc cũ vẫn thấy. Redirect vì vậy đọc trong lượt riêng R, các lượt cũ giữ nguyên; các ca dưới
+  # (chuỗi có khoảng trắng trước nháy đóng, nhóm PowerShell, phép gán tiền tố, đích có mở rộng, neo nháy) main đều hỏi.
   expect_guard ask "echo \"cd >x \"; cd '$on_main'; git push; echo \"ok\""
   expect_guard ask "echo 'cd >/dev/null 2>&1 '; cd '$on_main'; git push; echo 'y'"
   # PowerShell: biểu thức nhóm `( … )` chạy trong phạm vi hiện tại, Set-Location trong đó đổi thư mục thật (reviewer).
   TOOL=PowerShell expect_guard ask "Write-Output \"cd >x \" (Set-Location \"$on_main\"); git push"
   TOOL=PowerShell expect_guard ask "Write-Output 'cd >x ' (Set-Location '$on_main'); git push"
-  # Vị trí lệnh có sẵn trước chuỗi (phép gán, redirect đứng trước, builtin): cd thật đứng ngay sau nháy đóng, không có
-  # dấu tách nào bị nuốt (reviewer). cd bị nuốt luôn cần khoảng trắng sau tên lệnh: có redirect rồi đối số cuối có khoảng
-  # trắng thì hỏi (hỏi thừa: `cd >/dev/null "thư mục có dấu cách"`, hiếm).
+  # Vị trí lệnh có sẵn trước chuỗi (phép gán, redirect đứng trước, builtin): cd thật đứng ngay sau nháy đóng (reviewer).
   expect_guard ask "X=\"cd >x \" cd \"$on_main\" && git push"
   expect_guard ask "X='cd >x ' cd '$on_main' && git push"
   expect_guard ask "2>\"cd >x \" cd \"$on_main\" && git push"
