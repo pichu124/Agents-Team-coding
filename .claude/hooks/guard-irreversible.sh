@@ -1340,12 +1340,14 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         last_arg "$m" "$a"
         # Redirect rồi đối số đọc theo nháy có `;&|`: nháy đóng của một chuỗi (`echo "cd >x "; cd M; git push; echo "ok"`)
         # nối tới nháy mở của chuỗi sau, nuốt cd thật; main dừng đoạn khớp ở redirect nên vẫn đọc cd M (reviewer PR #173).
-        # Hỏi (thà hỏi thừa thư mục có `;&|` sau redirect). m có `<>` thì không quá 4096 ký tự (khối trên), nên chỉ xét m
+        # Cả `(` và `{` (dấu tách của CDA): biểu thức nhóm PowerShell `"cd >x " (Set-Location M)` chạy trong phạm vi hiện
+        # tại (reviewer). `$`, backtick thì expand_dir đã cho là chưa biết.
+        # Hỏi (thà hỏi thừa thư mục có `;&|({` sau redirect). m có `<>` thì không quá 4096 ký tự (khối trên), nên chỉ xét m
         # ngắn: case trên chuỗi dài chậm ở bash 3.2 UTF-8. Phần trước đối số cuối cắt theo độ dài (LA là đuôi của m), không
         # dùng ${m%"$LA"} (so mẫu ở mọi vị trí).
         if [ "${#m}" -le 4096 ] && [ "${#LA}" -lt "${#m}" ]; then
           case "$LA" in
-            *[\;\&\|]*)
+            *[\;\&\|\(\{]*)
               case "${m:0:$((${#m} - ${#LA}))}" in
                 *[\<\>]*)
                   reason="cd có redirect rồi đối số trong nháy chứa dấu tách lệnh: không đọc chắc thư mục"
