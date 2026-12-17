@@ -1221,6 +1221,9 @@ EOF
   expect_guard ask "cd 2>\`mktemp -t x\` '$on_main' && git push"
   expect_guard ask "cd 2>\"\$TMPDIR/cd log\" '$on_main' && git push"
   expect_guard ask "cd >\${LOG:-/tmp/a b} '$on_main' && git push"
+  # Neo nháy của cách đọc cũ nằm trong đối số sau redirect, không có khoảng trắng: cd M đứng sau neo đó (reviewer). Từ đây
+  # redirect được đọc trong lượt riêng (R), cách đọc cũ giữ nguyên.
+  expect_guard ask "X='cd >/dev/null x\\''\"'\\\" cd '$on_main' && git push"
   # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
   expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
   expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
