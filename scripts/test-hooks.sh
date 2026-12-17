@@ -1190,8 +1190,12 @@ EOF
   expect_guard ask "cd -P >/dev/null '$on_main' && git push"
   expect_guard ask "cd 2>&1 >/dev/null '$on_main' && git push"
   expect_guard ask "cd 100>/dev/null '$on_main' && git push"
-  # Lượt R: đích trong nháy (có dấu cách hay không) và fd có tên (`{fd}>x`). Lượt R chỉ thêm thư mục, nên đọc nháy ở đó
-  # không thu hẹp so với main dù nháy nối nhầm (xem lượt R trong guard).
+  # Đích trong nháy (có dấu cách hay không) và fd có tên (`{fd}>x`): lượt riêng Q, cạnh lượt R. Lượt R giữ đích không có
+  # nháy: với cd có redirect nó là cách đọc duy nhất thấy thư mục, nháy đích nối nhầm sang chuỗi sau thì nuốt cd thật mà R
+  # của main vẫn đọc (reviewer).
+  expect_guard ask "echo \"cd >\"; cd 2>/dev/null '$on_main' && git push; echo \"all done\""
+  expect_guard ask "echo 'cd 2>\"'; cd 2>/dev/null '$on_main' && git push; echo \"a b\""
+  TOOL=PowerShell expect_guard ask "Write-Output \"cd >\"; Set-Location 2>err.txt '$on_main'; git push; echo \"a b\""
   expect_guard ask "cd >\"a b\" '$on_main' && git push"
   expect_guard ask "cd 2>\"/dev/null\" '$on_main' && git push"
   expect_guard ask "cd 2>'/tmp/a b' '$on_main' && git push"
