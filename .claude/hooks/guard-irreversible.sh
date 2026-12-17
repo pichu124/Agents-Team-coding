@@ -1088,7 +1088,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # Số -C (cả --git-dir, --work-tree…) tối đa được đọc (last_arg + expand_dir) của cả lệnh: GC_MAX chỉ đếm lần ghép, mà mỗi
   # -C tốn một lần đọc dù không ghép, nên `git -C q status; `×5000 rồi push (ngay dưới GC_MAX) mất 7,3 giây với bash 3.2
   # ở UTF-8, Git Bash quá timeout (4.3). Đếm ở mỗi cách đọc (2 lượt với -C không nháy, 4 với -C có nháy, thêm lượt khi
-  # lệnh nối dòng hay có \"). Chỉ đếm số -C, không đếm công mỗi -C: đối số nhiều đoạn nháy (`"a"'b'…`) vẫn quá timeout
+  # lệnh nối dòng hay có \", thêm 2 lượt R, Q khi có cd có redirect: ngưỡng thực tế khi đó thấp hơn, chạm thì hỏi). Chỉ
+  # đếm số -C, không đếm công mỗi -C: đối số nhiều đoạn nháy (`"a"'b'…`) vẫn quá timeout
   # dưới trần (còn lại của 4.3). Không hạ dưới ~2400: 600 `git -C xN/..` sau một cd phải tới được DIR_MAX. Quá thì hỏi.
   GCX_MAX=3000
   # Ngân sách công của mọi lần đọc đường (expand_dir) trong vòng cd và vòng -C: CD_MAX và GCX_MAX đếm số lần, mà một lần
@@ -1400,9 +1401,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
-      # Lượt R chỉ đọc cd, không chạy vòng -C: -C tương đối sau cd có redirect (`cd 2>/dev/null D && git -C repo push`)
-      # vẫn chỉ được ghép với thư mục mà các lượt trên đọc ra (lỗ có sẵn ở main, như `cd D 2>x`).
-      [ -n "$rp" ] && continue
+      # Lượt R, Q cũng chạy vòng -C với thư mục chúng đọc ra: -C tương đối sau cd có redirect
+      # (`cd 2>/dev/null D && git -C repo push`). Chỉ thêm thư mục; lần ghép, lần đọc -C tính chung GC_MAX, GCX_MAX nên
+      # chạm trần thì hỏi.
       # Dạng che không giúp vòng -C (GDRE nhận -C sau mọi khoảng trắng, `echo "x\" -C q"` vẫn nuốt), mà tiêu chung GC_MAX:
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
       [ "$fx" -ge "$nf" ] && continue
