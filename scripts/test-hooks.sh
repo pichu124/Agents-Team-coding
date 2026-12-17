@@ -1214,6 +1214,13 @@ EOF
   expect_guard ask "X='cd >x ' cd '$on_main' && git push"
   expect_guard ask "2>\"cd >x \" cd \"$on_main\" && git push"
   expect_guard ask "X=\"cd >x \" builtin cd \"$on_main\" && git push"
+  # Đích redirect có mở rộng chứa khoảng trắng (`$(…)`, backtick, `${…}`, nháy có `$`): đích bị cắt đôi, phần còn lại đọc
+  # thành thư mục (không có thật, bỏ) và thư mục thật không được đọc; main thấy `$` trong token đầu nên hỏi (reviewer).
+  expect_guard ask "cd 2>/tmp/cd-\$(date +%s).log '$on_main' && git push"
+  expect_guard ask "cd 2>\"\$(mktemp -t cd)\" '$on_main' && git push"
+  expect_guard ask "cd 2>\`mktemp -t x\` '$on_main' && git push"
+  expect_guard ask "cd 2>\"\$TMPDIR/cd log\" '$on_main' && git push"
+  expect_guard ask "cd >\${LOG:-/tmp/a b} '$on_main' && git push"
   # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
   expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
   expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
