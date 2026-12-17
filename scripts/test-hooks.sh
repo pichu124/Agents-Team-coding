@@ -1199,8 +1199,11 @@ EOF
   expect_guard ask "bash -c 'cd >/dev/null' && cd '$on_main' && git push && echo 'all done'"
   expect_guard ask "git commit -m \"x (cd>/dev/null)\" && cd '$on_main' && git push && echo \"pushed to main\""
   # Chưa đọc (bỏ ở reviewer PR #173 vì chạy bậc hai trên chuỗi lặp, long-cdredirb..d): `cd &>x M`, redirect dính liền
-  # tên lệnh hay option (`cd>x M`, `cd -P>x M`); chuỗi có khoảng trắng trước nháy đóng ngay sau redirect
-  # (`echo "cd >x "; cd M …; echo "ok"`, cùng lớp với `echo "cd "; cd M …` có sẵn).
+  # tên lệnh hay option (`cd>x M`, `cd -P>x M`).
+  # Chuỗi có khoảng trắng trước nháy đóng ngay sau redirect: đối số đọc theo nháy nuốt cả cd thật ở sau; main vẫn hỏi
+  # (đoạn khớp dừng ở redirect), nên có redirect mà đối số cuối chứa `;&|` thì hỏi (reviewer PR #173).
+  expect_guard ask "echo \"cd >x \"; cd '$on_main'; git push; echo \"ok\""
+  expect_guard ask "echo 'cd >/dev/null 2>&1 '; cd '$on_main'; git push; echo 'y'"
   # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
   expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
   expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
