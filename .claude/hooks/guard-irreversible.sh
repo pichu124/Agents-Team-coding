@@ -1400,9 +1400,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
-      # Lượt R chỉ đọc cd, không chạy vòng -C: -C tương đối sau cd có redirect (`cd 2>/dev/null D && git -C repo push`)
-      # vẫn chỉ được ghép với thư mục mà các lượt trên đọc ra (lỗ có sẵn ở main, như `cd D 2>x`).
-      [ -n "$rp" ] && continue
+      # Lượt R, Q cũng chạy vòng -C với thư mục chúng đọc ra: -C tương đối sau cd có redirect
+      # (`cd 2>/dev/null D && git -C repo push`). Chỉ thêm thư mục; lần ghép, lần đọc -C tính chung GC_MAX, GCX_MAX nên
+      # chạm trần thì hỏi.
       # Dạng che không giúp vòng -C (GDRE nhận -C sau mọi khoảng trắng, `echo "x\" -C q"` vẫn nuốt), mà tiêu chung GC_MAX:
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
       [ "$fx" -ge "$nf" ] && continue
