@@ -1217,6 +1217,9 @@ EOF
   expect_guard ask "X=1 2> /dev/null cd '$on_main' && git push"
   expect_guard ask "true && >\"a b\" cd '$on_main' && git push"
   expect_guard allow ">/dev/null cd '$work' && git push" "$tmp"
+  # Lượt R, Q giữ tiền tố CDA như main; redirect trong tiền tố đọc ở lượt riêng P: đổi tiền tố của R thì lần khớp giả
+  # sớm hơn (`">x cd "`) có đối số trong nháy nuốt cd có redirect thật mà R của main vẫn đọc (reviewer).
+  expect_guard ask "echo \">x cd \"; cd 2>/dev/null '$on_main' && git push; echo \"y\""
   expect_guard allow "cd >\"a b\" '$work' && git push" "$tmp"
   # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
   TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
