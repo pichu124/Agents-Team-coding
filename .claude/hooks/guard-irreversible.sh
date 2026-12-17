@@ -1274,16 +1274,18 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     [ "$a" = "$ARG_PSQ" ] && um="ps" && q=1
     [ "$a" = "$ARG_BSQE" ] && q=e
     # Redirect đứng trước thư mục (`cd >/dev/null M`, `cd 2> err M`) đọc như option: từng bị lấy làm thư mục (không có
-    # thật, bỏ) và thư mục thật phía sau không được đọc (reviewer PR #173). Toán tử: `&>`, `2>&`, `>|`, PowerShell `*>`;
-    # đích cách toán tử bằng khoảng trắng cũng là đích. Đích không có khoảng trắng, kể cả trong nháy: CDRE dùng chung cho mọi
-    # lượt, đích đọc theo nháy thì nháy đóng của chuỗi ngay sau đích (`-m "x (cd >/dev/null)" && cd M && … "y z"`) từng nối
-    # tới nháy mở của chuỗi sau và một lần khớp nuốt cả `cd M` ở mọi lượt (reviewer). Đích trong nháy có dấu cách
-    # (`cd >"a b" M`) vì vậy chưa đọc được.
+    # thật, bỏ) và thư mục thật phía sau không được đọc (reviewer PR #173). Toán tử: `2>&`, `>|`, PowerShell `*>`; đích
+    # cách toán tử bằng khoảng trắng cũng là đích. Đích chỉ gồm ký tự thường (chữ, số, `-_./~+@%:,=`, và `<>` của redirect
+    # dính liền `</dev/null>/dev/null`): đích đọc theo nháy
+    # thì nháy đóng của chuỗi ngay sau đích (`-m "x (cd >/dev/null)" && cd M && … "y z"`) từng nối tới nháy mở của chuỗi
+    # sau và nuốt cả `cd M` ở mọi lượt; đích có mở rộng chứa khoảng trắng (`2>/tmp/x-$(date +%s)`, backtick, `${X:-a b}`)
+    # từng bị cắt đôi, phần còn lại đọc thành thư mục (reviewer). Đích khác (nháy, `$`, backtick, `\`) thì nhánh này không
+    # khớp và đọc như main: token redirect là thư mục, có `$` thì chưa biết (hỏi). `cd >"a b" M` vì vậy chưa đọc được.
     # Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*` hay `<>`: token như vậy cũng là một đối số hợp lệ ở mọi
     # lượt, nên lần thử nào cũng có điểm khớp và grep đi tuyến tính. Redirect dính liền tên lệnh (`cd>x M`) và `&>`
     # không có điểm khớp giữa chuỗi: lần thử từ mỗi dấu tách của CDA (nháy, `&`, `|` trong cả toán tử) chạy tới cuối dòng,
     # bậc hai (`cd>&`×7900, `'cd &>`×5400: 2 giây trên Linux, long-cdredir*; reviewer PR #173). Hai dạng đó chưa đọc.
-    CDRT="${S}*[^[:space:];&|]+"
+    CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
     CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
