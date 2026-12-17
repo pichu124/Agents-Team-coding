@@ -1330,6 +1330,13 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         case "$m" in N*) nw=1 ;; esac
         m="${m#?}"
         [ -n "$m" ] || continue
+        # Redirect trong nhóm option của CDRE: đoạn khớp có thể chứa một từ dài không phải đối số cuối, last_arg (regex
+        # `($re)$` của bash, không ngắt được) bậc hai theo từ đó: `cd >/tmp/<150 KB> x` từng mất 60 giây (long-cdredire,
+        # reviewer PR #173). Đoạn dài có `<>` thì hỏi; một lần grep, chỉ khi đoạn quá 4096 ký tự.
+        if [ "${#m}" -gt 4096 ] && LC_ALL=C text_grep "$m" -q -- '[<>]'; then
+          reason="cd có redirect trong đoạn lệnh quá dài: không đọc kịp thư mục"
+          break 2
+        fi
         last_arg "$m" "$a"
         # Lượt từ ghép: từ quá PATH_MAX (4096) thì không đọc (trước mọi phép cắt chuỗi, bậc hai theo độ dài) mà hỏi: cd -L
         # rút `..` theo chữ trước khi chdir nên bash vẫn tới được (`cd "a b"/../`×700 rồi `main\ repo`, 4.3 (2)).
