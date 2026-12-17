@@ -1282,7 +1282,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # Redirect đứng trước tên lệnh cd (`>/dev/null cd M`): các lượt trên không khớp cd này nên không bật rdir. Lệnh không quá
   # 4096 ký tự có `<>` và có tên lệnh cd giữa khoảng trắng thì lượt P chạy (case, không fork; rộng hơn cần chỉ tốn thêm
   # lượt). Hai case lồng nhau, mỗi mẫu chỉ một `*` đầu: mẫu `*[<>]*[[:space:]]cd…` thử lớp ký tự ở mọi cặp vị trí, bậc hai
-  # với lệnh dày `<>` (HTML trong here-doc) trên bash 3.2 (reviewer). Lệnh dài hơn 4096 ký tự: chưa đọc (case trên chuỗi
+  # với lệnh dày `<>` (HTML trong here-doc) trên bash 3.2 (reviewer). 4096 đo trên cmd đã nở (nối dòng, dạng bỏ nháy…):
+  # lệnh gốc có nháy chỉ tới khoảng 1/3 số đó. Lệnh dài hơn 4096 ký tự: chưa đọc (case trên chuỗi
   # dài chậm ở bash 3.2 UTF-8; trong lượt P đoạn khớp m vì vậy không quá 4096, last_arg không bậc hai).
   rpre=""
   if [ -z "$reason" ] && [ "${#cmd}" -le 4096 ]; then

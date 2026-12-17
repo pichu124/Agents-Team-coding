@@ -1443,14 +1443,14 @@ long_redir 'cd >/tmp/' 'aaaaaaaaaa' 15000 ' x;' > "$tmp/long-cdredire.json"
 # và `{x}>"'` lặp (grep của cd_scan quét hết dòng dù vòng dừng ở CD_MAX).
 long_redir 'cd >x y;' "cd >\\\"$(printf 'a%.0s' $(seq 100))\\\" c;" 250 > "$tmp/long-cdredirf.json"
 long_redir 'cd >x y;' "cd {x}>\\\"'" 6000 > "$tmp/long-cdredirg.json"
-# Lệnh dày `<>` dưới 4096 ký tự (HTML trong here-doc), thư mục của phiên ở main: case dò redirect trước tên lệnh cd từng
-# có mẫu hai `*` (bậc hai trên bash 3.2), chạy cả khi đã chắc hỏi (reviewer).
+# Lệnh dày `<>` dưới 4096 ký tự (HTML trong here-doc không nháy, không có tên lệnh cd), thư mục của phiên ở nhánh khác,
+# push qua -C tới repo ở main: case dò redirect trước tên lệnh cd chạy trên cả lệnh (đã nở vẫn dưới 4096); mẫu hai `*`
+# (`*[<>]*[[:space:]]cd…`) bậc hai trên bash 3.2 (reviewer).
+git init -q -b main "$tmp/htmlm"
 {
-  printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cat > page.html <<' "$on_main"
-  printf "'EOF'"
-  printf '\\n'
-  for _ in $(seq 950); do printf '%s' '<a>b'; done
-  printf '\\nEOF\\ngit push","description":"test"}}\n'
+  printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cat > page.html <<EOF\\n' "$work"
+  for _ in $(seq 900); do printf '%s' '<a>b'; done
+  printf '\\nEOF\\ngit -C %s push","description":"test"}}\n' "$tmp/htmlm"
 } > "$tmp/long-cdhtml.json"
 # Ngay dưới GC_MAX cũ: 5000 `git -C q status; ` (mỗi -C một lần ghép), rồi push lên main.
 {
