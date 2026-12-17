@@ -1350,7 +1350,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         last_arg "$m" "$a"
         # Token redirect bị lấy làm thư mục: lượt R đọc lại cd này.
         if [ -z "$rp" ]; then
-          case "$LA" in [\<\>]* | [0-9\*][\<\>]* | [0-9][0-9][\<\>]*) rdir=1 ;; esac
+          # Số fd tuỳ ý (`100>x`): mẫu rộng chỉ làm lượt R chạy thừa đôi khi, không hỏi thừa.
+          case "$LA" in [\<\>]* | [0-9\*][\<\>]* | [0-9]*[\<\>]*) rdir=1 ;; esac
         fi
         # Lượt từ ghép: từ quá PATH_MAX (4096) thì không đọc (trước mọi phép cắt chuỗi, bậc hai theo độ dài) mà hỏi: cd -L
         # rút `..` theo chữ trước khi chdir nên bash vẫn tới được (`cd "a b"/../`×700 rồi `main\ repo`, 4.3 (2)).
@@ -1392,7 +1393,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
-      # Lượt R chỉ đọc cd; vòng -C đã chạy ở các lượt trên.
+      # Lượt R chỉ đọc cd, không chạy vòng -C: -C tương đối sau cd có redirect (`cd 2>/dev/null D && git -C repo push`)
+      # vẫn chỉ được ghép với thư mục mà các lượt trên đọc ra (lỗ có sẵn ở main, như `cd D 2>x`).
       [ -n "$rp" ] && continue
       # Dạng che không giúp vòng -C (GDRE nhận -C sau mọi khoảng trắng, `echo "x\" -C q"` vẫn nuốt), mà tiêu chung GC_MAX:
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
