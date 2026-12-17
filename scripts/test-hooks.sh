@@ -1206,6 +1206,9 @@ EOF
   expect_guard ask "cd 2>/dev/null '$tmp' && git -C 'main repo' push"
   expect_guard ask "cd >\"a b\" '$tmp' && git -C 'main repo' push"
   expect_guard allow "cd 2>/dev/null '$tmp' && git -C work push" "$work"
+  # Riêng vòng -C của lượt R: lượt Q bị chuỗi nuốt cd thật (như ca `echo 'cd 2>"'` ở trên). Và qua ARG_PS (PowerShell).
+  expect_guard ask "echo 'cd 2>\"'; cd 2>/dev/null '$tmp' && git -C 'main repo' push; echo \"a b\""
+  TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$tmp'; git -C 'main repo' push"
   expect_guard allow "cd >\"a b\" '$work' && git push" "$tmp"
   # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
   TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
