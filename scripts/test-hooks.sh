@@ -1202,6 +1202,10 @@ EOF
   expect_guard ask "cd >/tmp/\"a b\" '$on_main' && git push"
   expect_guard ask "cd {fd}>/dev/null '$on_main' && git push"
   TOOL=PowerShell expect_guard ask "Set-Location 2>\"err.txt\" '$on_main'; git push"
+  # -C tương đối sau cd có redirect: lượt R, Q cũng chạy vòng -C với thư mục chúng đọc ra (chỉ thêm thư mục).
+  expect_guard ask "cd 2>/dev/null '$tmp' && git -C 'main repo' push"
+  expect_guard ask "cd >\"a b\" '$tmp' && git -C 'main repo' push"
+  expect_guard allow "cd 2>/dev/null '$tmp' && git -C work push" "$work"
   expect_guard allow "cd >\"a b\" '$work' && git push" "$tmp"
   # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
   TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
