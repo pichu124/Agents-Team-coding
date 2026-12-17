@@ -1279,14 +1279,12 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # lượt, đích đọc theo nháy thì nháy đóng của chuỗi ngay sau đích (`-m "x (cd >/dev/null)" && cd M && … "y z"`) từng nối
     # tới nháy mở của chuỗi sau và một lần khớp nuốt cả `cd M` ở mọi lượt (reviewer). Đích trong nháy có dấu cách
     # (`cd >"a b" M`) vì vậy chưa đọc được.
-    # Dính liền tên lệnh (`cd>/dev/null M`) thì không có số đứng trước (`cd2>x` là lệnh khác), và đích không chứa dấu tách
-    # của CDA: nhánh này không cần khoảng trắng, đích đi qua dấu tách thì mỗi cd trong `cd>"'`×N là một lần thử chạy tới
-    # cuối dòng (bậc hai, long-cdredir).
+    # Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*` hay `<>`: token như vậy cũng là một đối số hợp lệ ở mọi
+    # lượt, nên lần thử nào cũng có điểm khớp và grep đi tuyến tính. Redirect dính liền tên lệnh (`cd>x M`) và `&>`
+    # không có điểm khớp giữa chuỗi: lần thử từ mỗi dấu tách của CDA (nháy, `&`, `|` trong cả toán tử) chạy tới cuối dòng,
+    # bậc hai (`cd>&`×7900, `'cd &>`×5400: 2 giây trên Linux, long-cdredir*; reviewer PR #173). Hai dạng đó chưa đọc.
     CDRT="${S}*[^[:space:];&|]+"
-    # `&>` cách tên lệnh cũng vậy: không cách đọc đối số nào bắt đầu bằng `&`, nên lần thử không khớp được sớm mà chạy qua
-    # mọi ` &>'cd` tới cuối dòng (long-cdredira, reviewer).
-    CDRN="[^[:space:];&|\"'(\`{\$]+"
-    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}|&[<>]+[&|]?${S}*${CDRN})|[<>]+[&|]?${CDRN})*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
