@@ -1109,19 +1109,27 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # CDCUT cắt phần trước cd của mỗi kết quả grep, tuyến tính: last_arg chạy regex ($re)$ bậc hai theo độ dài từ không có
   # dấu cách, nên phép gán dài trước cd (x=<190 KB> cd M) từng quá timeout (reviewer 4.10). Kết quả bắt đầu bằng N khi cd
   # chỉ khớp nhờ tiền tố mới (phép gán, time, !, while, until, elif, eval), O khi không.
-  CDCUT='{ s = $0; n = length(s); p = 1; nw = 0
+  # Redirect trong tiền tố (chỉ lượt R, Q khớp được, CDA_R): bỏ qua như phép gán, kể cả đích tách bằng khoảng trắng.
+  CDCUT='{ s = $0; n = length(s); p = 1; nw = 0; rt = 0
     while (p <= n) {
       c = substr(s, p, 1)
       if (index(";&|(`\"\047{$ \t", c)) { p++; continue }
       q = p
       while (q <= n && (c = substr(s, q, 1)) != " " && c != "\t") q++
       t = tolower(substr(s, p, q - p))
+      if (rt) { rt = 0; p = q; continue }
+      if (t ~ /^[0-9]*[<>]+[&|]?$/) { nw = 1; rt = 1; p = q; continue }
+      if (t ~ /^[0-9]*[<>]/) { nw = 1; p = q; continue }
       if (t ~ /^(then|do|else|if|builtin|command|exec)$/) { p = q; continue }
       if (t ~ /^(elif|while|until|time|eval|!)$/ || t ~ /^[a-z_][a-z0-9_]*=/) { nw = 1; p = q; continue }
       break
     }
     print (nw ? "N" : "O") substr(s, p) }'
   CDA='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|elif|if|while|until|time|eval|builtin|command|exec|!)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*'
+  # Lượt R, Q: tiền tố còn nhận redirect (`>/dev/null cd M`, `2> err cd M`), như phép gán (dạng N: chỉ thêm thư mục).
+  # Đích không rỗng, không chứa dấu tách của CDA: lần thử từ mỗi dấu tách dừng ở dấu tách kế tiếp (không bậc hai), và
+  # `> cd M` (chạy M, ghi ra tệp cd) không đọc thành cd.
+  CDA_R='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|elif|if|while|until|time|eval|builtin|command|exec|!)[[:space:]])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*|[0-9]*[<>]+[&|]?[[:space:]]*[^[:space:];&|"'"'"'(`{$]+)[[:space:]]+)*'
   # Thư mục gom vào mảng: nối chuỗi chép lại cả chuỗi mỗi lần, bậc hai theo số cd (4.3). Mảng không rỗng (bash < 4.4
   # với set -u báo lỗi khi mở rộng mảng rỗng).
   dl=("$base")
@@ -1271,6 +1279,19 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # cũ vẫn thấy (`echo "cd >x "; cd M; …; echo "ok"`, `X="cd >x " cd M`, đích có `$(…)` bị cắt đôi: sáu lần reviewer).
   # Chỉ chạy khi một lượt trên lấy phải token redirect làm thư mục (rdir): lệnh thường không tốn thêm fork.
   rdir=""
+  # Redirect đứng trước tên lệnh cd (`>/dev/null cd M`): các lượt trên không khớp cd này nên không bật rdir. Lệnh không quá
+  # 4096 ký tự có `<>` rồi khoảng trắng rồi tên lệnh cd thì lượt R, Q chạy (case, không fork; rộng hơn cần cũng chỉ tốn
+  # thêm lượt). Lệnh dài hơn: chưa đọc (case trên chuỗi dài chậm ở bash 3.2 UTF-8).
+  rpre=""
+  if [ "${#cmd}" -le 4096 ]; then
+    shopt -s nocasematch
+    case "$cmd" in
+      *[\<\>]*[[:space:]]cd[[:space:]]* | *[\<\>]*[[:space:]]chdir[[:space:]]* | *[\<\>]*[[:space:]]pushd[[:space:]]* | \
+        *[\<\>]*[[:space:]]sl[[:space:]]* | *[\<\>]*[[:space:]]set-location[[:space:]]* | \
+        *[\<\>]*[[:space:]]push-location[[:space:]]*) rpre=1 ;;
+    esac
+    shopt -u nocasematch
+  fi
   # Lượt Q, cũng chỉ khi có rdir: như R mà đích được có đoạn trong nháy (`>"a b"`, `2>'x'`) và fd có tên (`{fd}>`). Lượt
   # RIÊNG, không thay R: với cd có redirect R là cách đọc duy nhất thấy thư mục, nháy đích nối nhầm sang chuỗi sau
   # (`echo "cd >"; cd 2>/dev/null M; …; echo "a b"`) thì nuốt cd thật mà R vẫn đọc (reviewer).
@@ -1279,7 +1300,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     [ -n "$reason$unknown" ] && break
     rp=""
     if [ "$a" = R ] || [ "$a" = Q ]; then
-      [ -n "$rdir" ] || continue
+      [ -n "$rdir$rpre" ] || continue
       rp="$a"
       a="$ARG_BS"
       [ "$tool" = PowerShell ] && a="$ARG_PS"
@@ -1304,6 +1325,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       CDRT="${S}*(\"[^\"]*\"|'[^']*'|[-A-Za-z0-9_./~+@%:,=<>])+"
       CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|(\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9*]*)[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     fi
+    CDAX="$CDA"
+    [ -n "$rp" ] && CDAX="$CDA_R"
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
@@ -1329,7 +1352,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       # Locale theo flc (ở trên): tiền tố gán biến của CDA (`x= `×66000) bậc hai ở locale UTF-8. Dạng có khoảng trắng Unicode
       # hay ſ, ı giữ locale gốc: dạng đổi sang ASCII (un) đổi cả chữ trong tên thư mục (en dash, nháy cong), nên dạng gốc vẫn
       # phải khớp `Set-Location<U+3000>'proj–x'` hay `ſl 'proj–x'` (reviewer PR #74).
-      for m in $(cd_scan "$f" "${flc[$fx]}" "${CDA}${CDRE}"); do
+      for m in $(cd_scan "$f" "${flc[$fx]}" "${CDAX}${CDRE}"); do
         [ "$m" = '?' ] && ask_exit "${reason:-không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)}"
         # Mỗi cd tốn một lượt thông dịch bash (không fork), Git Bash chậm gấp đôi Linux: 1500 cd từng mất ~7 giây trên runner
         # Windows, 6000 quá timeout trên Linux (4.3). Quá CD_MAX cd thì thôi đọc và hỏi: lệnh thật ít khi cd nhiều như vậy.
