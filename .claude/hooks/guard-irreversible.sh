@@ -1264,29 +1264,38 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     fi
     flc+=("$GL")
   done
-  for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE"; do
+  # Lượt R (redirect đứng trước thư mục, reviewer PR #173): `cd >/dev/null M`, `cd 2> err M`. Các lượt trên đọc như cũ,
+  # lấy token redirect làm thư mục (không có thật, bỏ) nên M không được đọc. Lượt R là lượt RIÊNG, chỉ thêm thư mục, không
+  # thay cách đọc cũ (xem ARG_BSQ): đọc redirect như option thì đối số đọc theo nháy sau nó nuốt được cd thật mà cách đọc
+  # cũ vẫn thấy (`echo "cd >x "; cd M; …; echo "ok"`, `X="cd >x " cd M`, đích có `$(…)` bị cắt đôi: sáu lần reviewer).
+  # Chỉ chạy khi một lượt trên lấy phải token redirect làm thư mục (rdir): lệnh thường không tốn thêm fork.
+  rdir=""
+  for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE" R; do
     # Đã hỏi chắc (thư mục của phiên ở nhánh chính, hay thư mục chưa biết): khỏi duyệt cd.
     [ -n "$reason$unknown" ] && break
+    rp=""
+    if [ "$a" = R ]; then
+      [ -n "$rdir" ] || continue
+      rp=1
+      a="$ARG_BS"
+      [ "$tool" = PowerShell ] && a="$ARG_PS"
+    fi
     um="bash"
     q=""
     [ "$a" = "$ARG_PS" ] && um="ps"
     [ "$a" = "$ARG_BSQ" ] && q=1
     [ "$a" = "$ARG_PSQ" ] && um="ps" && q=1
     [ "$a" = "$ARG_BSQE" ] && q=e
-    # Redirect đứng trước thư mục (`cd >/dev/null M`, `cd 2> err M`) đọc như option: từng bị lấy làm thư mục (không có
-    # thật, bỏ) và thư mục thật phía sau không được đọc (reviewer PR #173). Toán tử: `2>&`, `>|`, PowerShell `*>`; đích
-    # cách toán tử bằng khoảng trắng cũng là đích. Đích chỉ gồm ký tự thường (chữ, số, `-_./~+@%:,=`, và `<>` của redirect
-    # dính liền `</dev/null>/dev/null`): đích đọc theo nháy
-    # thì nháy đóng của chuỗi ngay sau đích (`-m "x (cd >/dev/null)" && cd M && … "y z"`) từng nối tới nháy mở của chuỗi
-    # sau và nuốt cả `cd M` ở mọi lượt; đích có mở rộng chứa khoảng trắng (`2>/tmp/x-$(date +%s)`, backtick, `${X:-a b}`)
-    # từng bị cắt đôi, phần còn lại đọc thành thư mục (reviewer). Đích khác (nháy, `$`, backtick, `\`) thì nhánh này không
-    # khớp và đọc như main: token redirect là thư mục, có `$` thì chưa biết (hỏi). `cd >"a b" M` vì vậy chưa đọc được.
-    # Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*` hay `<>`: token như vậy cũng là một đối số hợp lệ ở mọi
-    # lượt, nên lần thử nào cũng có điểm khớp và grep đi tuyến tính. Redirect dính liền tên lệnh (`cd>x M`) và `&>`
-    # không có điểm khớp giữa chuỗi: lần thử từ mỗi dấu tách của CDA (nháy, `&`, `|` trong cả toán tử) chạy tới cuối dòng,
-    # bậc hai (`cd>&`×7900, `'cd &>`×5400: 2 giây trên Linux, long-cdredir*; reviewer PR #173). Hai dạng đó chưa đọc.
-    CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
-    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    # Lượt R: redirect trong nhóm option. Toán tử `2>&`, `>|`, PowerShell `*>`; đích cách toán tử bằng khoảng trắng cũng
+    # là đích. Đích chỉ gồm ký tự thường (chữ, số, `-_./~+@%:,=<>`): đích có nháy, `$`, backtick, `\` thì nhánh này không
+    # khớp. Chỉ redirect cách tên lệnh hay option và mở đầu bằng số, `*` hay `<>`: token như vậy cũng là một đối số hợp lệ,
+    # nên lần thử nào cũng có điểm khớp và grep đi tuyến tính; redirect dính liền tên lệnh (`cd>x M`) hay `&>` thì không
+    # (`cd>&`×7900: bậc hai, long-cdredir*), chưa đọc.
+    if [ -n "$rp" ]; then
+      CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
+      CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
+    fi
     # Thư mục git chạy trong đó mà không cần cd.
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
@@ -1332,34 +1341,16 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         case "$m" in N*) nw=1 ;; esac
         m="${m#?}"
         [ -n "$m" ] || continue
-        # Redirect trong nhóm option của CDRE: đoạn khớp có thể chứa một từ dài không phải đối số cuối, last_arg (regex
-        # `($re)$` của bash, không ngắt được) bậc hai theo từ đó: `cd >/tmp/<150 KB> x` từng mất 60 giây (long-cdredire,
-        # reviewer PR #173). Đoạn dài có `<>` thì hỏi; một lần grep, chỉ khi đoạn quá 4096 ký tự.
-        if [ "${#m}" -gt 4096 ] && LC_ALL=C text_grep "$m" -q -- '[<>]'; then
+        # Lượt R: đoạn khớp có thể chứa một từ dài không phải đối số cuối, last_arg (regex `($re)$` của bash, không ngắt
+        # được) bậc hai theo từ đó: `cd >/tmp/<150 KB> x` từng mất 60 giây (long-cdredire). Đoạn dài có `<>` thì hỏi.
+        if [ -n "$rp" ] && [ "${#m}" -gt 4096 ] && LC_ALL=C text_grep "$m" -q -- '[<>]'; then
           reason="cd có redirect trong đoạn lệnh quá dài: không đọc kịp thư mục"
           break 2
         fi
         last_arg "$m" "$a"
-        # Redirect rồi đối số đọc theo nháy có `;&|`: nháy đóng của một chuỗi (`echo "cd >x "; cd M; git push; echo "ok"`)
-        # nối tới nháy mở của chuỗi sau, nuốt cd thật; main dừng đoạn khớp ở redirect nên vẫn đọc cd M (reviewer PR #173).
-        # Cả `(` và `{` (biểu thức nhóm PowerShell `"cd >x " (Set-Location M)` chạy trong phạm vi hiện tại), và khoảng trắng:
-        # vị trí lệnh có sẵn trước chuỗi (`X="cd >x " cd M`, `2>"…" cd M`) thì cd thật đứng ngay sau nháy đóng, không có dấu
-        # tách nào. cd bị nuốt nào cũng cần khoảng trắng sau tên lệnh (CDRE), nên khoảng trắng trong đối số cuối phủ mọi dạng
-        # nuốt (reviewer). Hỏi thừa: `cd >/dev/null "thư mục có dấu cách"`, `Set-Location 2>$null "…(x86)…"` (hiếm).
-        # m có `<>` thì không quá 4096 ký tự (khối trên), nên chỉ xét m
-        # ngắn: case trên chuỗi dài chậm ở bash 3.2 UTF-8. Phần trước đối số cuối cắt theo độ dài (LA là đuôi của m), không
-        # dùng ${m%"$LA"} (so mẫu ở mọi vị trí).
-        if [ "${#m}" -le 4096 ] && [ "${#LA}" -lt "${#m}" ]; then
-          case "$LA" in
-            *[\;\&\|\(\{[:space:]]*)
-              case "${m:0:$((${#m} - ${#LA}))}" in
-                *[\<\>]*)
-                  reason="cd có redirect rồi đối số có khoảng trắng hay dấu tách lệnh: không đọc chắc thư mục"
-                  break 2
-                  ;;
-              esac
-              ;;
-          esac
+        # Token redirect bị lấy làm thư mục: lượt R đọc lại cd này.
+        if [ -z "$rp" ]; then
+          case "$LA" in [\<\>]* | [0-9\*][\<\>]* | [0-9][0-9][\<\>]*) rdir=1 ;; esac
         fi
         # Lượt từ ghép: từ quá PATH_MAX (4096) thì không đọc (trước mọi phép cắt chuỗi, bậc hai theo độ dài) mà hỏi: cd -L
         # rút `..` theo chữ trước khi chdir nên bash vẫn tới được (`cd "a b"/../`×700 rồi `main\ repo`, 4.3 (2)).
@@ -1401,6 +1392,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         cl+=("$cur")
       done
       dl+=("${cl[@]}")
+      # Lượt R chỉ đọc cd; vòng -C đã chạy ở các lượt trên.
+      [ -n "$rp" ] && continue
       # Dạng che không giúp vòng -C (GDRE nhận -C sau mọi khoảng trắng, `echo "x\" -C q"` vẫn nuốt), mà tiêu chung GC_MAX:
       # `git -C . status; `×1800 sau `echo "\""` từng hỏi thừa sau 9,4 giây (reviewer PR #76 lần 5). Bỏ qua.
       [ "$fx" -ge "$nf" ] && continue
