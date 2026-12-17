@@ -1204,6 +1204,9 @@ EOF
   # (đoạn khớp dừng ở redirect), nên có redirect mà đối số cuối chứa `;&|` thì hỏi (reviewer PR #173).
   expect_guard ask "echo \"cd >x \"; cd '$on_main'; git push; echo \"ok\""
   expect_guard ask "echo 'cd >/dev/null 2>&1 '; cd '$on_main'; git push; echo 'y'"
+  # PowerShell: biểu thức nhóm `( … )` chạy trong phạm vi hiện tại, Set-Location trong đó đổi thư mục thật (reviewer).
+  TOOL=PowerShell expect_guard ask "Write-Output \"cd >x \" (Set-Location \"$on_main\"); git push"
+  TOOL=PowerShell expect_guard ask "Write-Output 'cd >x ' (Set-Location '$on_main'); git push"
   # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
   expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
   expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
