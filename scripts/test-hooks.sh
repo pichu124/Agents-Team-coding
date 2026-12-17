@@ -1207,6 +1207,13 @@ EOF
   # PowerShell: biểu thức nhóm `( … )` chạy trong phạm vi hiện tại, Set-Location trong đó đổi thư mục thật (reviewer).
   TOOL=PowerShell expect_guard ask "Write-Output \"cd >x \" (Set-Location \"$on_main\"); git push"
   TOOL=PowerShell expect_guard ask "Write-Output 'cd >x ' (Set-Location '$on_main'); git push"
+  # Vị trí lệnh có sẵn trước chuỗi (phép gán, redirect đứng trước, builtin): cd thật đứng ngay sau nháy đóng, không có
+  # dấu tách nào bị nuốt (reviewer). cd bị nuốt luôn cần khoảng trắng sau tên lệnh: có redirect rồi đối số cuối có khoảng
+  # trắng thì hỏi (hỏi thừa: `cd >/dev/null "thư mục có dấu cách"`, hiếm).
+  expect_guard ask "X=\"cd >x \" cd \"$on_main\" && git push"
+  expect_guard ask "X='cd >x ' cd '$on_main' && git push"
+  expect_guard ask "2>\"cd >x \" cd \"$on_main\" && git push"
+  expect_guard ask "X=\"cd >x \" builtin cd \"$on_main\" && git push"
   # Redirect sau thư mục, hay thư mục ở nhánh khác: không hỏi.
   expect_guard allow "cd >/dev/null '$work' && git push" "$tmp"
   expect_guard allow "cd '$work' >/dev/null && git push" "$tmp"
