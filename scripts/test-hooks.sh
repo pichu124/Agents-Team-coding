@@ -1220,6 +1220,17 @@ EOF
   # Lượt R, Q giữ tiền tố CDA như main; redirect trong tiền tố đọc ở lượt riêng P: đổi tiền tố của R thì lần khớp giả
   # sớm hơn (`">x cd "`) có đối số trong nháy nuốt cd có redirect thật mà R của main vẫn đọc (reviewer).
   expect_guard ask "echo \">x cd \"; cd 2>/dev/null '$on_main' && git push; echo \"y\""
+  # Lượt D (cd có redirect trước tên lệnh, như P): đích có `$` (không có `(`, `{`, nháy), cd đổi chỗ đứng cho cd sau và
+  # cho -C tương đối (lượt riêng, chỉ thêm thư mục; P và các lượt cũ giữ nguyên).
+  expect_guard ask "2>\$LOG cd '$on_main' && git push"
+  expect_guard ask ">/dev/null cd '$tmp' && cd 'main repo' && git push"
+  expect_guard ask ">/dev/null cd '$tmp' && git -C 'main repo' push"
+  expect_guard allow ">/dev/null cd '$tmp' && cd work && git push"
+  # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
+  # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
+  expect_guard ask "(>/dev/null cd work && make); >/dev/null cd 'main repo' && git push" "$tmp"
+  expect_guard ask "echo \"x; >/dev/null cd work now\"; >/dev/null cd 'main repo' && git push" "$tmp"
+  expect_guard ask "echo \">\$x cd \"; >/dev/null cd '$on_main' && git push; echo \"y\""
   expect_guard allow "cd >\"a b\" '$work' && git push" "$tmp"
   # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
   TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
