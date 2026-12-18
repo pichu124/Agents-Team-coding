@@ -1245,6 +1245,14 @@ EOF
   expect_guard ask "cd>/dev/null '$tmp' && git -C 'main repo' push"
   expect_guard allow "cd>/dev/null '$work' && git push"
   expect_guard allow "cd &>/dev/null '$tmp' && cd work && git push"
+  # Đích dính liền có biến, option nhiều chữ dính redirect (reviewer).
+  expect_guard ask "cd>\$LOG '$on_main' && git push"
+  expect_guard ask "cd>\${LOG} '$on_main' && git push"
+  expect_guard ask "cd &>\$LOG '$on_main' && git push"
+  TOOL=PowerShell expect_guard ask "Set-Location -PassThru>x '$on_main'; git push"
+  # Sát trần 4096 ký tự (đo trên lệnh đã nở, 320 lần ở đây): `cd>&` lặp (mẫu của A bậc hai trên nó) rồi cd chỉ A đọc,
+  # vẫn phải đọc kịp và hỏi.
+  expect_guard ask "$(printf 'cd>&%.0s' $(seq 1 320)) .; cd>/dev/null '$on_main' && git push"
   # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
   # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
   expect_guard ask "(>/dev/null cd work && make); >/dev/null cd 'main repo' && git push" "$tmp"
@@ -1260,8 +1268,8 @@ EOF
   expect_guard ask "git commit -m \"chore: quiet (cd >/dev/null)\" && cd '$on_main' && git push && echo \"pushed to main\""
   expect_guard ask "bash -c 'cd >/dev/null' && cd '$on_main' && git push && echo 'all done'"
   expect_guard ask "git commit -m \"x (cd>/dev/null)\" && cd '$on_main' && git push && echo \"pushed to main\""
-  # Chưa đọc (bỏ ở reviewer PR #173 vì chạy bậc hai trên chuỗi lặp, long-cdredirb..d): `cd &>x M`, redirect dính liền
-  # tên lệnh hay option (`cd>x M`, `cd -P>x M`).
+  # `cd &>x M`, redirect dính liền tên lệnh hay option (`cd>x M`, `cd -P>x M`) không đọc ở R (bậc hai trên chuỗi lặp,
+  # reviewer PR #173, long-cdredirb..d): lượt riêng A đọc, chỉ với lệnh không quá 4096 ký tự.
   # Không thu hẹp so với main (reviewer PR #173): đọc redirect như option ở mọi lượt thì đối số đọc theo nháy sau nó nuốt
   # được cd thật mà cách đọc cũ vẫn thấy. Redirect vì vậy đọc trong lượt riêng R, các lượt cũ giữ nguyên; các ca dưới
   # (chuỗi có khoảng trắng trước nháy đóng, nhóm PowerShell, phép gán tiền tố, đích có mở rộng, neo nháy) main đều hỏi.
