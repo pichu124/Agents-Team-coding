@@ -1379,8 +1379,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
       CDRE="${CDS}((${S}+(--|-p|-l|-e|-@|-passthru|[0-9*]*[<>]+[&|]?${CDRT}))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     elif [ "$rp" = A ]; then
-      # Redirect cách hay dính liền (`${S}*`) tên lệnh hay option, toán tử có thể mở đầu bằng `&` (`&>`, `&>>`).
-      CDRT="${S}*[-A-Za-z0-9_./~+@%:,=<>]+"
+      # Redirect cách hay dính liền (`${S}*`) tên lệnh hay option, toán tử có thể mở đầu bằng `&` (`&>`, `&>>`). Đích được
+      # có `$` và `${tên}` (`cd>$LOG M`, `cd>${LOG} M`; reviewer): `$(` dừng ở `(`, không cắt đôi đích.
+      CDRT="${S}*([-A-Za-z0-9_./~+@%:,=<>\$]|\\\$\{[A-Za-z_][A-Za-z0-9_]*\})+"
       CDRE="${CDS}((${S}*(&|[0-9*]*)[<>]+[&|]?${CDRT}|${S}+(--|-p|-l|-e|-@|-passthru))*)(${S}+-(literal)?path(:|${S}+)|${S}+)${a}"
     elif [ "$rp" = Q ]; then
       # Luồng trong nháy dừng ở nháy cùng loại kế tiếp (các khoảng rời nhau), token `{` cũng là đối số hợp lệ: tuyến tính.
