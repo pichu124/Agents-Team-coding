@@ -1233,6 +1233,18 @@ EOF
   expect_guard ask ">/dev/null cd '$tmp' && cd 'main repo' && git push"
   expect_guard ask ">/dev/null cd '$tmp' && git -C 'main repo' push"
   expect_guard allow ">/dev/null cd '$tmp' && cd work && git push"
+  # Redirect dính liền tên lệnh hay option (`cd>x M`, `cd -P>x M`), `&>`, đích `${LOG}` trước tên lệnh: lượt riêng A.
+  expect_guard ask "cd>/dev/null '$on_main' && git push"
+  expect_guard ask "cd &>/dev/null '$on_main' && git push"
+  expect_guard ask "cd&>/dev/null '$on_main' && git push"
+  expect_guard ask "cd -P>/dev/null '$on_main' && git push"
+  expect_guard ask "pushd>/dev/null '$on_main' && git push"
+  TOOL=PowerShell expect_guard ask "Set-Location>x '$on_main'; git push"
+  expect_guard ask "2>\${LOG} cd '$on_main' && git push"
+  expect_guard ask "cd>/dev/null '$tmp' && cd 'main repo' && git push"
+  expect_guard ask "cd>/dev/null '$tmp' && git -C 'main repo' push"
+  expect_guard allow "cd>/dev/null '$work' && git push"
+  expect_guard allow "cd &>/dev/null '$tmp' && cd work && git push"
   # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
   # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
   expect_guard ask "(>/dev/null cd work && make); >/dev/null cd 'main repo' && git push" "$tmp"
