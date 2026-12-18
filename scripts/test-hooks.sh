@@ -1244,7 +1244,10 @@ EOF
   expect_guard ask "cd>/dev/null '$tmp' && cd 'main repo' && git push"
   expect_guard ask "cd>/dev/null '$tmp' && git -C 'main repo' push"
   expect_guard allow "cd>/dev/null '$work' && git push"
-  expect_guard allow "cd &>/dev/null '$tmp' && cd work && git push"
+  # HOME: `cd &` cũng là cd trần (cdbare đọc thêm $HOME), HOME thật có thể là repo ở nhánh chính (reviewer).
+  HOME="$tmp" expect_guard allow "cd &>/dev/null '$tmp' && cd work && git push"
+  # Redirect trước tên lệnh cộng redirect dính liền, không có `$` (reviewer).
+  expect_guard ask "2>/dev/null cd>/dev/null '$on_main' && git push"
   # Đích dính liền có biến, option nhiều chữ dính redirect (reviewer).
   expect_guard ask "cd>\$LOG '$on_main' && git push"
   expect_guard ask "cd>\${LOG} '$on_main' && git push"
@@ -1259,6 +1262,10 @@ EOF
   # Ca cho qua đối xứng: A chậm quá ngân sách thì guard hỏi và ca này đỏ.
   HOME="$tmp" expect_guard ask "$(printf 'cd>&%.0s' $(seq 1 325)) .; cd>/dev/null 'main repo' && git push" "$tmp"
   HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 325)) .; cd>/dev/null 'work' && git push" "$tmp"
+  # Ca xấu nhất thật: không nháy nên lệnh không nở, một dạng dài sát 4096 (A), và có `$` (A chạy, rồi A2) ở ~2048 (lệnh
+  # nở gấp đôi). Chậm quá ngân sách thì guard hỏi và ca đỏ (reviewer).
+  HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 1010)) .; cd>/dev/null work && git push" "$tmp"
+  HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 505)) .; cd>\$X work && git push" "$tmp"
   # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
   # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
   expect_guard ask "(>/dev/null cd work && make); >/dev/null cd 'main repo' && git push" "$tmp"
