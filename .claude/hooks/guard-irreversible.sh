@@ -1311,7 +1311,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   fi
   # Redirect dính liền tên lệnh hay option (`cd>x M`, `cd -P>x M`, `Set-Location>x M`) hay `&>` (`cd &>x M`): các lượt
   # trên không khớp. Lệnh không quá 4096 ký tự có `<>` và có dạng như vậy thì lượt A, A2 chạy (case, không fork, mỗi mẫu một
-  # `*` đầu như rpre; rộng hơn cần chỉ tốn thêm lượt).
+  # `*` đầu như rpre; rộng hơn cần chỉ tốn thêm lượt). Option nhiều chữ: chỉ những tên trong nhóm option của CDRE
+  # (`-PassThru>x`, `-->x`); mẫu `-[[:alpha:]]*[<>&]` có hai `*`, bậc hai trên bash 3.2.
   ratt=""
   if [ -z "$reason" ] && [ "${#cmd}" -le 4096 ]; then
     case "$cmd" in
@@ -1319,7 +1320,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         shopt -s nocasematch
         case "$cmd" in
           *cd[\<\>\&]* | *chdir[\<\>\&]* | *pushd[\<\>\&]* | *sl[\<\>\&]* | *location[\<\>\&]* | \
-            *[[:space:]]\&[\<\>]* | *[[:space:]]-[[:alpha:]@][\<\>\&]*) ratt=1 ;;
+            *[[:space:]]\&[\<\>]* | *[[:space:]]-[[:alpha:]@][\<\>\&]* | *passthru[\<\>\&]* | *--[\<\>\&]*) ratt=1 ;;
         esac
         shopt -u nocasematch
         ;;
@@ -1345,7 +1346,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # `&>` (`cd>x M`, `cd -P>x M`, `cd &>x M`); mọi cd khớp đổi chỗ đứng, chạy vòng -C. Lượt RIÊNG, R, P, D giữ mẫu cũ:
   # lần khớp giả mới có thể nuốt cd thật mà các lượt đó đọc. Lệnh không quá 4096 ký tự: mẫu này bậc hai với `cd>&` lặp
   # lại (long-cdredir*), trần giữ nó trong ngân sách.
-  # Lượt A2 (chỉ khi có rpre hay ratt và lệnh có `$`): như A với tiền tố CDA_A (redirect trước tên lệnh, đích có `$`,
+  # Lượt A2 (chỉ khi có ratt, hay có rpre và lệnh có `$`): như A với tiền tố CDA_A (redirect trước tên lệnh, đích có `$`,
   # `${tên}`) và đích redirect sau tên lệnh có `$`, `${tên}` (`2>${LOG} cd M`, `cd>$LOG M`). Lượt RIÊNG, A giữ tiền tố
   # CDA và đích không có `$`: lần khớp giả sớm hơn (`echo "cd>$LOG "; cd>/dev/null M`, `echo ">${x} cd "; cd>x M`) có
   # đối số trong nháy nuốt cd thật mà A đọc (reviewer).
@@ -1360,7 +1361,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         [ -n "$ratt" ] || continue
       elif [ "$a" = A2 ]; then
         [ -n "$rpre$ratt" ] || continue
-        case "$cmd" in *\$*) ;; *) continue ;; esac
+        # Không có `$`: A2 chỉ còn đọc thêm redirect trước tên lệnh cộng redirect dính liền (`2>x cd>y M`: rpre không bật vì
+        # sau cd không có khoảng trắng), cần ratt.
+        case "$cmd" in *\$*) ;; *) [ -n "$ratt" ] || continue ;; esac
       elif [ "$a" = W ]; then
         [ -n "$hadn" ] || continue
       else
