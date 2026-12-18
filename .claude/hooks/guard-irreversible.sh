@@ -1313,8 +1313,13 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # trên không khớp. Lệnh không quá 4096 ký tự có `<>` và có dạng như vậy thì lượt A, A2 chạy (case, không fork, mỗi mẫu một
   # `*` đầu như rpre; rộng hơn cần chỉ tốn thêm lượt). Option nhiều chữ: chỉ những tên trong nhóm option của CDRE
   # (`-PassThru>x`, `-->x`); mẫu `-[[:alpha:]]*[<>&]` có hai `*`, bậc hai trên bash 3.2.
+  # Lượt A, A2 grep trên các dạng (forms, đủ mọi dòng), không trên cmd đã bỏ dòng trùng: 8 dòng giống nhau mỗi dòng ~4 KB
+  # qua được trần trên cmd mà mẫu bậc hai chạy trên 32 KB (2,4 giây trên Linux, long-cdattdup; reviewer). Trần thêm trên
+  # tổng độ dài các dạng.
+  rlen=0
+  for f in "${forms[@]}"; do rlen=$((rlen + ${#f})); done
   ratt=""
-  if [ -z "$reason" ] && [ "${#cmd}" -le 4096 ]; then
+  if [ -z "$reason" ] && [ "${#cmd}" -le 4096 ] && [ "$rlen" -le 4096 ]; then
     case "$cmd" in
       *[\<\>]*)
         shopt -s nocasematch
@@ -1360,7 +1365,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       elif [ "$a" = A ]; then
         [ -n "$ratt" ] || continue
       elif [ "$a" = A2 ]; then
-        [ -n "$rpre$ratt" ] || continue
+        [ -n "$rpre$ratt" ] && [ "$rlen" -le 4096 ] || continue
         # Không có `$`: A2 chỉ còn đọc thêm redirect trước tên lệnh cộng redirect dính liền (`2>x cd>y M`: rpre không bật vì
         # sau cd không có khoảng trắng), cần ratt.
         case "$cmd" in *\$*) ;; *) [ -n "$ratt" ] || continue ;; esac

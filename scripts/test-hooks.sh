@@ -1254,6 +1254,8 @@ EOF
   expect_guard ask "cd>\${LOG} '$on_main' && git push"
   expect_guard ask "cd &>\$LOG '$on_main' && git push"
   TOOL=PowerShell expect_guard ask "Set-Location -PassThru>x '$on_main'; git push"
+  # Chưa đọc: lần khớp giả có nháy (`echo "cd>x "; cd>/dev/null M … echo "ok"`), cùng loại với lượt thường (`echo "cd ";
+  # cd M …`) và R (`echo "cd >x "; cd 2>/dev/null M …`).
   # Đích có `$` đọc ở lượt riêng A2: lần khớp giả sớm hơn (đích, tiền tố có biến trong chuỗi) không nuốt cd thật mà A
   # đọc (reviewer).
   expect_guard ask "echo \"cd>\$LOG \"; cd>/dev/null '$on_main' && git push && echo \"ok\""
@@ -1506,12 +1508,13 @@ git init -q -b main "$tmp/htmlm"
 } > "$tmp/long-cdhtml.json"
 # 8 dòng giống nhau, mỗi dòng `cd>` lặp ~4 KB rồi push qua -C tới repo ở main: lệnh đã bỏ dòng trùng dưới 4096 nhưng lượt
 # A, A2 (mẫu bậc hai trên `cd>` lặp) grep trên lệnh gốc 32 KB, từng 2,4 giây trên Linux, runner chậm quá timeout (reviewer).
+# Đường tương đối (cwd $work): độ dài không phụ thuộc thư mục tạm.
 {
   printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"' "$work"
   for i in $(seq 8); do
     [ "$i" -gt 1 ] && printf '\\n'
     for _ in $(seq 1320); do printf '%s' 'cd>'; done
-    printf ' .; git -C %s push' "$tmp/htmlm"
+    printf ' .; git -C ../htmlm push'
   done
   printf '","description":"test"}}\n'
 } > "$tmp/long-cdattdup.json"
