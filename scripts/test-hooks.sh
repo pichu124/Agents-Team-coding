@@ -1250,9 +1250,15 @@ EOF
   expect_guard ask "cd>\${LOG} '$on_main' && git push"
   expect_guard ask "cd &>\$LOG '$on_main' && git push"
   TOOL=PowerShell expect_guard ask "Set-Location -PassThru>x '$on_main'; git push"
-  # Sát trần 4096 ký tự (đo trên lệnh đã nở, 320 lần ở đây): `cd>&` lặp (mẫu của A bậc hai trên nó) rồi cd chỉ A đọc,
-  # vẫn phải đọc kịp và hỏi.
-  expect_guard ask "$(printf 'cd>&%.0s' $(seq 1 320)) .; cd>/dev/null '$on_main' && git push"
+  # Đích có `$` đọc ở lượt riêng A2: lần khớp giả sớm hơn (đích, tiền tố có biến trong chuỗi) không nuốt cd thật mà A
+  # đọc (reviewer).
+  expect_guard ask "echo \"cd>\$LOG \"; cd>/dev/null '$on_main' && git push && echo \"ok\""
+  expect_guard ask "echo \">\${x} cd \"; cd>/dev/null '$on_main' && git push; echo \"y\""
+  # Sát trần 4096 ký tự (đo trên lệnh đã nở: dạng bỏ nháy nhân ba lệnh có nháy): `cd>&` lặp (mẫu của A bậc hai trên nó)
+  # rồi cd chỉ A đọc, vẫn phải đọc kịp. Đường tương đối với cwd `$tmp`: độ dài không phụ thuộc thư mục tạm (macOS dài).
+  # Ca cho qua đối xứng: A chậm quá ngân sách thì guard hỏi và ca này đỏ.
+  HOME="$tmp" expect_guard ask "$(printf 'cd>&%.0s' $(seq 1 325)) .; cd>/dev/null 'main repo' && git push" "$tmp"
+  HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 325)) .; cd>/dev/null 'work' && git push" "$tmp"
   # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
   # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
   expect_guard ask "(>/dev/null cd work && make); >/dev/null cd 'main repo' && git push" "$tmp"
