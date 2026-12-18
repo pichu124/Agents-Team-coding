@@ -1220,6 +1220,12 @@ EOF
   # Lượt R, Q giữ tiền tố CDA như main; redirect trong tiền tố đọc ở lượt riêng P: đổi tiền tố của R thì lần khớp giả
   # sớm hơn (`">x cd "`) có đối số trong nháy nuốt cd có redirect thật mà R của main vẫn đọc (reviewer).
   expect_guard ask "echo \">x cd \"; cd 2>/dev/null '$on_main' && git push; echo \"y\""
+  # Lượt P: đích có `$` (không có `(`, `{`), cd có redirect trước tên lệnh đổi chỗ đứng cho cd sau và cho -C tương đối
+  # (lượt riêng, chỉ thêm thư mục; các lượt cũ vẫn coi tiền tố như phép gán).
+  expect_guard ask "2>\$LOG cd '$on_main' && git push"
+  expect_guard ask ">/dev/null cd '$tmp' && cd 'main repo' && git push"
+  expect_guard ask ">/dev/null cd '$tmp' && git -C 'main repo' push"
+  expect_guard allow ">/dev/null cd '$tmp' && cd work && git push"
   expect_guard allow "cd >\"a b\" '$work' && git push" "$tmp"
   # Đích không có `$` (biến làm thư mục chưa biết, hỏi vì lý do khác) để ca khoá được bản sửa.
   TOOL=PowerShell expect_guard ask "Set-Location 2>err.txt '$on_main'; git push"
