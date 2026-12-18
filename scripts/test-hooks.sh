@@ -1233,6 +1233,42 @@ EOF
   expect_guard ask ">/dev/null cd '$tmp' && cd 'main repo' && git push"
   expect_guard ask ">/dev/null cd '$tmp' && git -C 'main repo' push"
   expect_guard allow ">/dev/null cd '$tmp' && cd work && git push"
+  # Redirect dính liền tên lệnh hay option (`cd>x M`, `cd -P>x M`), `&>`, đích `${LOG}` trước tên lệnh: lượt riêng A.
+  expect_guard ask "cd>/dev/null '$on_main' && git push"
+  # HOME: `cd &` cũng là cd trần (cdbare đọc $HOME), HOME thật là repo ở main thì ca xanh mà không cần lượt A (reviewer).
+  HOME="$tmp" expect_guard ask "cd &>/dev/null '$on_main' && git push"
+  HOME="$tmp" expect_guard ask "cd&>/dev/null '$on_main' && git push"
+  expect_guard ask "cd -P>/dev/null '$on_main' && git push"
+  expect_guard ask "pushd>/dev/null '$on_main' && git push"
+  TOOL=PowerShell expect_guard ask "Set-Location>x '$on_main'; git push"
+  expect_guard ask "2>\${LOG} cd '$on_main' && git push"
+  expect_guard ask "cd>/dev/null '$tmp' && cd 'main repo' && git push"
+  expect_guard ask "cd>/dev/null '$tmp' && git -C 'main repo' push"
+  expect_guard allow "cd>/dev/null '$work' && git push"
+  # HOME: `cd &` cũng là cd trần (cdbare đọc thêm $HOME), HOME thật có thể là repo ở nhánh chính (reviewer).
+  HOME="$tmp" expect_guard allow "cd &>/dev/null '$tmp' && cd work && git push"
+  # Redirect trước tên lệnh cộng redirect dính liền, không có `$` (reviewer).
+  expect_guard ask "2>/dev/null cd>/dev/null '$on_main' && git push"
+  # Đích dính liền có biến, option nhiều chữ dính redirect (reviewer).
+  expect_guard ask "cd>\$LOG '$on_main' && git push"
+  expect_guard ask "cd>\${LOG} '$on_main' && git push"
+  expect_guard ask "cd &>\$LOG '$on_main' && git push"
+  TOOL=PowerShell expect_guard ask "Set-Location -PassThru>x '$on_main'; git push"
+  # Chưa đọc: lần khớp giả có nháy (`echo "cd>x "; cd>/dev/null M … echo "ok"`), cùng loại với lượt thường (`echo "cd ";
+  # cd M …`) và R (`echo "cd >x "; cd 2>/dev/null M …`).
+  # Đích có `$` đọc ở lượt riêng A2: lần khớp giả sớm hơn (đích, tiền tố có biến trong chuỗi) không nuốt cd thật mà A
+  # đọc (reviewer).
+  expect_guard ask "echo \"cd>\$LOG \"; cd>/dev/null '$on_main' && git push && echo \"ok\""
+  expect_guard ask "echo \">\${x} cd \"; cd>/dev/null '$on_main' && git push; echo \"y\""
+  # Sát trần 4096 ký tự (đo trên lệnh đã nở: dạng bỏ nháy nhân ba lệnh có nháy): `cd>&` lặp (mẫu của A bậc hai trên nó)
+  # rồi cd chỉ A đọc, vẫn phải đọc kịp. Đường tương đối với cwd `$tmp`: độ dài không phụ thuộc thư mục tạm (macOS dài).
+  # Ca cho qua đối xứng: A chậm quá ngân sách thì guard hỏi và ca này đỏ.
+  HOME="$tmp" expect_guard ask "$(printf 'cd>&%.0s' $(seq 1 325)) .; cd>/dev/null 'main repo' && git push" "$tmp"
+  HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 325)) .; cd>/dev/null 'work' && git push" "$tmp"
+  # Ca xấu nhất thật: không nháy nên lệnh không nở, một dạng dài sát 4096 (`cd>` lặp, nặng nhất cho A và A2), và có `$`
+  # ở ~2048 (lệnh nở gấp đôi). Chậm quá ngân sách thì guard hỏi và ca đỏ (reviewer).
+  HOME="$tmp" expect_guard allow "$(printf 'cd>%.0s' $(seq 1 1350)) .; cd>/dev/null work && git push" "$tmp"
+  HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 495)) .; cd>\$X work && git push" "$tmp"
   # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
   # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
   expect_guard ask "(>/dev/null cd work && make); >/dev/null cd 'main repo' && git push" "$tmp"
@@ -1248,8 +1284,8 @@ EOF
   expect_guard ask "git commit -m \"chore: quiet (cd >/dev/null)\" && cd '$on_main' && git push && echo \"pushed to main\""
   expect_guard ask "bash -c 'cd >/dev/null' && cd '$on_main' && git push && echo 'all done'"
   expect_guard ask "git commit -m \"x (cd>/dev/null)\" && cd '$on_main' && git push && echo \"pushed to main\""
-  # Chưa đọc (bỏ ở reviewer PR #173 vì chạy bậc hai trên chuỗi lặp, long-cdredirb..d): `cd &>x M`, redirect dính liền
-  # tên lệnh hay option (`cd>x M`, `cd -P>x M`).
+  # `cd &>x M`, redirect dính liền tên lệnh hay option (`cd>x M`, `cd -P>x M`) không đọc ở R (bậc hai trên chuỗi lặp,
+  # reviewer PR #173, long-cdredirb..d): lượt riêng A đọc, chỉ với lệnh không quá 4096 ký tự.
   # Không thu hẹp so với main (reviewer PR #173): đọc redirect như option ở mọi lượt thì đối số đọc theo nháy sau nó nuốt
   # được cd thật mà cách đọc cũ vẫn thấy. Redirect vì vậy đọc trong lượt riêng R, các lượt cũ giữ nguyên; các ca dưới
   # (chuỗi có khoảng trắng trước nháy đóng, nhóm PowerShell, phép gán tiền tố, đích có mở rộng, neo nháy) main đều hỏi.
@@ -1470,6 +1506,18 @@ git init -q -b main "$tmp/htmlm"
   for _ in $(seq 900); do printf '%s' '<a>b'; done
   printf '\\nEOF\\ngit -C %s push","description":"test"}}\n' "$tmp/htmlm"
 } > "$tmp/long-cdhtml.json"
+# 8 dòng giống nhau, mỗi dòng `cd>` lặp ~4 KB rồi push qua -C tới repo ở main: lệnh đã bỏ dòng trùng dưới 4096 nhưng lượt
+# A, A2 (mẫu bậc hai trên `cd>` lặp) grep trên lệnh gốc 32 KB, từng 2,4 giây trên Linux, runner chậm quá timeout (reviewer).
+# Đường tương đối (cwd $work): độ dài không phụ thuộc thư mục tạm.
+{
+  printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"' "$work"
+  for i in $(seq 8); do
+    [ "$i" -gt 1 ] && printf '\\n'
+    for _ in $(seq 1320); do printf '%s' 'cd>'; done
+    printf ' .; git -C ../htmlm push'
+  done
+  printf '","description":"test"}}\n'
+} > "$tmp/long-cdattdup.json"
 # Ngay dưới GC_MAX cũ: 5000 `git -C q status; ` (mỗi -C một lần ghép), rồi push lên main.
 {
   printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"' "$work"
@@ -2013,12 +2061,12 @@ guard_gaps() {
 # Fixture canh thời gian phải nằm dưới RAW_MAX, không thì trần hỏi trước và ca không còn đi qua đường code nó canh
 # (reviewer PR #85: long-ansi, long-ansiesc, long-csv từng vượt). long-qword490 cố ý trên trần.
 raw_max="$(awk -F= '/^RAW_MAX=/ { print $2; exit }' "$hooks/guard-irreversible.sh")"
-for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-gitcuq66 long-dq2un long-dzcap long-dzcjoin long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml; do
+for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-gitcuq66 long-dq2un long-dzcap long-dzcjoin long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
   sz="$(wc -c < "$tmp/$f.json" | tr -d ' \t\r')"
   assert "fixture $f ($sz byte) phải dưới RAW_MAX ($raw_max)" [ "$sz" -le "$raw_max" ]
 done
 for mode in $modes; do
-  for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-qword490 long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml; do
+  for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-qword490 long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
     # Locale UTF-8 (mặc định trên macOS và đa số Linux): phép cắt chuỗi của bash chậm hơn ở locale C nhiều lần.
     out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
     case "$out" in
