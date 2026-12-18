@@ -211,6 +211,13 @@ EOF
   expect_guard ask "git commit -m \"doc; x=1 cd work\"; cd \"main repo\" && git push" "$tmp"
   expect_guard ask "echo \"doc: run time cd work\"; cd \"main repo\" && git push" "$tmp"
   expect_guard ask "echo \"x ! cd work\"; cd \"main repo\" && git push" "$tmp"
+  # cd thật có tiền tố mới đổi chỗ đứng (bash chạy cd với phép gán tạm, sau time, eval): cd và -C tương đối sau nó tính từ
+  # đó. Lượt riêng W đọc lại, các lượt trên giữ dạng N như hai ca ngay trên.
+  expect_guard ask "X=1 cd '$tmp' && cd 'main repo' && git push"
+  expect_guard ask "X=1 cd '$tmp' && git -C 'main repo' push"
+  expect_guard ask "time cd '$tmp' && cd 'main repo' && git push"
+  expect_guard ask "eval cd '$tmp' && cd 'main repo' && git push"
+  expect_guard allow "X=1 cd '$tmp' && cd work && git push"
   # cd tới thư mục không có thì lỗi, shell ở lại chỗ cũ: cd tương đối sau đó tính từ chỗ cũ (4.3).
   expect_guard ask "cd \"$tmp/nope\"; cd \"main repo\"; git push" "$tmp"
   expect_guard allow "git push"
