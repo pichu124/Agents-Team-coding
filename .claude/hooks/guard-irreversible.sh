@@ -1090,7 +1090,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # ở UTF-8, Git Bash quá timeout (4.3). Đếm ở mỗi cách đọc (2 lượt với -C không nháy, 4 với -C có nháy, thêm lượt khi
   # lệnh nối dòng hay có \", thêm lượt R, Q, D, A, A2 khi có cd có redirect, W khi có cd dạng N: ngưỡng thực tế khi đó thấp hơn, chạm thì hỏi). Chỉ
   # đếm số -C, không đếm công mỗi -C: đối số nhiều đoạn nháy (`"a"'b'…`) vẫn quá timeout
-  # dưới trần (còn lại của 4.3). Không hạ dưới ~2400: 600 `git -C xN/..` sau một cd phải tới được DIR_MAX. Quá thì hỏi.
+  # dưới trần (còn lại của 4.3). Không hạ ngưỡng này: 600 `git -C xN/..` sau một cd phải tới được DIR_MAX (trần DIR_MAX
+  # nay xét sau mỗi lượt, nên ca đó dừng sau lượt đầu). Quá thì hỏi.
   GCX_MAX=3000
   # Ngân sách công của mọi lần đọc đường (expand_dir) trong vòng cd và vòng -C: CD_MAX và GCX_MAX đếm số lần, mà một lần
   # đọc từ 60 đoạn nháy tốn ~8 ms với bash 3.2 ở UTF-8 (đường 1 đoạn ~1 ms): 740 `git -C "a"'b'…(60 đoạn)` rồi push từng
@@ -1627,6 +1628,24 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         done
       done
     done
+    # Trần DIR_MAX xét sau mỗi lượt khi đã gom hơn DIR_MAX đường: các lượt sau chỉ thêm đường (dl không bớt), nên đã quá
+    # trần thì thôi đọc. Xét một lần ở cuối thì 600 `git -C xN/..` đọc đủ 4 lượt (~2 giây trên Linux), runner chậm chạm
+    # ngân sách thời gian trước và hỏi với lý do khác (ca DIR_MAX của test-hooks đỏ chập chờn). Chỉ khi dl dài hơn
+    # DIR_MAX (lệnh thường không tốn thêm fork); đếm như ở cuối (bỏ trùng, bỏ đường `gone`).
+    if [ -z "$reason" ] && [ "${#dl[@]}" -gt "$DIR_MAX" ]; then
+      budget
+      nd=0
+      for d in $(printf '%s\n' "${dl[@]}" | awk '!s[$0]++'); do
+        budget
+        [ -n "$d" ] || continue
+        gone "$d" || nd=$((nd + 1))
+        [ "$nd" -gt "$DIR_MAX" ] && break
+      done
+      if [ "$nd" -gt "$DIR_MAX" ]; then
+        reason="push sau quá nhiều thư mục cần đọc nhánh: hơn $DIR_MAX đường"
+        break
+      fi
+    fi
   done
   if [ -n "$cdbare" ] && [ -z "$reason" ]; then
     if ! k_var HOME; then unknown=1; elif [ -n "${HOME:-}" ]; then dl+=("$HOME"); fi
