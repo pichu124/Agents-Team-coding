@@ -1077,6 +1077,22 @@ EOF
     *'hơn 512 đường'*) ok ;;
     *) bad "guard phải hỏi vì trần DIR_MAX [$mode]: 600 git -C xN/.." ;;
   esac
+  # Chạm DIR_MAX ngay sau lượt đọc đầu thì thôi đọc: các lượt sau (ARG_PS, dạng từ ghép…) chỉ thêm đường, không bớt được.
+  # Đọc đủ 4 lượt rồi mới xét trần từng mất ~2 giây trên Linux, runner Windows chạm ngân sách thời gian trước và hỏi với lý
+  # do khác (ca trên đỏ chập chờn trên main). Đếm số lần grep vòng -C (GDRE, có `--chdir`): đúng một lượt.
+  if [ ! -x "$tmp/grepcnt/grep" ]; then
+    mkdir -p "$tmp/grepcnt"
+    printf '#!/bin/sh\necho "grep $*" >> "%s"\nexec "%s" "$@"\n' "$tmp/grepcnt.log" "$(command -v grep)" > "$tmp/grepcnt/grep"
+    chmod +x "$tmp/grepcnt/grep"
+  fi
+  : > "$tmp/grepcnt.log"
+  out="$(bash_input "cd \"$work\"; ${gx}git push origin HEAD" "$work" |
+    PATH="$tmp/grepcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
+  ngd="$(grep -c -e '--chdir' "$tmp/grepcnt.log")"
+  case "$out" in
+    *'hơn 512 đường'*) assert "DIR_MAX: thôi đọc sau lượt đầu chạm trần [$mode] → $ngd lần grep vòng -C" [ "$ngd" -eq 1 ] ;;
+    *) bad "guard phải hỏi vì trần DIR_MAX (có bọc grep) [$mode]: 600 git -C xN/.. → $out" ;;
+  esac
   # Đường thật có xuống dòng (qua symlink, reviewer PR #68): pwd -P in ra hai dòng, vòng đọc theo dòng cắt đôi đường và
   # repo ở nhánh chính không được đọc. Hệ không tạo được tên có xuống dòng (Windows) thì bỏ qua.
   if [ ! -e "$tmp/nl" ] && mkdir -p "$tmp/a$nl/b" 2>/dev/null && ln -s "$tmp/a$nl/b" "$tmp/nl" 2>/dev/null; then
