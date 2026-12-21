@@ -1881,6 +1881,21 @@ for mode in $modes; do
     *'hơn 60000 thành phần'*) ok ;;
     *) bad "guard phải hỏi vì trần PART_MAX trước khi cd tới hàng trăm nghìn thành phần [$mode] (cwd $tmp/dz) → [$out]" ;;
   esac
+  # Chạm PART_MAX ngay sau lượt đọc đầu thì thôi đọc (như DIR_MAX): đọc thêm các lượt rồi mới chạm trần (qua ngân sách
+  # UQW_MAX ở lượt thứ 4) mất ~0,7 giây trên Linux, runner Windows chậm chạm ngân sách thời gian trước và hỏi với lý do
+  # khác (ca PART_MAX "mọi độ dài cwd" bên dưới đỏ chập chờn trên main, CI 7d9c0a0). Đếm số lần grep vòng -C: đúng một.
+  if [ ! -x "$tmp/grepcnt/grep" ]; then
+    mkdir -p "$tmp/grepcnt"
+    printf '#!/bin/sh\necho "grep $*" >> "%s"\nexec "%s" "$@"\n' "$tmp/grepcnt.log" "$(command -v grep)" > "$tmp/grepcnt/grep"
+    chmod +x "$tmp/grepcnt/grep"
+  fi
+  : > "$tmp/grepcnt.log"
+  out="$(PATH="$tmp/grepcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-dotparts.json" 2>&1)"
+  ngd="$(grep -c -e '--chdir' "$tmp/grepcnt.log")"
+  case "$out" in
+    *'hơn 60000 thành phần'*) assert "PART_MAX: thôi đọc sau lượt đầu chạm trần [$mode] → $ngd lần grep vòng -C" [ "$ngd" -eq 1 ] ;;
+    *) bad "guard phải hỏi vì trần PART_MAX (có bọc grep) [$mode] (cwd $tmp/dz) → [$out]" ;;
+  esac
   # Lý do không được phụ thuộc chỗ nào làm ngân sách công vượt trước (CI macOS PR #84: cwd /var/folders/… thì bước kiểm
   # sau expand_dir vượt trước nb_add, lý do mất "thành phần"). Chạy lại với cwd dài thêm 1..40 ký tự (chỉ lượt auto).
   if [ "$mode" = auto ]; then
