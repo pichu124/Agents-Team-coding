@@ -916,6 +916,20 @@ EOF
     *'nhánh main'*) ok ;;
     *) bad "guard phải hỏi vì nhánh main [$mode], không vì trần số thư mục: 299 cd .. rồi cd nhánh chính → $out" ;;
   esac
+  # Trần DIR_MAX, PART_MAX xét sớm (sau lượt đọc) chỉ một lần mỗi lệnh: ca này có dl quá DIR_MAX (đường trùng qua các lượt)
+  # và nb quá PART_MAX mà không chạm trần, xét lại sau mỗi lượt từng thêm 4 rồi 9 lần awk bỏ trùng (#181, PR PART_MAX),
+  # ca này đỏ chập chờn trên CI Windows (không kiểm kịp 6 giây). Đếm awk chạy chương trình bỏ trùng: 3 như trước #181
+  # (bỏ dòng trùng của lệnh, các thư mục ở cuối…), thêm tối đa một lần xét sớm.
+  if [ ! -x "$tmp/awkcnt/awk" ]; then
+    mkdir -p "$tmp/awkcnt"
+    printf '#!/bin/sh\necho "awk $*" >> "%s"\nexec "%s" "$@"\n' "$tmp/awkcnt.log" "$(command -v awk)" > "$tmp/awkcnt/awk"
+    chmod +x "$tmp/awkcnt/awk"
+  fi
+  : > "$tmp/awkcnt.log"
+  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" |
+    PATH="$tmp/awkcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
+  nak="$(grep -cF '!s[$0]++' "$tmp/awkcnt.log")"
+  assert "xét trần sớm chỉ một lần [$mode]: 299 cd .. rồi cd nhánh chính → $nak lần awk bỏ trùng" [ "$nak" -le 4 ]
   # Monorepo (reviewer PR #55): cd packages/p1 rồi cd ../p2 … ../p40, mỗi đường có `..` khác chữ nhau nhưng là 40 thư mục
   # thật: dưới SUB_MAX nên đọc đủ, không hỏi thừa; cuối cùng cd vào repo ở nhánh chính thì phải hỏi.
   mono="$tmp/mono"
