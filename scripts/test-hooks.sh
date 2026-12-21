@@ -916,6 +916,25 @@ EOF
     *'nhánh main'*) ok ;;
     *) bad "guard phải hỏi vì nhánh main [$mode], không vì trần số thư mục: 299 cd .. rồi cd nhánh chính → $out" ;;
   esac
+  # Trần DIR_MAX, PART_MAX xét sớm (sau lượt đọc) chỉ một lần mỗi lệnh: ca này có dl quá DIR_MAX (đường trùng qua các lượt)
+  # và nb quá PART_MAX mà không chạm trần, xét lại sau mỗi lượt từng thêm 4 rồi 9 lần awk bỏ trùng (#181, PR PART_MAX),
+  # ca này đỏ chập chờn trên CI Windows (không kiểm kịp 6 giây). Đếm awk chạy chương trình bỏ trùng: 3 như trước #181
+  # (bỏ dòng trùng của lệnh, các thư mục ở cuối…), thêm tối đa một lần xét sớm.
+  if [ ! -x "$tmp/awkcnt/awk" ]; then
+    mkdir -p "$tmp/awkcnt"
+    printf '#!/bin/sh\necho "awk $*" >> "%s"\nexec "%s" "$@"\n' "$tmp/awkcnt.log" "$(command -v awk)" > "$tmp/awkcnt/awk"
+    chmod +x "$tmp/awkcnt/awk"
+  fi
+  : > "$tmp/awkcnt.log"
+  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" |
+    PATH="$tmp/awkcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
+  nak="$(grep -cF '!s[$0]++' "$tmp/awkcnt.log")"
+  # Guard phải đọc tới nhánh (lý do nhánh main) và wrapper phải ghi được: không thì 0 lần awk cũng qua mà không kiểm gì.
+  case "$out" in
+    *'nhánh main'*) assert "xét trần sớm chỉ một lần [$mode]: 299 cd .. rồi cd nhánh chính → $nak lần awk bỏ trùng" \
+      [ "$nak" -ge 1 ] && [ "$nak" -le 4 ] ;;
+    *) bad "guard phải hỏi vì nhánh main (có bọc awk) [$mode]: 299 cd .. rồi cd nhánh chính → $out" ;;
+  esac
   # Monorepo (reviewer PR #55): cd packages/p1 rồi cd ../p2 … ../p40, mỗi đường có `..` khác chữ nhau nhưng là 40 thư mục
   # thật: dưới SUB_MAX nên đọc đủ, không hỏi thừa; cuối cùng cd vào repo ở nhánh chính thì phải hỏi.
   mono="$tmp/mono"
@@ -1880,6 +1899,21 @@ for mode in $modes; do
   case "$out" in
     *'hơn 60000 thành phần'*) ok ;;
     *) bad "guard phải hỏi vì trần PART_MAX trước khi cd tới hàng trăm nghìn thành phần [$mode] (cwd $tmp/dz) → [$out]" ;;
+  esac
+  # Chạm PART_MAX ngay sau lượt đọc đầu thì thôi đọc (như DIR_MAX): đọc thêm các lượt rồi mới chạm trần (qua ngân sách
+  # UQW_MAX ở lượt thứ 4) mất ~0,7 giây trên Linux, runner Windows chậm chạm ngân sách thời gian trước và hỏi với lý do
+  # khác (ca PART_MAX "mọi độ dài cwd" bên dưới đỏ chập chờn trên main, CI 7d9c0a0). Đếm số lần grep vòng -C: đúng một.
+  if [ ! -x "$tmp/grepcnt/grep" ]; then
+    mkdir -p "$tmp/grepcnt"
+    printf '#!/bin/sh\necho "grep $*" >> "%s"\nexec "%s" "$@"\n' "$tmp/grepcnt.log" "$(command -v grep)" > "$tmp/grepcnt/grep"
+    chmod +x "$tmp/grepcnt/grep"
+  fi
+  : > "$tmp/grepcnt.log"
+  out="$(PATH="$tmp/grepcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-dotparts.json" 2>&1)"
+  ngd="$(grep -c -e '--chdir' "$tmp/grepcnt.log")"
+  case "$out" in
+    *'hơn 60000 thành phần'*) assert "PART_MAX: thôi đọc sau lượt đầu chạm trần [$mode] → $ngd lần grep vòng -C" [ "$ngd" -eq 1 ] ;;
+    *) bad "guard phải hỏi vì trần PART_MAX (có bọc grep) [$mode] (cwd $tmp/dz) → [$out]" ;;
   esac
   # Lý do không được phụ thuộc chỗ nào làm ngân sách công vượt trước (CI macOS PR #84: cwd /var/folders/… thì bước kiểm
   # sau expand_dir vượt trước nb_add, lý do mất "thành phần"). Chạy lại với cwd dài thêm 1..40 ký tự (chỉ lượt auto).

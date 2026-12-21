@@ -1289,6 +1289,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # cũ vẫn thấy (`echo "cd >x "; cd M; …; echo "ok"`, `X="cd >x " cd M`, đích có `$(…)` bị cắt đôi: sáu lần reviewer).
   # Chỉ chạy khi một lượt trên lấy phải token redirect làm thư mục (rdir): lệnh thường không tốn thêm fork.
   rdir=""
+  # Trần PART_MAX, DIR_MAX đã xét sớm chưa (xem cuối vòng các lượt).
+  ekd=""
   # Lượt W chỉ chạy khi một lượt trên gặp cd dạng N (hadn).
   hadn=""
   # Redirect đứng trước tên lệnh cd (`>/dev/null cd M`): các lượt trên không khớp cd này nên không bật rdir. Lệnh không quá
@@ -1628,19 +1630,31 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         done
       done
     done
-    # Trần DIR_MAX xét sau mỗi lượt khi đã gom hơn DIR_MAX đường: các lượt sau chỉ thêm đường (dl không bớt), nên đã quá
-    # trần thì thôi đọc. Xét một lần ở cuối thì 600 `git -C xN/..` đọc đủ 4 lượt (~2 giây trên Linux), runner chậm chạm
-    # ngân sách thời gian trước và hỏi với lý do khác (ca DIR_MAX của test-hooks đỏ chập chờn). Chỉ khi dl dài hơn
-    # DIR_MAX (lệnh thường không tốn thêm fork); đếm như ở cuối (bỏ trùng, bỏ đường `gone`).
-    if [ -z "$reason" ] && [ "${#dl[@]}" -gt "$DIR_MAX" ]; then
+    # Trần PART_MAX và DIR_MAX xét sớm (sau lượt đọc), như ở cuối mà không đợi đọc hết: các lượt sau chỉ thêm đường (dl
+    # không bớt), nên đã quá trần thì thôi đọc. Đợi tới cuối thì 600 `git -C xN/..` đọc đủ 4 lượt (~2 giây trên Linux), và
+    # long-dotparts chỉ chạm PART_MAX qua ngân sách UQW_MAX ở lượt thứ 4 (~0,7 giây): runner chậm chạm ngân sách thời gian
+    # trước và hỏi với lý do khác (CI chập chờn, #181, main 7d9c0a0).
+    # Chỉ xét MỘT lần mỗi lệnh (ekd), ở lượt đầu dl quá DIR_MAX đường hay nb + độ dài base quá PART_MAX (số thành phần không
+    # quá số byte, nb cộng mọi đường đã gom: dưới mốc đó chắc dưới trần): lệnh thường không tốn thêm fork. Xét lại sau mỗi
+    # lượt thì lệnh vượt mốc mà không chạm trần (299 `cd ..`: dl toàn đường trùng) tốn thêm awk mỗi lượt, đỏ chập chờn trên
+    # CI Windows. Lần xét không chạm trần thì để bước ở cuối lo, như trước. Một lần awk: bỏ trùng, in các đường rồi số thành
+    # phần (dòng mở đầu bằng \001), đường không `gone` đếm như ở cuối. Vòng không break khi nd quá DIR_MAX: dòng số thành
+    # phần là dòng cuối, break sớm thì mất np.
+    if [ -z "$reason" ] && [ -z "$ekd" ] && { [ "${#dl[@]}" -gt "$DIR_MAX" ] || [ "$((nb + ${#base}))" -gt "$PART_MAX" ]; }; then
+      ekd=1
       budget
       nd=0
-      for d in $(printf '%s\n' "${dl[@]}" | awk '!s[$0]++'); do
+      np=0
+      for d in $(printf '%s\n' "${dl[@]}" | awk '!s[$0]++ { print; n += gsub("/", "/") } END { printf "\001%d\n", n }'); do
         budget
+        case "$d" in $'\001'*) np="${d#?}"; continue ;; esac
         [ -n "$d" ] || continue
         gone "$d" || nd=$((nd + 1))
-        [ "$nd" -gt "$DIR_MAX" ] && break
       done
+      if [ "$np" -gt "$PART_MAX" ]; then
+        reason="push sau cd qua đường quá dài: hơn $PART_MAX thành phần"
+        break
+      fi
       if [ "$nd" -gt "$DIR_MAX" ]; then
         reason="push sau quá nhiều thư mục cần đọc nhánh: hơn $DIR_MAX đường"
         break
