@@ -1628,6 +1628,18 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         done
       done
     done
+    # Trần PART_MAX cũng xét sau mỗi lượt (như DIR_MAX dưới đây, và trước nó như ở cuối): long-dotparts chỉ chạm trần qua
+    # ngân sách UQW_MAX ở lượt thứ 4 (~0,7 giây trên Linux), runner chậm chạm ngân sách thời gian trước và hỏi với lý do
+    # khác (CI main 7d9c0a0). Số thành phần (dấu /) không quá số byte, và nb cộng mọi đường đã gom (cả trùng, cận byte):
+    # nb + độ dài base không quá PART_MAX thì chắc dưới trần, khỏi fork (lệnh thường không tốn thêm). Đếm như ở cuối.
+    if [ -z "$reason" ] && [ "$((nb + ${#base}))" -gt "$PART_MAX" ]; then
+      budget
+      np="$(printf '%s\n' "${dl[@]}" | awk '!s[$0]++ { n += gsub("/", "/") } END { print n + 0 }')"
+      if [ "$np" -gt "$PART_MAX" ]; then
+        reason="push sau cd qua đường quá dài: hơn $PART_MAX thành phần"
+        break
+      fi
+    fi
     # Trần DIR_MAX xét sau mỗi lượt khi đã gom hơn DIR_MAX đường: các lượt sau chỉ thêm đường (dl không bớt), nên đã quá
     # trần thì thôi đọc. Xét một lần ở cuối thì 600 `git -C xN/..` đọc đủ 4 lượt (~2 giây trên Linux), runner chậm chạm
     # ngân sách thời gian trước và hỏi với lý do khác (ca DIR_MAX của test-hooks đỏ chập chờn). Chỉ khi dl dài hơn
