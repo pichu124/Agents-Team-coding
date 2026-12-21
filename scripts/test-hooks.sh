@@ -929,7 +929,12 @@ EOF
   out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" |
     PATH="$tmp/awkcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
   nak="$(grep -cF '!s[$0]++' "$tmp/awkcnt.log")"
-  assert "xét trần sớm chỉ một lần [$mode]: 299 cd .. rồi cd nhánh chính → $nak lần awk bỏ trùng" [ "$nak" -le 4 ]
+  # Guard phải đọc tới nhánh (lý do nhánh main) và wrapper phải ghi được: không thì 0 lần awk cũng qua mà không kiểm gì.
+  case "$out" in
+    *'nhánh main'*) assert "xét trần sớm chỉ một lần [$mode]: 299 cd .. rồi cd nhánh chính → $nak lần awk bỏ trùng" \
+      [ "$nak" -ge 1 ] && [ "$nak" -le 4 ] ;;
+    *) bad "guard phải hỏi vì nhánh main (có bọc awk) [$mode]: 299 cd .. rồi cd nhánh chính → $out" ;;
+  esac
   # Monorepo (reviewer PR #55): cd packages/p1 rồi cd ../p2 … ../p40, mỗi đường có `..` khác chữ nhau nhưng là 40 thư mục
   # thật: dưới SUB_MAX nên đọc đủ, không hỏi thừa; cuối cùng cd vào repo ở nhánh chính thì phải hỏi.
   mono="$tmp/mono"
