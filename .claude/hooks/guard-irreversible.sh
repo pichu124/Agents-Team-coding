@@ -1045,8 +1045,11 @@ arg_read() {
   AF=""
   if [ "${#w}" -le 256 ]; then
     case "$w" in [\;\&\|\(]*) w="${w#?}" ;; esac
+    # $AFS (dấu cách, tab) nằm trong nhóm ký tự: shellcheck tưởng [:alnum:] thiếu ngoặc ngoài. Không dùng [:blank:]: ở UTF-8
+    # nó gồm khoảng trắng Unicode, mà last_arg tách từ ở đó.
+    # shellcheck disable=SC2101
     case "$w" in
-      *[!-[:alnum:]_./+@,$AFS]* | *[$AFS] | '') ;;
+      *[![:alnum:]_./+@,$AFS-]* | *[$AFS] | '') ;;
       *[$AFS]*)
         LA="${w##*[$AFS]}"
         AF=1
