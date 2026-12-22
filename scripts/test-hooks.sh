@@ -952,16 +952,19 @@ EOF
   # mà không đọc lại (1204 → 602 vòng cd); `cd ..` là từ thường, khỏi last_arg, expand_dir (2400 lần gọi); `<cwd>/..`×k
   # tính bằng chuỗi, khỏi cd (610 lần cd -P, -L). Đếm bằng xtrace.
   if [ -z "$win" ]; then
-    bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" > "$tmp/dd299.json"
+    # cwd vật lý: đường tắt chỉ dùng khi cd -P tới cwd ra đúng chữ của nó (macOS: $tmp dưới /var/folders hay /tmp, symlink
+    # sang /private; cwd qua symlink thì guard đọc như main, đúng mà chậm).
+    bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$(cd "$work" && pwd -P)" > "$tmp/dd299.json"
     guard_trace "$tmp/dd299.json" "${LC_ALL-}"
     case "$gt_out" in
       *'nhánh main'*)
         n1="$(gt_count '^\+ ncd=[0-9]+$')"
         n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
         n3="$(gt_count '^\+\+ cd -[PL] -- ')"
-        assert "299 cd ..: lượt trùng không đọc lại [$mode] → $n1 vòng cd" [ "$n1" -le 610 ]
-        assert "299 cd ..: cd .. khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -le 16 ]
-        assert "299 cd ..: <cwd>/..×k khỏi cd khi đọc nhánh [$mode] → $n3 lần cd" [ "$n3" -le 24 ] ;;
+        # Cận dưới: vết rỗng hay khác dạng (BASH_XTRACEFD, PS4 trong môi trường) thì số đếm là 0, test không kiểm gì.
+        assert "299 cd ..: lượt trùng không đọc lại [$mode] → $n1 vòng cd" [ "$n1" -ge 299 ] && [ "$n1" -le 610 ]
+        assert "299 cd ..: cd .. khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -ge 1 ] && [ "$n2" -le 16 ]
+        assert "299 cd ..: <cwd>/..×k khỏi cd khi đọc nhánh [$mode] → $n3 lần cd" [ "$n3" -ge 1 ] && [ "$n3" -le 24 ] ;;
       *) bad "guard phải hỏi vì nhánh main (xtrace) [$mode]: 299 cd .. rồi cd nhánh chính → $gt_out" ;;
     esac
   fi
@@ -1149,7 +1152,8 @@ EOF
     case "$gt_out" in
       *'hơn 512 đường'*)
         n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
-        assert "600 git -C xN/..: khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -le 16 ] ;;
+        n5="$(gt_count '^\+ ncd=[0-9]+$')"
+        assert "600 git -C xN/..: khỏi last_arg, expand_dir [$mode] → $n2 lần gọi, $n5 vòng cd" [ "$n5" -ge 1 ] && [ "$n2" -le 16 ] ;;
       *) bad "guard phải hỏi vì trần DIR_MAX (xtrace) [$mode]: 600 git -C xN/.. → $gt_out" ;;
     esac
   fi
@@ -1949,7 +1953,7 @@ for mode in $modes; do
   out="$(PATH="$tmp/fkcnt:$PATH" LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-qwordu.json")"
   nfk="$(grep -c . "$tmp/fkcnt.log")"
   case "$out" in
-    *'push trong lệnh quá dài'*) assert "PUSH_CMD_MAX hỏi trước khi dựng các dạng [$mode] → $nfk lần grep/sed/awk/tr" [ "$nfk" -le 10 ] ;;
+    *'push trong lệnh quá dài'*) assert "PUSH_CMD_MAX hỏi trước khi dựng các dạng [$mode] → $nfk lần grep/sed/awk/tr" [ "$nfk" -ge 1 ] && [ "$nfk" -le 10 ] ;;
     *) bad "guard phải hỏi vì PUSH_CMD_MAX (có bọc grep/sed/awk/tr) [$mode] → [$out]" ;;
   esac
   out="$(KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-dotparts.json" 2>&1)"
@@ -2007,7 +2011,7 @@ for mode in $modes; do
       *'hơn 2000000 byte'*)
         n1="$(gt_count '^\+ ncd=[0-9]+$')"
         n4="$(gt_count '^\+ resolve_dir ')"
-        assert "dotchain4: chạm BYTE_MAX sau một lượt [$mode] → $n1 vòng cd" [ "$n1" -le 300 ]
+        assert "dotchain4: chạm BYTE_MAX sau một lượt [$mode] → $n1 vòng cd" [ "$n1" -ge 200 ] && [ "$n1" -le 300 ]
         assert "dotchain4: cd .. khỏi resolve_dir [$mode] → $n4 lần gọi" [ "$n4" -le 8 ] ;;
       *) bad "guard phải đếm BYTE_MAX theo byte (xtrace) [$mode] → [$gt_out]" ;;
     esac
