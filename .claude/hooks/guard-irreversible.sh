@@ -109,6 +109,103 @@ case "$raw" in
     base_read=1
     ;;
 esac
+S='[[:space:]]'
+# Kết thúc một từ: khoảng trắng, dấu nối lệnh, dấu nháy hoặc hết chuỗi.
+# shellcheck disable=SC1003  # dấu \ trong bracket là ký tự cần khớp
+E='([[:space:];&|)"\'"'"']|$)'
+# Option chen giữa tên tool và subcommand: git -C dir, kubectl -n prod, terraform -chdir=infra...
+# Giá trị option có thể nằm trong nháy và chứa dấu cách: git -C "C:/my repo" push.
+# Giá trị không nháy: đọc theo cả hai cách, \ là ký tự thường (PowerShell: C:\x\) hoặc là escape
+# (bash: my\ repo). Regex được chọn cách nào khớp, nên hỏi thừa chứ không bỏ sót.
+# Một từ của shell có thể ghép nhiều đoạn nháy ("a b"/'x', --git-dir="a b/".git): QW là một đoạn. Option và giá
+# trị của nó đọc thêm theo cách đó (hợp với cách cũ), để giá trị có nhiều dấu cách trong nháy không chặn regex.
+# Đoạn nháy kép đọc thêm theo bash (DQE: `\"` không đóng nháy, `git -C "\"main repo\"" push`; reviewer PR #73), hợp với
+# cách cũ `"[^"]*"` (đóng ở `\"`): regex chỉ khớp nhiều hơn.
+DQE='"([^"\\]|\\.)*"'
+QW='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"'\\]|\\.)'
+OA='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'][^[:space:]]*|([^-[:space:]"'"'"'\\]|\\.)([^[:space:]\\]|\\.)*\\?)'
+OQ='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'\\]|\\.)'"$QW"'*\\?'
+O='([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:space:]]+('"$OA|$OQ"'))?)*'
+# Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`).
+B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*((sudo|doas|wsl)[[:space:]]+)?'
+G="git${O}${S}+"
+MAIN='(main|master|trunk|production|release)'
+# Nhánh hiện tại là nhánh chính: repo có cả tag lẫn nhánh tên main thì symbolic-ref --short in "heads/main" (khỏi nhập
+# nhằng), thêm ref $GIT_DIR/heads/main thì in "refs/heads/main" (reviewer PR #96); so -x với MAIN không khớp và push lọt.
+# MAIN còn dùng cho luật push thẳng nên không đổi nó.
+MAIN_BR="((refs/)?heads/)?$MAIN"
+# rule <mẫu> <lý do>: gom luật; sau luật cuối, một lần grep với mọi mẫu lấy dòng khớp đầu tiên, rồi mới xét từng luật theo
+# thứ tự trên dòng đó (cmd gồm nhiều dạng của lệnh, 24 lần quét cả cmd từng mất vài giây với lệnh dài). LC_ALL=C: mọi mẫu là
+# ASCII, và grep -Ei ở locale UTF-8 chậm bậc hai trên dòng nối rất dài (luật refspec `:` trên 253 KB mất 10 giây).
+rule_e=()
+rule_re=()
+rule_why=()
+rule() {
+  rule_e+=(-e "$1")
+  rule_re+=("$1")
+  rule_why+=("$2")
+}
+
+# shellcheck disable=SC2016  # $HOME ở đây là ký tự cần khớp, không phải biến
+RMT='"?(/|/\*|~/?|~/\*|\$HOME/?|\$\{HOME\}/?|\.|\./|\.\.|\.\./|\*|\./\*)"?'
+
+rule "${G}push[^;&|]*${S}(-f|--force|--force-with-lease|--force-if-includes|--mirror|--delete|-d)${E}" "force-push hoặc xoá nhánh remote"
+rule "${G}push[^;&|]*${S}\+[^[:space:]]" "force-push bằng refspec +"
+rule "${G}push[^;&|]*${S}:[^[:space:]]" "xoá nhánh remote bằng refspec :nhánh"
+rule "${G}push[^;&|]*([[:space:]:]|refs/heads/)${MAIN}${E}" "push thẳng lên nhánh chính"
+rule "${G}reset[^;&|]*${S}--hard" "git reset --hard làm mất thay đổi chưa commit"
+rule "${G}clean[^;&|]*${S}(-[a-z]*f[a-z]*|--force)${E}" "git clean -f xoá file chưa track"
+rule "${B}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" "rm -r trên thư mục rộng"
+# PowerShell/cmd: Remove-Item và alias (cả qua `cmd /c`), cờ -r(ecurse) hoặc /s, đích là ổ đĩa,
+# gốc ổ hiện tại, thư mục nhà, . .. * (kể cả \* và *.*), trong nháy đơn hoặc kép.
+# Dấu \ là dấu phân cách đường dẫn ở đây nên không coi là hết từ (.\dist không phải .).
+PSE='([[:space:];&|)"'"'"']|$)'
+Q='["'"'"']?'
+W='(\*(\.\*)?)?'
+PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(userprofile|home|homedrive|systemdrive)\}?[\\/]?\*?|%(userprofile|homepath|homedrive|systemdrive)%[\\/]?\*?|\.\.?[\\/]?\*?|\*(\.\*)?)'"${Q}"
+PSF='(-r[a-z]*(:\$true)?|/s)'
+PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
+rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
+rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})" "lệnh SQL xoá dữ liệu"
+rule "${B}dropdb${S}|prisma${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
+rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
+rule "twine${S}+upload|docker${O}${S}+push" "đẩy artifact lên registry"
+rule "terraform${O}${S}+(apply|destroy)|kubectl${O}${S}+(apply|delete|replace|rollout|scale|drain)|helm${O}${S}+(install|upgrade|uninstall|delete|rollback)" "thay đổi hạ tầng"
+rule "(vercel|netlify)[^;&|]*--prod|fly(ctl)?${O}${S}+deploy|${B}((npm|pnpm|yarn|bun)${S}+(run${S}+)?deploy|make${S}+deploy)${E}" "deploy"
+rule "gh${O}${S}+pr${S}+merge|gh${O}${S}+release${S}+create" "merge PR hoặc tạo release (quyết định của người)"
+# Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục: mọi bước đã tuyến tính (PR #68–#71) nhưng lệnh ~490 KB vẫn mất
+# ~14 giây với bash 3.2 ở UTF-8 (reviewer PR #71), quá timeout thì push chạy không hỏi. Lệnh push thật không dài
+# tới vậy; các ca ~190 KiB của test-hooks vẫn đi hết đường phân tích (dưới trần).
+PUSH_CMD_MAX=200000
+# push_long: 0 khi lệnh như nhận (raw) quá PUSH_CMD_MAX byte. Đo raw: cmd đã nối thêm các dạng đọc khác nên dài gấp mấy
+# lần. Đếm byte (việc phân tích tốn theo byte; reviewer PR #72): ${#raw} đếm ký tự ở UTF-8, nên lệnh có ký tự ngoài ASCII
+# mà cận 4 byte mỗi ký tự vượt trần thì đếm byte thật bằng wc (một pipe, không file tạm).
+push_long() {
+  local rawb
+  [ "${#raw}" -gt "$PUSH_CMD_MAX" ] && return 0
+  case "$raw" in
+    *[![:ascii:]]*)
+      if [ $((4 * ${#raw})) -gt "$PUSH_CMD_MAX" ]; then
+        rawb="$(printf '%s' "$raw" | LC_ALL=C wc -c)"
+        # So bằng [ (nhận dấu cách đầu của BSD wc), không bằng $((...)): output lạ (số kèm \r của wc.exe) làm
+        # $((...)) lỗi cú pháp và bash bỏ cả khối cổng push (reviewer PR #72). [ lỗi thì coi như quá trần.
+        [ "$rawb" -le "$PUSH_CMD_MAX" ] 2>/dev/null || return 0
+      fi
+      ;;
+  esac
+  return 1
+}
+# Lệnh gốc quá PUSH_CMD_MAX mà có sẵn `git … push` (mẫu của cổng push, trên lệnh như nhận) và không khớp luật nào: cổng
+# push chắc chắn hỏi (cmd gồm mọi dòng của raw, bỏ dấu nối ở cuối dòng không làm mất chỗ khớp; luật chỉ khớp ở dạng đọc lại
+# thì vẫn hỏi, với lý do khác). Lệnh gốc khớp luật thì đi đường cũ, để lý do là của luật (`git push --force` dài).
+# Hỏi ngay, trước khi dựng các dạng (nối dòng, bỏ nháy, thân bash -c, Unicode…): trên lệnh ~230 KB ký tự 3 byte các bước
+# đó mất ~0,5 giây trên Linux, runner Windows chậm ~10 lần (long-qwordu). Thư mục của phiên ở nhánh chính thì lý do là
+# nhánh, như cổng push. Lệnh chỉ có push ở dạng đọc lại (`pu'sh'`, thân bash -c) thì đi đường cũ.
+if [ -n "$base_read" ] && push_long && LC_ALL=C text_grep "$raw" -Eiq -- "${G}push" &&
+  ! LC_ALL=C text_grep "$raw" -Eiq "${rule_e[@]}"; then
+  text_grep "$base_branch" -Eqx -- "$MAIN_BR" && ask_exit "push khi đang ở nhánh $base_branch"
+  ask_exit "push trong lệnh quá dài: hơn $PUSH_CMD_MAX byte"
+fi
 # Nối dòng: bash dùng \ cuối dòng, PowerShell dùng `. Ở tool kia, ký tự đó cuối dòng là thứ
 # khác (C:\ trong PowerShell, dấu đóng `...` trong bash), còn \\ là dấu \ thật. grep so từng
 # dòng, nên so trên nhiều dạng: nối theo tool (đích nằm ở dòng sau), giữ dòng nhưng bỏ dấu
@@ -738,70 +835,6 @@ case "$raw" in
     ;;
 esac
 
-# rule <mẫu> <lý do>: gom luật; sau luật cuối, một lần grep với mọi mẫu lấy dòng khớp đầu tiên, rồi mới xét từng luật theo
-# thứ tự trên dòng đó (cmd gồm nhiều dạng của lệnh, 24 lần quét cả cmd từng mất vài giây với lệnh dài). LC_ALL=C: mọi mẫu là
-# ASCII, và grep -Ei ở locale UTF-8 chậm bậc hai trên dòng nối rất dài (luật refspec `:` trên 253 KB mất 10 giây).
-rule_e=()
-rule_re=()
-rule_why=()
-rule() {
-  rule_e+=(-e "$1")
-  rule_re+=("$1")
-  rule_why+=("$2")
-}
-
-S='[[:space:]]'
-# Kết thúc một từ: khoảng trắng, dấu nối lệnh, dấu nháy hoặc hết chuỗi.
-# shellcheck disable=SC1003  # dấu \ trong bracket là ký tự cần khớp
-E='([[:space:];&|)"\'"'"']|$)'
-# Option chen giữa tên tool và subcommand: git -C dir, kubectl -n prod, terraform -chdir=infra...
-# Giá trị option có thể nằm trong nháy và chứa dấu cách: git -C "C:/my repo" push.
-# Giá trị không nháy: đọc theo cả hai cách, \ là ký tự thường (PowerShell: C:\x\) hoặc là escape
-# (bash: my\ repo). Regex được chọn cách nào khớp, nên hỏi thừa chứ không bỏ sót.
-# Một từ của shell có thể ghép nhiều đoạn nháy ("a b"/'x', --git-dir="a b/".git): QW là một đoạn. Option và giá
-# trị của nó đọc thêm theo cách đó (hợp với cách cũ), để giá trị có nhiều dấu cách trong nháy không chặn regex.
-# Đoạn nháy kép đọc thêm theo bash (DQE: `\"` không đóng nháy, `git -C "\"main repo\"" push`; reviewer PR #73), hợp với
-# cách cũ `"[^"]*"` (đóng ở `\"`): regex chỉ khớp nhiều hơn.
-DQE='"([^"\\]|\\.)*"'
-QW='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"'\\]|\\.)'
-OA='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'][^[:space:]]*|([^-[:space:]"'"'"'\\]|\\.)([^[:space:]\\]|\\.)*\\?)'
-OQ='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'\\]|\\.)'"$QW"'*\\?'
-O='([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:space:]]+('"$OA|$OQ"'))?)*'
-# Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`).
-B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*((sudo|doas|wsl)[[:space:]]+)?'
-G="git${O}${S}+"
-MAIN='(main|master|trunk|production|release)'
-# Nhánh hiện tại là nhánh chính: repo có cả tag lẫn nhánh tên main thì symbolic-ref --short in "heads/main" (khỏi nhập
-# nhằng), thêm ref $GIT_DIR/heads/main thì in "refs/heads/main" (reviewer PR #96); so -x với MAIN không khớp và push lọt.
-# MAIN còn dùng cho luật push thẳng nên không đổi nó.
-MAIN_BR="((refs/)?heads/)?$MAIN"
-# shellcheck disable=SC2016  # $HOME ở đây là ký tự cần khớp, không phải biến
-RMT='"?(/|/\*|~/?|~/\*|\$HOME/?|\$\{HOME\}/?|\.|\./|\.\.|\.\./|\*|\./\*)"?'
-
-rule "${G}push[^;&|]*${S}(-f|--force|--force-with-lease|--force-if-includes|--mirror|--delete|-d)${E}" "force-push hoặc xoá nhánh remote"
-rule "${G}push[^;&|]*${S}\+[^[:space:]]" "force-push bằng refspec +"
-rule "${G}push[^;&|]*${S}:[^[:space:]]" "xoá nhánh remote bằng refspec :nhánh"
-rule "${G}push[^;&|]*([[:space:]:]|refs/heads/)${MAIN}${E}" "push thẳng lên nhánh chính"
-rule "${G}reset[^;&|]*${S}--hard" "git reset --hard làm mất thay đổi chưa commit"
-rule "${G}clean[^;&|]*${S}(-[a-z]*f[a-z]*|--force)${E}" "git clean -f xoá file chưa track"
-rule "${B}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" "rm -r trên thư mục rộng"
-# PowerShell/cmd: Remove-Item và alias (cả qua `cmd /c`), cờ -r(ecurse) hoặc /s, đích là ổ đĩa,
-# gốc ổ hiện tại, thư mục nhà, . .. * (kể cả \* và *.*), trong nháy đơn hoặc kép.
-# Dấu \ là dấu phân cách đường dẫn ở đây nên không coi là hết từ (.\dist không phải .).
-PSE='([[:space:];&|)"'"'"']|$)'
-Q='["'"'"']?'
-W='(\*(\.\*)?)?'
-PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(userprofile|home|homedrive|systemdrive)\}?[\\/]?\*?|%(userprofile|homepath|homedrive|systemdrive)%[\\/]?\*?|\.\.?[\\/]?\*?|\*(\.\*)?)'"${Q}"
-PSF='(-r[a-z]*(:\$true)?|/s)'
-PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
-rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
-rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})" "lệnh SQL xoá dữ liệu"
-rule "${B}dropdb${S}|prisma${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
-rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
-rule "twine${S}+upload|docker${O}${S}+push" "đẩy artifact lên registry"
-rule "terraform${O}${S}+(apply|destroy)|kubectl${O}${S}+(apply|delete|replace|rollout|scale|drain)|helm${O}${S}+(install|upgrade|uninstall|delete|rollback)" "thay đổi hạ tầng"
-rule "(vercel|netlify)[^;&|]*--prod|fly(ctl)?${O}${S}+deploy|${B}((npm|pnpm|yarn|bun)${S}+(run${S}+)?deploy|make${S}+deploy)${E}" "deploy"
-rule "gh${O}${S}+pr${S}+merge|gh${O}${S}+release${S}+create" "merge PR hoặc tạo release (quyết định của người)"
 # Chỉ lấy dòng khớp đầu tiên (-m 1): xét thứ tự luật trên mọi dòng khớp từng chậm gấp đôi main khi mọi dòng chỉ khớp luật
 # cuối. Lý do có thể khác bản cũ ở lệnh nhiều dòng, nhưng vẫn hỏi; không luật nào khớp riêng dòng đó thì vẫn hỏi.
 budget
@@ -887,15 +920,20 @@ nb_add() {
   # Cận trên số byte, không phụ thuộc locale: tên toàn ký tự 4 byte có số byte gấp 4 số ký tự (reviewer PR #69), mà
   # LC_ALL=C không giúp được trên Git Bash (Cygwin coi locale C là UTF-8, ${#RD} vẫn đếm ký tự: CI Windows PR #70).
   # Đường có ký tự ngoài ASCII thì tính 4 byte mỗi ký tự (UTF-8 dài nhất).
-  local b="${#RD}"
-  case "$RD" in
-    *[![:ascii:]]*) b=$((4 * b)) ;;
+  # Đối số (tuỳ chọn) 1/0: người gọi đã biết RD có/không có ký tự ngoài ASCII (vòng cd suy từ cur và từ nối vào), khỏi quét
+  # lại đường dài (một phép so mẫu trên ~1000 ký tự UTF-8 ~50 µs, mỗi cd nhiều lần).
+  local n="${#RD}" b
+  b="$n"
+  case "${1:-}" in
+    1) b=$((4 * n)) ;;
+    0) ;;
+    *) case "$RD" in *[![:ascii:]]*) b=$((4 * n)) ;; esac ;;
   esac
   nb=$((nb + b))
   # Công ghép (resolve_dir, nối mảng) cũng tính vào ngân sách UQW_MAX, ~2 µs mỗi ký tự với bash 3.2: lệnh gộp nhiều trần
   # (cd nhiều đoạn nháy, nhiều `cd .`, -C đường dài) dưới mọi trần từng mất 6,5 giây (reviewer PR #83). Theo ký tự, không
   # theo cận byte: nhân 4 thì đường tiếng Việt bị hỏi thừa (reviewer PR #84).
-  uqw=$((uqw + 2 * ${#RD}))
+  uqw=$((uqw + 2 * n))
   if [ "$nb" -gt "$BYTE_MAX" ]; then
     reason="push sau cd qua đường nối dồn quá dài: hơn $BYTE_MAX byte"
     return 1
@@ -913,6 +951,16 @@ uqw_reason() {
   reason="push sau cd hay git -C qua đường nối dồn quá dài hay quá nhiều đoạn nháy: không đọc hết các thư mục"
   np="$(printf '%s\n' "${dl[@]}" "${cl[@]}" "$RD" | awk '!s[$0]++ { n += gsub("/", "/") } END { print n + 0 }')"
   [ "$np" -gt "$PART_MAX" ] && reason="push sau cd qua đường nối dồn quá dài: hơn $PART_MAX thành phần"
+}
+# cur_props: tính chất của cur cho vòng cd (c_na: có ký tự ngoài ASCII, c_dd: có `..` hay `\`, c_se: có `/` cuối), quét
+# cur một lần; vòng cd cập nhật chúng khi nối từ tương đối mà khỏi quét lại.
+cur_props() {
+  c_na=""
+  c_dd=""
+  c_se=""
+  case "$cur" in *[![:ascii:]]*) c_na=1 ;; esac
+  case "$cur" in *..* | *\\*) c_dd=1 ;; esac
+  case "$cur" in */) c_se=1 ;; esac
 }
 # Đối số: trong nháy, hoặc chuỗi không có khoảng trắng. ARG_BS cho \<ký tự> là escape (bash:
 # main\ repo); ARG_PS coi \ là ký tự thường (PowerShell: C:\vnstock\; git push). Xét cả hai.
@@ -978,6 +1026,48 @@ expand_dir() {
     EN="$SD"
   fi
   return 0
+}
+
+# Đường tắt cho đoạn khớp (không quá 256 ký tự) chỉ gồm chữ thường (chữ, số, `-_./+@,`, các từ cách nhau bằng dấu cách
+# hay tab, có thể mở đầu bằng một dấu tách `;&|(` của GDRE): `cd ..`, `cd -P x/y`, `git -C x1/..`. Đối số cuối (last_arg, mọi regex đối số) khi
+# đó là từ cuối: không có nháy, `\` hay `;&|` thì không lần khớp nào vượt qua khoảng trắng, mà từ cuối khớp trọn; không
+# có `:` hay `=` nên không có tiền tố -Path:, --git-dir=… để bỏ. expand_dir trên từ đó: không nháy, `\`, `$`, backtick,
+# `%`, `~` nên strip_q, subst_dir, unquote_word (một đoạn) đều giữ nguyên, EO = EN = từ (EN rỗng khi quá 4096 ký tự), công
+# cộng vào uqw như expand_dir. Mỗi cd từng qua hai regex, hai lần subst_dir (bảy phép thay, nocasematch) và unquote_word:
+# phần lớn thời gian của 299 `cd ..` và 600 `git -C xN/..` (runner Windows chậm ~10 lần Linux).
+# Ký tự được phép: chữ, số (mọi chữ cái: không cái nào là khoảng trắng hay dấu đặc biệt của các bước đọc), `-_./+@,`, và
+# khoảng trắng ASCII giữa các từ. Mẫu case, không regex: bash biên dịch lại regex mỗi lần `=~` (~50 µs).
+AFS=" $(printf '\t')"
+AF=""
+# arg_read <đoạn khớp> <regex đối số>: như last_arg (kết quả trong LA); AF = 1 khi đi đường tắt.
+arg_read() {
+  local w="$1"
+  AF=""
+  if [ "${#w}" -le 256 ]; then
+    case "$w" in [\;\&\|\(]*) w="${w#?}" ;; esac
+    case "$w" in
+      *[!-[:alnum:]_./+@,$AFS]* | *[$AFS] | '') ;;
+      *[$AFS]*)
+        LA="${w##*[$AFS]}"
+        AF=1
+        return 0
+        ;;
+    esac
+  fi
+  last_arg "$1" "$2"
+}
+# arg_expand <LA> <bash|ps>: như expand_dir; sau arg_read đi đường tắt thì khỏi đọc lại.
+arg_expand() {
+  if [ -n "$AF" ]; then
+    EO="$1"
+    EN=""
+    uqw=$((uqw + 12 * ${#1}))
+    [ "${#1}" -le 4096 ] || return 0
+    uqw=$((uqw + (${#1} + 64) / 2))
+    EN="$1"
+    return 0
+  fi
+  expand_dir "$1" "$2"
 }
 
 # k_var <HOME|PWD|CLAUDE_PROJECT_DIR|USERPROFILE>: 0 khi lệnh không gán lại biến đó. Biến bị gán lại trong chính lệnh (tên
@@ -1058,26 +1148,9 @@ budget
 if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; }; then
   base="${cwd:-.}"
-  # Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục: mọi bước đã tuyến tính (PR #68–#71) nhưng lệnh ~490 KB vẫn mất
-  # ~14 giây với bash 3.2 ở UTF-8 (reviewer PR #71), quá timeout thì push chạy không hỏi. Lệnh push thật không dài
-  # tới vậy; các ca ~190 KiB của test-hooks vẫn đi hết đường phân tích (dưới trần).
-  PUSH_CMD_MAX=200000
-  # Đo lệnh như nhận (raw): cmd đã nối thêm các dạng đọc khác nên dài gấp mấy lần. Đếm byte (việc phân tích tốn theo
-  # byte; reviewer PR #72): ${#raw} đếm ký tự ở UTF-8, nên lệnh có ký tự ngoài ASCII mà cận 4 byte mỗi ký tự vượt trần
-  # thì đếm byte thật bằng wc (một pipe, không file tạm).
-  if [ "${#raw}" -gt "$PUSH_CMD_MAX" ]; then
-    reason="push trong lệnh quá dài: hơn $PUSH_CMD_MAX byte"
-  else
-    case "$raw" in
-      *[![:ascii:]]*)
-        if [ $((4 * ${#raw})) -gt "$PUSH_CMD_MAX" ]; then
-          rawb="$(printf '%s' "$raw" | LC_ALL=C wc -c)"
-          # So bằng [ (nhận dấu cách đầu của BSD wc), không bằng $((...)): output lạ (số kèm \r của wc.exe) làm
-          # $((...)) lỗi cú pháp và bash bỏ cả khối cổng push (reviewer PR #72). [ lỗi thì coi như quá trần.
-          [ "$rawb" -le "$PUSH_CMD_MAX" ] 2>/dev/null || reason="push trong lệnh quá dài: hơn $PUSH_CMD_MAX byte"
-        fi ;;
-    esac
-  fi
+  # Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục (push_long, PUSH_CMD_MAX ở trên): lệnh gốc có sẵn `git … push` thì đã
+  # hỏi trước khi dựng các dạng; tới đây là push chỉ thấy ở dạng đã đọc lại (nháy xé, thân bash -c…).
+  push_long && reason="push trong lệnh quá dài: hơn $PUSH_CMD_MAX byte"
   # cd của bash (kể cả trong bash -c '...', { }, if/then, có --, -P, -L), Set-Location/
   # Push-Location của PowerShell (kể cả -Path x, -Path:x, -PassThru).
   CDS='(cd|chdir|pushd|sl|set-location|push-location)'
@@ -1358,6 +1431,21 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # `${tên}`) và đích redirect sau tên lệnh có `$`, `${tên}` (`2>${LOG} cd M`, `cd>$LOG M`). Lượt RIÊNG, A giữ tiền tố
   # CDA và đích không có `$`: lần khớp giả sớm hơn (`echo "cd>$LOG "; cd>/dev/null M`, `echo ">${x} cd "; cd>x M`) có
   # đối số trong nháy nuốt cd thật mà A đọc (reviewer).
+  # rv_close: ghi phần dạng rv_fx (lượt nguồn) đã cộng vào các bộ đếm, khi dạng đó đọc xong (vòng sang dạng sau hay hết vòng;
+  # các lối `continue` giữa chừng đều qua đây, lối `break` thì đã có lý do hỏi).
+  rv_close() {
+    [ -n "$rv_fx" ] || return 0
+    rv_nb[rv_fx]=$((nb - rv_s[0]))
+    rv_uq[rv_fx]=$((uqw - rv_s[1]))
+    rv_gx[rv_fx]=$((ngx - rv_s[2]))
+    rv_gc[rv_fx]=$((ngc - rv_s[3]))
+    rv_dl[rv_fx]=$((${#dl[@]} - rv_s[4]))
+    rv_ok[rv_fx]=1
+    rv_fx=""
+  }
+  dlv=0
+  rv_ok=()
+  rv_fx=""
   for a in "$ARG_BS" "$ARG_PS" "$ARG_BSQ" "$ARG_PSQ" "$ARG_BSQE" R Q P D W A A2; do
     # Đã hỏi chắc (thư mục của phiên ở nhánh chính, hay thư mục chưa biết): khỏi duyệt cd.
     [ -n "$reason$unknown" ] && break
@@ -1415,8 +1503,24 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     GDRE="(^|[[:space:];&|(])(-C${S}+|--chdir(=|${S}+)|--git-dir(=|${S}+)|--work-tree(=|${S}+)|GIT_DIR=|GIT_WORK_TREE=)${a}"
     # Chuỗi hai -C trở lên liền nhau (chỉ khoảng trắng ở giữa): các -C của cùng một lệnh git, xem vòng chuỗi bên dưới.
     GCRE="(^|[[:space:];&|(])-C${S}+${a}(${S}+-C${S}+${a})+"
+    # Lượt ARG_PS (ARG_PSQ) trên dạng không có `\`: ARG_PS khớp đúng như ARG_BS (ARG_PSQ như ARG_BSQ), bỏ nháy kiểu PowerShell
+    # ra đúng như kiểu bash, nên lượt đó gom lại đúng các đường lượt trước đã gom và cộng đúng chừng ấy vào các bộ đếm. Lượt
+    # trùng từng là nửa thời gian của 299 `cd ..` (~0,3 giây trên Linux, runner Windows chậm ~10 lần). Lượt nguồn (ARG_BS,
+    # ARG_BSQ) ghi phần mỗi dạng cộng vào nb, uqw, ngx, ngc và số đường thêm vào dl (rv_*); lượt trùng cộng lại y như vậy
+    # (dlv: số đường lẽ ra đã thêm, cho mốc xét trần sớm bên dưới) mà không đọc lại. Cộng xong mà quá đúng một trong
+    # BYTE_MAX, GCX_MAX, GC_MAX (uqw dưới trần) thì đó là trần lượt thật chạm (mọi bộ đếm chỉ tăng, các lần kiểm khác ra như
+    # lượt nguồn): hỏi với lý do của nó. Quá UQW_MAX (lý do tuỳ chỗ dừng) hay nhiều trần thì đọc thật như trước.
+    rv_src=""
+    rv_rep=""
+    if [ -z "$rp" ] && [ "$um" = bash ] && [ "$q" != e ]; then
+      rv_src=1
+      rv_ok=()
+    fi
+    [ -z "$rp" ] && [ "$um" = ps ] && rv_rep=1
+    rv_fx=""
     for fx in "${!cforms[@]}"; do
       budget
+      rv_close
       f="${cforms[$fx]}"
       [ "$fx" -ge "$nf" ] && [ "$a" != "$ARG_BSQ" ] && continue
       # Không có nháy hay \ thì lượt từ ghép khớp đúng như lượt cũ: khỏi chạy lại (chuỗi dirs dài bậc hai theo số cd).
@@ -1426,8 +1530,43 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       if [ "$q" = e ]; then
         case "$f" in *'\"'*) ;; *) continue ;; esac
       fi
+      if [ -n "$rv_rep" ] && [ -n "${rv_ok[$fx]:-}" ]; then
+        case "$f" in
+          *\\*) ;;
+          *)
+            rv_n=$((nb + rv_nb[fx]))
+            rv_u=$((uqw + rv_uq[fx]))
+            rv_x=$((ngx + rv_gx[fx]))
+            rv_c=$((ngc + rv_gc[fx]))
+            if [ "$rv_u" -le "$UQW_MAX" ]; then
+              rv_o=""
+              [ "$rv_n" -gt "$BYTE_MAX" ] && rv_o="${rv_o}b"
+              [ "$rv_x" -gt "$GCX_MAX" ] && rv_o="${rv_o}x"
+              [ "$rv_c" -gt "$GC_MAX" ] && rv_o="${rv_o}c"
+              case "$rv_o" in
+                '')
+                  nb="$rv_n"
+                  uqw="$rv_u"
+                  ngx="$rv_x"
+                  ngc="$rv_c"
+                  dlv=$((dlv + rv_dl[fx]))
+                  continue
+                  ;;
+                b) reason="push sau cd qua đường nối dồn quá dài: hơn $BYTE_MAX byte"; break ;;
+                x) reason="push sau quá nhiều git -C: không đọc hết các thư mục"; break ;;
+                c) reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"; break ;;
+              esac
+            fi
+            ;;
+        esac
+      fi
+      if [ -n "$rv_src" ]; then
+        rv_fx="$fx"
+        rv_s=("$nb" "$uqw" "$ngx" "$ngc" "${#dl[@]}")
+      fi
       cur="$base"
       cl=("$base")
+      cur_props
       # $PWD là thư mục của phiên tới cd có thật đầu tiên. Sau đó không biết (kpc, subst_dir trả 1): chỗ đứng của guard (cur)
       # còn đổi theo cd không đổi thư mục của shell (trong `( … )`, trong chuỗi, popd, `cd -`; reviewer PR #172).
       # cd trần (cdbare, vòng cd không thấy nó) cũng đổi $PWD (reviewer PR #172).
@@ -1469,7 +1608,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           reason="cd có redirect trong đoạn lệnh quá dài: không đọc kịp thư mục"
           break 2
         fi
-        last_arg "$m" "$a"
+        arg_read "$m" "$a"
         # Token redirect bị lấy làm thư mục: lượt R đọc lại cd này.
         if [ -z "$rp" ]; then
           # Số fd tuỳ ý (`100>x`): mẫu rộng chỉ làm lượt R chạy thừa đôi khi, không hỏi thừa.
@@ -1480,7 +1619,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue; }
         # Đã unknown thì chắc hỏi: thôi đọc. continue thì từ hơn 64 đoạn (unquote_word trả 1 ở đoạn 65, lần đọc đắt nhất)
         # bỏ qua ngân sách bên dưới: 740 `git -C ("a"'b')×33` rồi push từng mất 10,9 giây với bash 3.2 (reviewer PR #83).
-        expand_dir "$LA" "$um" || { unknown=1; break 2; }
+        arg_expand "$LA" "$um" || { unknown=1; break 2; }
         if [ "$uqw" -gt "$UQW_MAX" ]; then
           uqw_reason
           break 2
@@ -1499,8 +1638,28 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           nb_add || break 2
           gone "$RD" || dl+=("$RD")
         fi
-        resolve_dir "$cur" "$t" "$tn"
-        nb_add || break 2
+        # Từ tương đối (nhánh `*)` của resolve_dir): RD là cur (bỏ một `/` cuối) + `/` + từ, nên RD có ký tự ngoài ASCII, có
+        # `..` hay `\` (gone trả 1) khi cur hay từ có, cur có `/` cuối khi từ có hay từ rỗng (`/` ở giữa không ghép được `..` hay ký tự
+        # nhiều byte với hai bên). Các tính chất của cur giữ trong c_na, c_dd, c_se: chuỗi `cd ..` nối dồn khỏi quét lại
+        # đường dài mỗi cd (trim_slash, nb_add, gone hai lần), mỗi lần ~50 µs trên ~1000 ký tự UTF-8 (long-dotchain4).
+        rq="$t"
+        if [ "$tn" != n ]; then
+          strip_q "$rq"
+          rq="$SQ"
+        fi
+        rf=1
+        case "$rq" in . | ./ | \~ | \~/* | /* | [A-Za-z]:*) rf="" ;; esac
+        if [ -n "$rf" ]; then
+          if [ -n "$c_se" ]; then RD="${cur%?}/$rq"; else RD="$cur/$rq"; fi
+          r_na="$c_na"
+          r_dd="$c_dd"
+          case "$rq" in *[![:ascii:]]*) r_na=1 ;; esac
+          case "$rq" in *..* | *\\*) r_dd=1 ;; esac
+          nb_add "${r_na:-0}" || break 2
+        else
+          resolve_dir "$cur" "$t" "$tn"
+          nb_add || break 2
+        fi
         # cd chỉ khớp nhờ tiền tố mới (time, x=1, ...) có thể là chữ trong chuỗi (echo "x=1 cd W"): chỉ thêm thư mục,
         # không đổi chỗ đứng cho các cd sau, nên cd thật phía sau vẫn được đọc như trước (reviewer 4.10).
         if [ -n "$nw" ]; then
@@ -1510,9 +1669,19 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         # cd tới thư mục không có thì lỗi và shell ở lại chỗ cũ, như bash: không nối các cd sau vào nó (đường dài dần,
         # bậc hai theo số cd, 4.3), và `cd nope; cd sub` được đọc đúng là <chỗ cũ>/sub. Thư mục lệnh tạo trước khi cd
         # (mkdir a && cd a && cd ../m) thì lúc hook chạy cd -L/-P qua nó cũng lỗi, nên nối vào cũng không hỏi thêm được.
-        gone "$RD" && continue
+        if [ -z "$rf" ] || [ -z "$r_dd" ]; then
+          gone "$RD" && continue
+        fi
         cur="$RD"
         cl+=("$cur")
+        if [ -n "$rf" ]; then
+          c_na="$r_na"
+          c_dd="$r_dd"
+          c_se=""
+          case "$rq" in */ | '') c_se=1 ;; esac
+        else
+          cur_props
+        fi
       done
       dl+=("${cl[@]}")
       # Lượt P chỉ thêm thư mục dạng N (cl không đổi): vòng -C không có gì mới.
@@ -1534,9 +1703,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           reason="push sau quá nhiều git -C: không đọc hết các thư mục"
           break 3
         fi
-        last_arg "$m" "$a"
+        arg_read "$m" "$a"
         [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue; }
-        expand_dir "$LA" "$um" || { unknown=1; break 3; }
+        arg_expand "$LA" "$um" || { unknown=1; break 3; }
         if [ "$uqw" -gt "$UQW_MAX" ]; then
           uqw_reason
           break 3
@@ -1587,9 +1756,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
             reason="push sau quá nhiều git -C: không đọc hết các thư mục"
             break 4
           fi
-          last_arg "$m" "$a"
+          arg_read "$m" "$a"
           [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue 2; }
-          expand_dir "$LA" "$um" || { unknown=1; break 4; }
+          arg_expand "$LA" "$um" || { unknown=1; break 4; }
           if [ "$uqw" -gt "$UQW_MAX" ]; then
             uqw_reason
             break 4
@@ -1630,6 +1799,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         done
       done
     done
+    rv_close
     # Trần PART_MAX và DIR_MAX xét sớm (sau lượt đọc), như ở cuối mà không đợi đọc hết: các lượt sau chỉ thêm đường (dl
     # không bớt), nên đã quá trần thì thôi đọc. Đợi tới cuối thì 600 `git -C xN/..` đọc đủ 4 lượt (~2 giây trên Linux), và
     # long-dotparts chỉ chạm PART_MAX qua ngân sách UQW_MAX ở lượt thứ 4 (~0,7 giây): runner chậm chạm ngân sách thời gian
@@ -1640,12 +1810,16 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # CI Windows. Lần xét không chạm trần thì để bước ở cuối lo, như trước. Một lần awk: bỏ trùng, in các đường rồi số thành
     # phần (dòng mở đầu bằng \001), đường không `gone` đếm như ở cuối. Vòng không break khi nd quá DIR_MAX: dòng số thành
     # phần là dòng cuối, break sớm thì mất np.
-    if [ -z "$reason" ] && [ -z "$ekd" ] && { [ "${#dl[@]}" -gt "$DIR_MAX" ] || [ "$((nb + ${#base}))" -gt "$PART_MAX" ]; }; then
+    if [ -z "$reason" ] && [ -z "$ekd" ] && { [ "$((${#dl[@]} + dlv))" -gt "$DIR_MAX" ] || [ "$((nb + ${#base}))" -gt "$PART_MAX" ]; }; then
       ekd=1
       budget
       nd=0
       np=0
-      for d in $(printf '%s\n' "${dl[@]}" | awk '!s[$0]++ { print; n += gsub("/", "/") } END { printf "\001%d\n", n }'); do
+      # awk chỉ in các đường khi số đường khác nhau quá DIR_MAX: không quá thì nd (đường không `gone` trong số đó) cũng
+      # không quá, khỏi xét `gone` từng đường (một phép so mẫu trên mỗi đường dài: ~0,09 giây với 290 đường nối dồn
+      # ~1000 ký tự UTF-8, long-dotchain4).
+      for d in $(printf '%s\n' "${dl[@]}" | awk -v dm="$DIR_MAX" '!s[$0]++ { u[++k] = $0; n += gsub("/", "/") }
+          END { if (k > dm) for (i = 1; i <= k; i++) print u[i]; printf "\001%d\n", n }'); do
         budget
         case "$d" in $'\001'*) np="${d#?}"; continue ;; esac
         [ -n "$d" ] || continue
@@ -1664,10 +1838,13 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   if [ -n "$cdbare" ] && [ -z "$reason" ]; then
     if ! k_var HOME; then unknown=1; elif [ -n "${HOME:-}" ]; then dl+=("$HOME"); fi
   fi
-  budget
-  dirs="$(printf '%s\n' "${dl[@]}" | awk '!s[$0]++')"
   [ -n "$unknown" ] && reason="push vào thư mục chưa biết trước (biến hoặc lệnh lồng)"
   [ -n "$longw" ] && [ -z "$reason" ] && reason="push sau cd qua từ có nháy hay dấu thoát dài hơn 4096 ký tự: không đọc được thư mục"
+  # Đã có lý do thì các bước dưới không đọc dirs: khỏi bỏ trùng (một awk trên mọi đường đã gom, ~0,07 giây với chuỗi cd nối
+  # dồn chạm BYTE_MAX, long-dotchain4).
+  budget
+  dirs=""
+  [ -n "$reason" ] || dirs="$(printf '%s\n' "${dl[@]}" | awk '!s[$0]++')"
   # Đọc nhánh theo thư mục THẬT, không theo cách viết: 299 `cd ..` là 299 đường khác chữ mà chỉ vài thư mục thật, mỗi đường
   # có `..` từng tốn hai subshell chạy git (tới SUB_MAX: ~10 giây trên Git Bash, ca long-manydotdot đỏ chập chờn). Một
   # subshell cd lần lượt tới mọi đường (builtin, không fork) theo cả hai cách: -P (vật lý, như git -C) và -L (logic, như cd
@@ -1694,11 +1871,35 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   budget
   if [ -z "$reason" ] && [ "$nd" -gt 0 ]; then
     # Mỗi đường tính từ chỗ đứng của hook: cd về đó sau mỗi lần; không về được thì in dòng không bắt đầu bằng / và thôi.
+    # Đường chuẩn A (tuyệt đối, cd -P tới đó ra đúng A: không symlink, không `.`, `..`) rồi chỉ `/..` lặp lại (299 `cd ..`):
+    # cha của A là cha vật lý, nên cd -P và cd -L (rút `..` theo chữ) cùng tới A bỏ k thành phần cuối (gốc thì ở gốc), và
+    # tới được (cd tới A đã đi qua mọi tầng trên). Tính bằng chuỗi, khỏi cd: mỗi cd như vậy duyệt lại k thành phần, 300
+    # đường là ~90000 lần tra (~0,13 giây trên Linux, Git Bash chậm hơn nhiều).
     phys="$(here="$PWD"
+      ca=""
       for d in $dirs; do
         [ "$SECONDS" -lt "$TMAX" ] || { echo '?'; exit 0; }
         [ -n "$d" ] || continue
         gone "$d" && continue
+        if [ -n "$ca" ]; then
+          case "$d" in
+            ("$ca"/..*)
+              # cr (bắt đầu bằng `/..`) chỉ gồm `/` và `.`, không `//`, `...`, `/./`, `/.` cuối: các thành phần đều là `..`
+              # (có thể thêm một `/` cuối). Mẫu case, không regex: ~60 µs mỗi đường dài với regex.
+              cr="${d#"$ca"}"
+              if case "$cr" in (*[!/.]* | *//* | *...* | */./* | */.) false ;; (*) true ;; esac; then
+                ck=$((${#cr} / 3))
+                cp="$ca"
+                while [ "$ck" -gt 0 ] && [ -n "$cp" ]; do
+                  cp="${cp%/*}"
+                  ck=$((ck - 1))
+                done
+                printf '%s\n' "${cp:-/}"
+                continue
+              fi
+              ;;
+          esac
+        fi
         for o in -P -L; do
           # Mẫu có `(` mở: bash 3.2 đọc `)` của mẫu case trong $(...) là dấu đóng $(...) (lỗi cú pháp, hook exit 1).
           case "$o:$d" in (-L:*..*) ;; (-L:*) continue ;; esac
@@ -1706,6 +1907,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           # đặt PWD thành đường vật lý, không fork như $(pwd -P).
           if CDPATH='' cd "$o" -- "$d" 2>/dev/null && CDPATH='' cd -P . 2>/dev/null; then
             case "$PWD" in (*"$nl"*) echo '?' ;; (*) printf '%s\n' "$PWD" ;; esac
+            case "$o:$d" in (-P:/*) [ "$PWD" = "$d" ] && [ "$d" != / ] && ca="$d" ;; esac
           fi
           CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; }
         done
