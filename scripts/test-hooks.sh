@@ -90,6 +90,18 @@ nl=$'\n'
 bash42=""
 # shellcheck disable=SC2016  # biểu thức được bash con mở rộng
 [ "$(BASH_COMPAT=42 bash -c 'x=a; printf %s "${x/a/"b"}"' 2>/dev/null)" = '"b"' ] && bash42=42
+# Đếm việc trong bash của guard (vòng cd, lần gọi hàm đọc đường, cd của vòng đọc nhánh: builtin, không fork nên không đếm
+# được bằng wrapper trên PATH) qua xtrace: guard_trace <file input> <locale> chạy guard với bash -x, giữ output trong gt_out
+# và vết trong $tmp/gtrace.txt; gt_count <ERE> đếm dòng vết khớp. Số đếm không phụ thuộc tốc độ máy. Git Bash bỏ qua: xtrace
+# làm guard chậm vài lần, runner Windows có thể chạm ngân sách thời gian (lý do khác, ca đỏ không vì đếm việc).
+win=""
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) win=1 ;; esac
+guard_trace() {
+  gt_out="$(LC_ALL="$2" KIT_JSON_TOOL="$mode" bash -x "$hooks/guard-irreversible.sh" < "$1" 2> "$tmp/gtrace.txt")"
+}
+gt_count() {
+  grep -cE -- "$1" "$tmp/gtrace.txt"
+}
 # RUN=<hàm>: chạy guard qua hàm đó (nofile, nofile50: xem khối "không tạo được file tạm").
 expect_guard() {
   local want="$1" cmd="$2" dir="${3:-$work}" inp
@@ -935,6 +947,27 @@ EOF
       [ "$nak" -ge 1 ] && [ "$nak" -le 4 ] ;;
     *) bad "guard phải hỏi vì nhánh main (có bọc awk) [$mode]: 299 cd .. rồi cd nhánh chính → $out" ;;
   esac
+  # Lượt trùng, đọc lại từng cd và vòng đọc nhánh (bước 2 của PR #182): ca này từng ~0,9 giây trên Linux (gấp ~10 lần trên
+  # runner Windows, ngân sách 6 giây). Lệnh không có `\`: lượt ARG_PS (ARG_PSQ) gom đúng như ARG_BS (ARG_BSQ), cộng lại bộ đếm
+  # mà không đọc lại (1204 → 602 vòng cd); `cd ..` là từ thường, khỏi last_arg, expand_dir (2400 lần gọi); `<cwd>/..`×k
+  # tính bằng chuỗi, khỏi cd (610 lần cd -P, -L). Đếm bằng xtrace.
+  if [ -z "$win" ]; then
+    # cwd vật lý: đường tắt chỉ dùng khi cd -P tới cwd ra đúng chữ của nó (macOS: $tmp dưới /var/folders hay /tmp, symlink
+    # sang /private; cwd qua symlink thì guard đọc như main, đúng mà chậm).
+    bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$(cd "$work" && pwd -P)" > "$tmp/dd299.json"
+    guard_trace "$tmp/dd299.json" "${LC_ALL-}"
+    case "$gt_out" in
+      *'nhánh main'*)
+        n1="$(gt_count '^\+ ncd=[0-9]+$')"
+        n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
+        n3="$(gt_count '^\+\+ cd -[PL] -- ')"
+        # Cận dưới: vết rỗng hay khác dạng (BASH_XTRACEFD, PS4 trong môi trường) thì số đếm là 0, test không kiểm gì.
+        assert "299 cd ..: lượt trùng không đọc lại [$mode] → $n1 vòng cd" [ "$n1" -ge 299 ] && [ "$n1" -le 610 ]
+        assert "299 cd ..: cd .. khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -ge 1 ] && [ "$n2" -le 16 ]
+        assert "299 cd ..: <cwd>/..×k khỏi cd khi đọc nhánh [$mode] → $n3 lần cd" [ "$n3" -ge 1 ] && [ "$n3" -le 24 ] ;;
+      *) bad "guard phải hỏi vì nhánh main (xtrace) [$mode]: 299 cd .. rồi cd nhánh chính → $gt_out" ;;
+    esac
+  fi
   # Monorepo (reviewer PR #55): cd packages/p1 rồi cd ../p2 … ../p40, mỗi đường có `..` khác chữ nhau nhưng là 40 thư mục
   # thật: dưới SUB_MAX nên đọc đủ, không hỏi thừa; cuối cùng cd vào repo ở nhánh chính thì phải hỏi.
   mono="$tmp/mono"
@@ -1112,6 +1145,18 @@ EOF
     *'hơn 512 đường'*) assert "DIR_MAX: thôi đọc sau lượt đầu chạm trần [$mode] → $ngd lần grep vòng -C" [ "$ngd" -eq 1 ] ;;
     *) bad "guard phải hỏi vì trần DIR_MAX (có bọc grep) [$mode]: 600 git -C xN/.. → $out" ;;
   esac
+  # `git -C xN/..` là từ thường: khỏi last_arg, expand_dir (1202 lần gọi trên main, ~0,4 giây trên Linux).
+  if [ -z "$win" ]; then
+    bash_input "cd \"$work\"; ${gx}git push origin HEAD" "$work" > "$tmp/gitc600.json"
+    guard_trace "$tmp/gitc600.json" "${LC_ALL-}"
+    case "$gt_out" in
+      *'hơn 512 đường'*)
+        n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
+        n5="$(gt_count '^\+ ncd=[0-9]+$')"
+        assert "600 git -C xN/..: khỏi last_arg, expand_dir [$mode] → $n2 lần gọi, $n5 vòng cd" [ "$n5" -ge 1 ] && [ "$n2" -le 16 ] ;;
+      *) bad "guard phải hỏi vì trần DIR_MAX (xtrace) [$mode]: 600 git -C xN/.. → $gt_out" ;;
+    esac
+  fi
   # Đường thật có xuống dòng (qua symlink, reviewer PR #68): pwd -P in ra hai dòng, vòng đọc theo dòng cắt đôi đường và
   # repo ở nhánh chính không được đọc. Hệ không tạo được tên có xuống dòng (Windows) thì bỏ qua.
   if [ ! -e "$tmp/nl" ] && mkdir -p "$tmp/a$nl/b" 2>/dev/null && ln -s "$tmp/a$nl/b" "$tmp/nl" 2>/dev/null; then
@@ -1895,6 +1940,22 @@ for mode in $modes; do
     *'push trong lệnh quá dài'*) ok ;;
     *) bad "guard phải đếm PUSH_CMD_MAX theo byte [$mode]: lệnh 108000 ký tự 3 byte → [$out]" ;;
   esac
+  # Lệnh gốc quá PUSH_CMD_MAX mà có sẵn `git … push`: hỏi trước khi dựng các dạng (nối dòng, bỏ nháy, Unicode, thân bash -c),
+  # mỗi bước một lần grep, sed, awk hay tr trên ~230 KB (24–27 lần trên main, ~0,6 giây trên Linux). Đếm qua wrapper.
+  if [ ! -x "$tmp/fkcnt/grep" ]; then
+    mkdir -p "$tmp/fkcnt"
+    for t in grep sed awk tr; do
+      printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$t" "$tmp/fkcnt.log" "$(command -v "$t")" > "$tmp/fkcnt/$t"
+      chmod +x "$tmp/fkcnt/$t"
+    done
+  fi
+  : > "$tmp/fkcnt.log"
+  out="$(PATH="$tmp/fkcnt:$PATH" LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-qwordu.json")"
+  nfk="$(grep -c . "$tmp/fkcnt.log")"
+  case "$out" in
+    *'push trong lệnh quá dài'*) assert "PUSH_CMD_MAX hỏi trước khi dựng các dạng [$mode] → $nfk lần grep/sed/awk/tr" [ "$nfk" -ge 1 ] && [ "$nfk" -le 10 ] ;;
+    *) bad "guard phải hỏi vì PUSH_CMD_MAX (có bọc grep/sed/awk/tr) [$mode] → [$out]" ;;
+  esac
   out="$(KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-dotparts.json" 2>&1)"
   case "$out" in
     *'hơn 60000 thành phần'*) ok ;;
@@ -1942,6 +2003,19 @@ for mode in $modes; do
     *'hơn 2000000 byte'*) ok ;;
     *) bad "guard phải đếm BYTE_MAX theo byte [$mode]: chuỗi cd nối dồn tên ký tự 3 byte → [$out]" ;;
   esac
+  # Lượt ARG_PS trùng ARG_BS (lệnh không có `\`): cộng lại bộ đếm sau lượt đầu là quá BYTE_MAX, khỏi đọc lại (567 → ≤ 300
+  # vòng cd); `cd ..` nối vào cur khỏi resolve_dir (quét lại đường dài: ~0,8 giây trên Linux ở UTF-8 trên main).
+  if [ -z "$win" ]; then
+    guard_trace "$tmp/long-dotchain4.json" C.UTF-8
+    case "$gt_out" in
+      *'hơn 2000000 byte'*)
+        n1="$(gt_count '^\+ ncd=[0-9]+$')"
+        n4="$(gt_count '^\+ resolve_dir ')"
+        assert "dotchain4: chạm BYTE_MAX sau một lượt [$mode] → $n1 vòng cd" [ "$n1" -ge 200 ] && [ "$n1" -le 300 ]
+        assert "dotchain4: cd .. khỏi resolve_dir [$mode] → $n4 lần gọi" [ "$n4" -le 8 ] ;;
+      *) bad "guard phải đếm BYTE_MAX theo byte (xtrace) [$mode] → [$gt_out]" ;;
+    esac
+  fi
   case "$(KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-dotchain.json")" in
     *'nối dồn quá dài'*) ok ;;
     *) bad "guard phải hỏi vì trần BYTE_MAX trước khi gom hết chuỗi cd nối dồn [$mode]" ;;
