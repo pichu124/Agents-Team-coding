@@ -457,6 +457,59 @@ rc=$?
 assert "NC: validate-kit không được báo ; hay && ở giữa, rc=\$?, comment, thông báo của lint → $out" [ "$rc" -eq 0 ]
 cp "$tmp/lib.sh.orig" "$lib"
 
+# ND. `assert "…" [ a ] && [ b ]`: bash chỉ đưa `[ a ]` cho assert, `[ b ]` chạy ngoài nên sai cũng không báo (cận trên của
+#     các ca đếm việc trong test-hooks từng không được kiểm, #184). validate-kit đỏ, nêu file:dòng của assert, kể cả khi nối
+#     dòng. Dòng vi phạm dựng bằng $as để chính file này không vi phạm.
+as='assert'
+first=$(($(wc -l < "$lib") + 1))
+{
+  echo 'assert() { shift; "$@"; }'
+  echo "$as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"                      # +1
+  echo "$as \"x\" [ \$# -ge 1 ] || [[ \$# -le 0 ]]"                    # +2
+  echo "  case x in *) $as \"a; \$(echo \"b\")\" [ \$# -ge 1 ] && ! [ \$# -le 0 ] ;; esac" # +3
+  printf '%s\n' "$as \"x\" \\" '  [ $# -ge 1 ] && [ $# -le 0 ]'      # +4 (nối dòng bằng \)
+  printf '%s\n' "$as \"x\" [ \$# -ge 1 ] &&" '  [ $# -le 0 ]'         # +6 (toán tử cuối dòng)
+  echo "$as \"x\" true 2>&1 && test \$# -le 0"                       # +8
+} >> "$lib"
+out="$(cd "$n" && ./scripts/validate-kit.sh 2>&1)"
+rc=$?
+assert "ND: validate-kit phải đỏ khi assert nối điều kiện bằng && hay || → $out" [ "$rc" -ne 0 ]
+for i in 1 2 3 4 6 8; do
+  case "$out" in
+    *".claude/hooks/lib.sh:$((first + i)): "*) ok ;;
+    *) bad "ND: phải báo .claude/hooks/lib.sh:$((first + i)) → $out" ;;
+  esac
+done
+assert "ND: chỉ báo đúng 6 dòng vi phạm → $out" [ "$(grep -c 'lib\.sh:[0-9]*: ' <<<"$out")" = 6 ]
+case "$out" in
+  *in_range*) ok ;;
+  *) bad "ND: thông báo phải nêu cách sửa (in_range hay tách hai assert) → $out" ;;
+esac
+msg="$(grep -m 1 'lib\.sh:[0-9]*: ' <<<"$out")"
+cp "$tmp/lib.sh.orig" "$lib"
+{
+  echo 'assert() { shift; "$@"; }'
+  echo "# $as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"
+  echo "  : x # $as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"
+  echo "$as \"x\" [ \$# -ge 1 ]"
+  echo "$as \"[ a ] && [ b ]\" [ \$# -ge 1 ]"
+  echo "$as '[ a ] && [ b ]' [ \$# -ge 1 ]"
+  echo "$as \"\$([ \$# -ge 1 ] && [ \$# -ge 0 ] && echo x)\" [ \$# -ge 1 ]"
+  echo "$as \"x\" [ \$((1 + 2)) -ge 1 ]"
+  echo "$as \"x\" in_range 1 1 4"
+  echo "$as \"x\" [ \$# -ge 1 ]; [ \$# -ge 1 ] && [ \$# -ge 0 ]"
+  echo "$as \"x\" [ \$# -ge 1 ] && echo y"
+  echo "[ \$# -ge 1 ] && [ \$# -ge 0 ] && $as \"x\" [ \$# -ge 1 ]"
+  echo ": \"$as x [ a ] && [ b ]\""
+  printf '%s\n' "$as \"x\" \\" '  [ $# -ge 1 ]' '[ $# -ge 1 ] && [ $# -ge 0 ]'
+} >> "$lib"
+case "$msg" in *"'"*) bad "ND: thông báo của lint không được có nháy đơn → $msg" ;; esac
+printf ": '%s'\n" "$msg" >> "$lib"
+out="$(cd "$n" && ./scripts/validate-kit.sh 2>&1)"
+rc=$?
+assert "ND: validate-kit không được báo comment, chuỗi, in_range, lệnh sau ;, && sang lệnh thường, thông báo của lint → $out" [ "$rc" -eq 0 ]
+cp "$tmp/lib.sh.orig" "$lib"
+
 # O. File shell chỉ repo kit mới có (installer không chép): ở repo đích, file cùng tên là của dự án,
 #    validate-kit không kiểm (lint, bash -n, shellcheck). Ở bản chép repo kit thì vẫn kiểm.
 repo_only="scripts/install-kit.sh scripts/test-install.sh scripts/test-plugin.sh plugin/run-hook.sh
