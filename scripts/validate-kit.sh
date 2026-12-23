@@ -192,6 +192,52 @@ for sh in "${shell_files[@]}"; do
     err "$sh:$n: \$? đứng sau \$(...) trong cùng lệnh là mã thoát của \$(...), không phải của lệnh trước; lưu rc=\$? ngay sau lệnh rồi dùng \"\$rc\""
   done < <(grep -nE -- '\$\([^;&|]*\$\?' "$sh" | grep -Ev '^[0-9]+:[[:space:]]*#')
 done
+# `assert "…" [ a ] && [ b ]`: bash chỉ đưa `[ a ]` cho assert, `[ b ]` chạy ngoài nên sai cũng không báo test đỏ (cận trên
+# của các ca đếm việc trong test-hooks từng không được kiểm, #184). awk nối các dòng của một lệnh (`\`, `&&` hay `||` cuối
+# dòng), thay phần trong nháy và $(...) bằng _, bỏ comment, rồi tìm assert ở vị trí lệnh có && hay || nối sang một phép kiểm
+# ([, [[, test, in_range). In số dòng đầu của lệnh. split(s, a, "") như lex_awk của guard: chạy trên BWK, mawk, gawk.
+assert_chain='
+  function mask(s,   ch, n, i, c, st, d, o) {
+    n = split(s, ch, ""); d = 0; o = ""
+    for (i = 1; i <= n; i++) {
+      c = ch[i]
+      if (st[d] == "q") { if (c == "\047") d--; o = o "_"; continue }
+      if (c == "\\") { i++; o = o "__"; continue }
+      if (st[d] == "d") {
+        if (c == "\"") d--
+        else if (c == "$" && ch[i + 1] == "(") { st[++d] = "c"; i++; o = o "_" }
+        o = o "_"; continue
+      }
+      if (c == "\"") { st[++d] = "d"; o = o "_"; continue }
+      if (c == "\047") { st[++d] = "q"; o = o "_"; continue }
+      if (c == "$" && ch[i + 1] == "(") { st[++d] = "c"; i++; o = o "__"; continue }
+      if (d) {
+        if (c == "(") st[++d] = "c"
+        else if (c == ")") d--
+        o = o "_"; continue
+      }
+      if (c == "#" && (i == 1 || ch[i - 1] ~ /[ \t;&|()]/)) break
+      o = o c
+    }
+    return o
+  }
+  function check(   m) {
+    if (cmd !~ /assert/) return
+    m = mask(cmd)
+    if (m ~ /(^|[;&|(){]|(^|[ \t;])(then|do|else))[ \t]*assert[ \t]([^;&|]|>&)*(&&|\|\|)[ \t]*(![ \t]+)?(\[|(test|in_range)[ \t])/) print first
+  }
+  { sub(/\r$/, "") }
+  cmd == "" { first = FNR }
+  /^[ \t]*#/ && cmd == "" { next }
+  /\\$/ { cmd = cmd substr($0, 1, length($0) - 1) " "; next }
+  /(&&|\|\|)[ \t]*$/ && (cmd $0) ~ /assert/ { cmd = cmd $0 " "; next }
+  { cmd = cmd $0; check(); cmd = "" }
+  END { if (cmd != "") check() }'
+for sh in "${shell_files[@]}"; do
+  while read -r n; do
+    err "$sh:$n: assert \"…\" [ a ] && [ b ] chỉ đưa [ a ] cho assert, [ b ] sai cũng không báo. Dùng in_range hay một hàm gộp điều kiện, hoặc tách hai assert"
+  done < <(LC_ALL=C awk "$assert_chain" "$sh" | tr -d '\r')
+done
 # Hook không dùng here-doc, <<<, <(...) hay >(...): bash đi qua file tạm hay /dev/fd, đĩa đầy hay TMPDIR không ghi
 # được thì vòng đọc không chạy lần nào và guard cho qua (PR #21), hay hook của plugin không chạy (PR #35). Duyệt
 # chuỗi trong bộ nhớ (text_grep của lib.sh). Báo theo dòng: dịch bit $((a << 2)) cũng bị báo, viết bằng phép nhân.
