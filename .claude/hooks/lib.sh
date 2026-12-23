@@ -33,10 +33,10 @@ _json_get_raw() {
     printf '%s' "$json" | jq -r --arg p "$path" 'getpath($p | split(".")) // empty | tostring' 2>/dev/null
     return 0
   fi
-  # Chạy thẳng script với từng ứng viên của hook_python: dò `import json` trước mỗi lần đọc là hai lần khởi động Python cho
-  # mỗi khoá (guard đọc ba khoá: 6 lần mỗi lệnh, ~0,15 giây trên Linux, chậm hơn nhiều trên Windows). Script lỗi (mã khác 0)
-  # thì mới dò: Python chạy được (script lỗi) thì giữ kết quả như trước, không chạy được (bản giả Microsoft Store, không
-  # có trong PATH) thì sang ứng viên kế.
+  # Chạy thẳng script với từng ứng viên của hook_python, không dò `import json` trước: dò rồi đọc là hai lần khởi động
+  # Python cho mỗi khoá (guard đọc ba khoá: 6 lần mỗi lệnh, ~0,15 giây trên Linux, chậm hơn nhiều trên Windows). Script bắt
+  # mọi lỗi của nó rồi thoát 0 (in rỗng, như trước), nên mã khác 0 nghĩa là Python này không chạy được (bản giả Microsoft
+  # Store, không có trong PATH, không import được json): sang ứng viên kế, bản giả cũng chỉ bị gọi một lần mỗi khoá.
   case "${KIT_JSON_TOOL:-auto}" in
     auto | python)
       local out c
@@ -46,14 +46,14 @@ _json_get_raw() {
 import json, sys
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+    for k in sys.argv[1].split("."):
+        d = d.get(k) if isinstance(d, dict) else None
+    if d is not None:
+        s = str(d).lower() if isinstance(d, bool) else str(d)
+        sys.stdout.buffer.write(s.encode("utf-8") + b"\n")
 except Exception:
-    sys.exit(0)
-for k in sys.argv[1].split("."):
-    d = d.get(k) if isinstance(d, dict) else None
-if d is not None:
-    s = str(d).lower() if isinstance(d, bool) else str(d)
-    sys.stdout.buffer.write(s.encode("utf-8") + b"\n")
-' "$path" 2>/dev/null)" || "$c" -c 'import json' >/dev/null 2>&1; then
+    pass
+' "$path" 2>/dev/null)"; then
           [ -z "$out" ] || printf '%s\n' "$out"
           return 0
         fi
