@@ -2643,7 +2643,7 @@ if [ -n "$py" ]; then
   esac
   # python3 giả (bản Microsoft Store trên Windows: có trong PATH mà không chạy được, in lỗi, mã khác 0): bỏ qua, đọc bằng
   # ứng viên kế (python), như trước.
-  printf '#!/bin/sh\necho "Python was not found" >&2\nexit 9009\n' > "$tmp/pyfake/python3"
+  printf '#!/bin/sh\necho x >> "%s"\necho "Python was not found" >&2\nexit 49\n' "$tmp/pyfake.log" > "$tmp/pyfake/python3"
   printf '#!/bin/sh\nexec "%s" "$@"\n' "$realpy" > "$tmp/pyfake/python"
   chmod +x "$tmp/pyfake/python3" "$tmp/pyfake/python"
   out="$(bash_input "git -C \"$on_main\" push origin HEAD" "$work" | PATH="$tmp/pyfake:$PATH" KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh")"
@@ -2651,6 +2651,10 @@ if [ -n "$py" ]; then
     *'nhánh main'*) ok ;;
     *) bad "guard phải bỏ python3 giả và đọc JSON bằng python → [$out]" ;;
   esac
+  # Bản giả cũng chỉ bị gọi một lần mỗi khoá (Windows chưa cài Python: mọi lệnh đều qua bản giả).
+  nfake="$(grep -c . "$tmp/pyfake.log")"
+  assert "python3 giả: wrapper ghi được → $nfake lần" [ "$nfake" -ge 1 ]
+  assert "python3 giả: mỗi khoá một lần gọi → $nfake lần" [ "$nfake" -le 3 ]
 fi
 
 # Post-edit format: không bao giờ chặn, kể cả khi file không tồn tại.
