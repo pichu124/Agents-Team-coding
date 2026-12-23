@@ -470,17 +470,21 @@ first=$(($(wc -l < "$lib") + 1))
   printf '%s\n' "$as \"x\" \\" '  [ $# -ge 1 ] && [ $# -le 0 ]'      # +4 (nối dòng bằng \)
   printf '%s\n' "$as \"x\" [ \$# -ge 1 ] &&" '  [ $# -le 0 ]'         # +6 (toán tử cuối dòng)
   echo "$as \"x\" true 2>&1 && test \$# -le 0"                       # +8
+  echo "$as \"x\" [ -s lib.sh ] && ! grep -q foo lib.sh"             # +9
+  printf '%s\n' "$as \"x\" [ \$# -ge 1 ] && # cận dưới" '  # cận trên' '  [ $# -le 0 ]' # +10 (comment chen sau toán tử)
+  printf '%s\n' '# C:\' "$as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"     # +14 (\ cuối comment không nối dòng)
+  printf '%s\n' ': # C:\' "$as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"   # +16
 } >> "$lib"
 out="$(cd "$n" && ./scripts/validate-kit.sh 2>&1)"
 rc=$?
 assert "ND: validate-kit phải đỏ khi assert nối điều kiện bằng && hay || → $out" [ "$rc" -ne 0 ]
-for i in 1 2 3 4 6 8; do
+for i in 1 2 3 4 6 8 9 10 14 16; do
   case "$out" in
     *".claude/hooks/lib.sh:$((first + i)): "*) ok ;;
     *) bad "ND: phải báo .claude/hooks/lib.sh:$((first + i)) → $out" ;;
   esac
 done
-assert "ND: chỉ báo đúng 6 dòng vi phạm → $out" [ "$(grep -c 'lib\.sh:[0-9]*: ' <<<"$out")" = 6 ]
+assert "ND: chỉ báo đúng 10 dòng vi phạm → $out" [ "$(grep -c 'lib\.sh:[0-9]*: ' <<<"$out")" = 10 ]
 case "$out" in
   *in_range*) ok ;;
   *) bad "ND: thông báo phải nêu cách sửa (in_range hay tách hai assert) → $out" ;;
@@ -491,11 +495,15 @@ cp "$tmp/lib.sh.orig" "$lib"
   echo 'assert() { shift; "$@"; }'
   echo "# $as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"
   echo "  : x # $as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"
+  echo "# ví dụ; $as \"x\" [ \$# -ge 1 ] && [ \$# -le 0 ]"
+  echo "$as \"x\" [ \$# -ge 1 ] # xem && [ b ]"
   echo "$as \"x\" [ \$# -ge 1 ]"
   echo "$as \"[ a ] && [ b ]\" [ \$# -ge 1 ]"
   echo "$as '[ a ] && [ b ]' [ \$# -ge 1 ]"
   echo "$as \"\$([ \$# -ge 1 ] && [ \$# -ge 0 ] && echo x)\" [ \$# -ge 1 ]"
   echo "$as \"x\" [ \$((1 + 2)) -ge 1 ]"
+  echo '# shellcheck disable=SC2046'
+  echo "$as \"x\" [ \$([ \$# -ge 1 ] && [ \$# -ge 0 ] && echo 1) -ge 1 ]"
   echo "$as \"x\" in_range 1 1 4"
   echo "$as \"x\" [ \$# -ge 1 ]; [ \$# -ge 1 ] && [ \$# -ge 0 ]"
   echo "$as \"x\" [ \$# -ge 1 ] && echo y"
