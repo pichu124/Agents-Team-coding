@@ -1387,6 +1387,18 @@ EOF
   # Ca xấu nhất thật: không nháy nên lệnh không nở, một dạng dài sát 4096 (`cd>` lặp, nặng nhất cho A và A2), và có `$`
   # ở ~2048 (lệnh nở gấp đôi). Chậm quá ngân sách thì guard hỏi và ca đỏ (reviewer).
   HOME="$tmp" expect_guard allow "$(printf 'cd>%.0s' $(seq 1 1350)) .; cd>/dev/null work && git push" "$tmp"
+  # Byte UTF-8 hỏng trong đối số có nháy (reviewer): ở locale UTF-8 regex của last_arg không khớp qua byte đó nên đọc ra
+  # `../ffm"` (repo ở nhánh chính) và hỏi; đường tắt đọc đúng đoạn nháy như bash rồi cho qua. Bộ đọc JSON bằng sed giữ byte
+  # thô. Đường tắt phải đọc như last_arg ở đó (giữ: bản mới không cho qua thứ main hỏi).
+  [ -d "$tmp/ffm/.git" ] || new_repo "$tmp/ffm" main
+  for qq in '\"' "'"; do
+    printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
+    out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json")"
+    case "$out" in
+      *'"ask"'*) ok ;;
+      *) bad "guard phải hỏi như main khi đối số có nháy chứa byte UTF-8 hỏng [nháy $qq] → [$out]" ;;
+    esac
+  done
   # Đoạn khớp ~4 KB (`cd>`×1350 rồi ` .`) không có nháy: đối số là từ cuối, khỏi regex `($re)$` của last_arg (bậc hai,
   # ~0,12 giây mỗi lần, 4 lần trên main). Đếm bằng xtrace.
   if [ -z "$win" ]; then
