@@ -980,6 +980,11 @@ ARG_BSQE='("([^"\\]|\\.)*"|'"'"'[^'"'"']*'"'"'|[^[:space:];&|"'"'"'\\]|\\.)+\\?'
 last_arg() {
   local t="" re="$2"
   [[ $1 =~ ($re)$ ]] && t="${BASH_REMATCH[1]}"
+  la_tail "$t"
+}
+# la_tail <đối số>: bỏ tiền tố -Path:, --git-dir=… như last_arg, kết quả trong LA.
+la_tail() {
+  local t="$1"
   shopt -s nocasematch
   [[ $t =~ ^(-(literal)?path:|--chdir=|--git-dir=|--work-tree=|git_dir=|git_work_tree=)(.+)$ ]] && t="${BASH_REMATCH[3]}"
   shopt -u nocasematch
@@ -1028,46 +1033,72 @@ expand_dir() {
   return 0
 }
 
-# Đường tắt cho đoạn khớp (không quá 256 ký tự) chỉ gồm chữ thường (chữ, số, `-_./+@,`, các từ cách nhau bằng dấu cách
-# hay tab, có thể mở đầu bằng một dấu tách `;&|(` của GDRE): `cd ..`, `cd -P x/y`, `git -C x1/..`. Đối số cuối (last_arg, mọi regex đối số) khi
-# đó là từ cuối: không có nháy, `\` hay `;&|` thì không lần khớp nào vượt qua khoảng trắng, mà từ cuối khớp trọn; không
-# có `:` hay `=` nên không có tiền tố -Path:, --git-dir=… để bỏ. expand_dir trên từ đó: không nháy, `\`, `$`, backtick,
-# `%`, `~` nên strip_q, subst_dir, unquote_word (một đoạn) đều giữ nguyên, EO = EN = từ (EN rỗng khi quá 4096 ký tự), công
-# cộng vào uqw như expand_dir. Mỗi cd từng qua hai regex, hai lần subst_dir (bảy phép thay, nocasematch) và unquote_word:
-# phần lớn thời gian của 299 `cd ..` và 600 `git -C xN/..` (runner Windows chậm ~10 lần Linux).
-# Ký tự được phép: chữ, số (mọi chữ cái: không cái nào là khoảng trắng hay dấu đặc biệt của các bước đọc), `-_./+@,`, và
-# khoảng trắng ASCII giữa các từ. Mẫu case, không regex: bash biên dịch lại regex mỗi lần `=~` (~50 µs).
+# Đường tắt của last_arg và expand_dir (đoạn khớp không quá 4096 ký tự, bỏ một dấu tách `;&|(` đầu của GDRE). Khoảng
+# trắng của mọi regex đối số là [[:space:]]; chỉ nháy và `\` cho một lần khớp vượt qua nó.
+# - Đoạn không có nháy, `\`, ký tự ngoài ASCII (khoảng trắng Unicode ở UTF-8) hay `\r\v\f`, không kết thúc bằng khoảng trắng, từ
+#   cuối (sau dấu cách hay tab cuối) không có `;&|`: không lần khớp nào vượt qua khoảng trắng, từ cuối khớp trọn, nên đối số
+#   là từ cuối (rồi bỏ tiền tố như last_arg). Regex `($re)$` của last_arg bậc hai theo độ dài đoạn: `cd>`×1350 rồi ` .`
+#   (4 KB) mất ~0,12 giây mỗi lần đọc, ba lần mỗi lệnh.
+# - Từ cuối là một đoạn nháy `"S"` hay `'S'` (S không có `\`), đứng sau dấu cách hay tab, phần trước nó không có nháy hay
+#   `\`: mọi regex đối số khớp trọn đoạn nháy từ nháy mở, không lần khớp nào bắt đầu sớm hơn (khoảng trắng chặn), nên đối số
+#   là `"S"` (không có tiền tố để bỏ).
+# Khi đối số là từ thường hay đoạn nháy mà S chỉ gồm chữ thường (chữ, số: không chữ nào là khoảng trắng hay dấu đặc biệt
+# của các bước đọc; `-_./+@,`; trong nháy thêm dấu cách) thì expand_dir cũng khỏi đọc: không nháy (ngoài cặp ở hai đầu),
+# `\`, `$`, backtick, `%`, `~` nên strip_q bỏ đúng cặp nháy, subst_dir, unquote_word (một đoạn) giữ nguyên, EO = EN = S
+# (EN rỗng khi đối số quá 4096 ký tự), công cộng vào uqw như expand_dir (AF = 1, giá trị trong AFV). Mỗi cd từng qua hai
+# regex, hai lần subst_dir (bảy phép thay, nocasematch) và unquote_word: phần lớn thời gian của 299 `cd ..`, 300
+# `git -C 'q'`, 299 `cd "a b"` (runner Windows chậm ~10 lần Linux). Mẫu case, không regex: bash biên dịch lại regex mỗi lần
+# `=~` (~50 µs).
 AFS=" $(printf '\t')"
+AFX="$(printf '\r\v\f')"
 AF=""
-# arg_read <đoạn khớp> <regex đối số>: như last_arg (kết quả trong LA); AF = 1 khi đi đường tắt.
+AFV=""
+# arg_read <đoạn khớp> <regex đối số>: như last_arg (kết quả trong LA); AF = 1 khi expand_dir đi đường tắt.
 arg_read() {
-  local w="$1"
+  local w="$1" p t c
   AF=""
-  if [ "${#w}" -le 256 ]; then
+  if [ "${#w}" -le 4096 ]; then
     case "$w" in [\;\&\|\(]*) w="${w#?}" ;; esac
-    # $AFS (dấu cách, tab) nằm trong nhóm ký tự: shellcheck tưởng [:alnum:] thiếu ngoặc ngoài. Không dùng [:blank:]: ở UTF-8
-    # nó gồm khoảng trắng Unicode, mà last_arg tách từ ở đó.
+    c=""
+    case "$w" in *\") c='"' ;; *\') c="'" ;; esac
+    if [ -n "$c" ]; then
+      t="${w%?}"
+      case "$t" in *"$c"*) ;; *) last_arg "$1" "$2"; return 0 ;; esac
+      p="${t%"$c"*}"
+      t="${t:${#p}+1}"
+      case "$p" in *[$AFS]) ;; *) last_arg "$1" "$2"; return 0 ;; esac
+      case "$p$t" in *[\"\'\\]*) last_arg "$1" "$2"; return 0 ;; esac
+      case "$p" in *[\"\']*) last_arg "$1" "$2"; return 0 ;; esac
+      LA="$c$t$c"
+      # $AFS trong nhóm ký tự: shellcheck tưởng [:alnum:] thiếu ngoặc ngoài. Không dùng [:blank:]: ở UTF-8 nó gồm khoảng
+      # trắng Unicode, mà last_arg tách từ ở đó.
+      # shellcheck disable=SC2101
+      case "$t" in *[![:alnum:]_./+@,\ -]* | '') ;; *) AF=1; AFV="$t" ;; esac
+      return 0
+    fi
+    case "$w" in *[\"\'\\]* | *[$AFX]* | *[![:ascii:]]* | *[$AFS] | '') last_arg "$1" "$2"; return 0 ;; esac
+    case "$w" in *[$AFS]*) ;; *) last_arg "$1" "$2"; return 0 ;; esac
+    p="${w%[$AFS]*}"
+    t="${w:${#p}+1}"
+    case "$t" in *[\;\&\|]*) last_arg "$1" "$2"; return 0 ;; esac
     # shellcheck disable=SC2101
-    case "$w" in
-      *[![:alnum:]_./+@,$AFS-]* | *[$AFS] | '') ;;
-      *[$AFS]*)
-        LA="${w##*[$AFS]}"
-        AF=1
-        return 0
-        ;;
+    case "$t" in
+      *[![:alnum:]_./+@,-]*) la_tail "$t" ;;
+      *) LA="$t"; AF=1; AFV="$t" ;;
     esac
+    return 0
   fi
   last_arg "$1" "$2"
 }
 # arg_expand <LA> <bash|ps>: như expand_dir; sau arg_read đi đường tắt thì khỏi đọc lại.
 arg_expand() {
   if [ -n "$AF" ]; then
-    EO="$1"
+    EO="$AFV"
     EN=""
     uqw=$((uqw + 12 * ${#1}))
     [ "${#1}" -le 4096 ] || return 0
     uqw=$((uqw + (${#1} + 64) / 2))
-    EN="$1"
+    EN="$AFV"
     return 0
   fi
   expand_dir "$1" "$2"
@@ -1570,6 +1601,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       cur="$base"
       cl=("$base")
       cur_props
+      # Tính chất của từng thư mục trong cl (như c_na, c_se), cho vòng -C nối từ tương đối vào mà khỏi quét lại.
+      cl_na=("$c_na")
+      cl_se=("$c_se")
       # $PWD là thư mục của phiên tới cd có thật đầu tiên. Sau đó không biết (kpc, subst_dir trả 1): chỗ đứng của guard (cur)
       # còn đổi theo cd không đổi thư mục của shell (trong `( … )`, trong chuỗi, popd, `cd -`; reviewer PR #172).
       # cd trần (cdbare, vòng cd không thấy nó) cũng đổi $PWD (reviewer PR #172).
@@ -1685,6 +1719,8 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         else
           cur_props
         fi
+        cl_na+=("$c_na")
+        cl_se+=("$c_se")
       done
       dl+=("${cl[@]}")
       # Lượt P chỉ thêm thư mục dạng N (cl không đổi): vòng -C không có gì mới.
@@ -1713,15 +1749,37 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           uqw_reason
           break 3
         fi
-        for c in "${cl[@]}"; do
+        # EO tương đối (nhánh `*)` của resolve_dir, sau strip_q): RD là c (bỏ một `/` cuối) + `/` + EO, có ký tự ngoài ASCII
+        # khi c hay EO có (cl_na, cl_se giữ tính chất của c, như vòng cd), khỏi quét lại từng đường dài trong trim_slash và
+        # nb_add: monorepo 16 thư mục cd × 15 `git -C` là 240 lần mỗi lượt.
+        strip_q "$EO"
+        go="$SQ"
+        gf=1
+        case "$go" in . | ./ | \~ | \~/* | /* | [A-Za-z]:*) gf="" ;; esac
+        g_na=0
+        case "$go" in *[![:ascii:]]*) g_na=1 ;; esac
+        # EN (đọc thêm, cờ n của resolve_dir: không strip_q) cũng vậy.
+        gnf=1
+        case "$EN" in . | ./ | \~ | \~/* | /* | [A-Za-z]:*) gnf="" ;; esac
+        gn_na=0
+        case "$EN" in *[![:ascii:]]*) gn_na=1 ;; esac
+        for ci in "${!cl[@]}"; do
+          c="${cl[$ci]}"
           [ -n "$c" ] || continue
           ngc=$((ngc + 1))
           if [ "$ngc" -gt "$GC_MAX" ]; then
             reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
             break 4
           fi
-          resolve_dir "$c" "$EO"
-          nb_add || break 4
+          if [ -n "$gf" ]; then
+            if [ -n "${cl_se[$ci]}" ]; then RD="${c%?}/$go"; else RD="$c/$go"; fi
+            r_na="$g_na"
+            [ -n "${cl_na[$ci]}" ] && r_na=1
+            nb_add "$r_na" || break 4
+          else
+            resolve_dir "$c" "$EO"
+            nb_add || break 4
+          fi
           dl+=("$RD")
           # EN trùng chữ EO vẫn phải đọc khi EO có nháy hay \: resolve_dir ở trên bỏ nháy EO lần nữa (`git -C '"main repo"'`
           # cho EO = EN = `"main repo"`, dòng trên đọc thành `main repo`; reviewer PR #73).
@@ -1734,8 +1792,15 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
               reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
               break 4
             fi
-            resolve_dir "$c" "$EN" n
-            nb_add || break 4
+            if [ -n "$gnf" ]; then
+              if [ -n "${cl_se[$ci]}" ]; then RD="${c%?}/$EN"; else RD="$c/$EN"; fi
+              r_na="$gn_na"
+              [ -n "${cl_na[$ci]}" ] && r_na=1
+              nb_add "$r_na" || break 4
+            else
+              resolve_dir "$c" "$EN" n
+              nb_add || break 4
+            fi
             dl+=("$RD")
           fi
         done
@@ -1878,11 +1943,18 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     # cha của A là cha vật lý, nên cd -P và cd -L (rút `..` theo chữ) cùng tới A bỏ k thành phần cuối (gốc thì ở gốc), và
     # tới được (cd tới A đã đi qua mọi tầng trên). Tính bằng chuỗi, khỏi cd: mỗi cd như vậy duyệt lại k thành phần, 300
     # đường là ~90000 lần tra (~0,13 giây trên Linux, Git Bash chậm hơn nhiều).
+    # Không về được chỗ đứng của hook thì hỏi ngay, như khi lần về đầu tiên lỗi.
     phys="$(here="$PWD"
+      CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; }
       ca=""
       for d in $dirs; do
         [ "$SECONDS" -lt "$TMAX" ] || { echo '?'; exit 0; }
         [ -n "$d" ] || continue
+        # Đường tương đối (cả `C:/…` trên Linux) tính từ chỗ đứng của hook, kể cả lần xét gone: về đó trước.
+        case "$d" in
+          (/*) ;;
+          (*) CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; } ;;
+        esac
         gone "$d" && continue
         if [ -n "$ca" ]; then
           case "$d" in
@@ -1906,13 +1978,18 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
         for o in -P -L; do
           # Mẫu có `(` mở: bash 3.2 đọc `)` của mẫu case trong $(...) là dấu đóng $(...) (lỗi cú pháp, hook exit 1).
           case "$o:$d" in (-L:*..*) ;; (-L:*) continue ;; esac
+          # Đường tương đối tính từ chỗ đứng của hook: về đó trước. Đường tuyệt đối thì khỏi về (mỗi đường một lần cd ít
+          # hơn: 256 đường tiếng Việt ~200 ký tự của monorepo 15 cd + 15 `git -C`, mỗi lần cd ~0,1 ms trên Linux).
+          case "$d" in
+            (/*) ;;
+            (*) CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; } ;;
+          esac
           # Đường thật có xuống dòng (qua symlink) bị vòng đọc theo dòng cắt đôi (reviewer PR #68): in ? để hỏi. cd -P .
-          # đặt PWD thành đường vật lý, không fork như $(pwd -P).
-          if CDPATH='' cd "$o" -- "$d" 2>/dev/null && CDPATH='' cd -P . 2>/dev/null; then
+          # đặt PWD thành đường vật lý, không fork như $(pwd -P); cd -P tự đặt PWD như vậy (getcwd), nên chỉ -L cần nó.
+          if CDPATH='' cd "$o" -- "$d" 2>/dev/null && { [ "$o" = -P ] || CDPATH='' cd -P . 2>/dev/null; }; then
             case "$PWD" in (*"$nl"*) echo '?' ;; (*) printf '%s\n' "$PWD" ;; esac
             case "$o:$d" in (-P:/*) [ "$PWD" = "$d" ] && [ "$d" != / ] && ca="$d" ;; esac
           fi
-          CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; }
         done
       done | awk '!s[$0]++')"
   fi
