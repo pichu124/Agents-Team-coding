@@ -1053,11 +1053,16 @@ AFS=" $(printf '\t')"
 AFX="$(printf '\r\v\f')"
 AF=""
 AFV=""
+AFU='^.*$'
 # arg_read <đoạn khớp> <regex đối số>: như last_arg (kết quả trong LA); AF = 1 khi expand_dir đi đường tắt.
 arg_read() {
   local w="$1" p t c
   AF=""
   if [ "${#w}" -le 4096 ]; then
+    # Byte UTF-8 hỏng (bộ đọc JSON bằng sed giữ byte thô): regex của last_arg không khớp qua byte đó, nên đọc ra đối số khác
+    # (`cd "<0xff>../m"` thành `../m"`). Đường tắt thì đọc như bash, có thể cho qua thứ last_arg làm hỏi (reviewer): đọc như
+    # last_arg. `.` của regex không khớp byte hỏng ở locale nhiều byte; chỉ xét khi có ký tự ngoài ASCII.
+    case "$w" in *[![:ascii:]]*) [[ $w =~ $AFU ]] || { last_arg "$1" "$2"; return 0; } ;; esac
     case "$w" in [\;\&\|\(]*) w="${w#?}" ;; esac
     c=""
     case "$w" in *\") c='"' ;; *\') c="'" ;; esac
