@@ -194,11 +194,11 @@ for sh in "${shell_files[@]}"; do
 done
 # `assert "…" [ a ] && [ b ]`: bash chỉ đưa `[ a ]` cho assert, `[ b ]` chạy ngoài nên sai cũng không báo test đỏ (cận trên
 # của các ca đếm việc trong test-hooks từng không được kiểm, #184). awk nối các dòng của một lệnh (`\`, `&&` hay `||` cuối
-# dòng), thay phần trong nháy và $(...) bằng _, bỏ comment, rồi tìm assert ở vị trí lệnh có && hay || nối sang một phép kiểm
-# ([, [[, test, in_range). In số dòng đầu của lệnh. split(s, a, "") như lex_awk của guard: chạy trên BWK, mawk, gawk.
+# dòng, trừ `\` nằm trong comment), thay phần trong nháy và $(...) bằng _, bỏ comment, rồi tìm assert ở vị trí lệnh có && hay || nối sang một phép kiểm
+# ([, [[, test, in_range, grep). In số dòng đầu của lệnh. split(s, a, "") như lex_awk của guard: chạy trên BWK, mawk, gawk.
 assert_chain='
   function mask(s,   ch, n, i, c, st, d, o) {
-    n = split(s, ch, ""); d = 0; o = ""
+    n = split(s, ch, ""); d = 0; o = ""; cut = 0
     for (i = 1; i <= n; i++) {
       c = ch[i]
       if (st[d] == "q") { if (c == "\047") d--; o = o "_"; continue }
@@ -216,23 +216,23 @@ assert_chain='
         else if (c == ")") d--
         o = o "_"; continue
       }
-      if (c == "#" && (i == 1 || ch[i - 1] ~ /[ \t;&|()]/)) break
+      if (c == "#" && (i == 1 || ch[i - 1] ~ /[ \t;&|()]/)) { cut = 1; break }
       o = o c
     }
     return o
   }
-  function check(   m) {
-    if (cmd !~ /assert/) return
-    m = mask(cmd)
-    if (m ~ /(^|[;&|(){]|(^|[ \t;])(then|do|else))[ \t]*assert[ \t]([^;&|]|>&)*(&&|\|\|)[ \t]*(![ \t]+)?(\[|(test|in_range)[ \t])/) print first
+  function check(m) {
+    if (m ~ /(^|[;&|(){]|(^|[ \t;])(then|do|else))[ \t]*assert[ \t]([^;&|]|>&)*(&&|\|\|)[ \t]*(![ \t]+)?(\[|(test|in_range|grep)[ \t])/) print first
   }
   { sub(/\r$/, "") }
   cmd == "" { first = FNR }
-  /^[ \t]*#/ && cmd == "" { next }
-  /\\$/ { cmd = cmd substr($0, 1, length($0) - 1) " "; next }
-  /(&&|\|\|)[ \t]*$/ && (cmd $0) ~ /assert/ { cmd = cmd $0 " "; next }
-  { cmd = cmd $0; check(); cmd = "" }
-  END { if (cmd != "") check() }'
+  { cmd = cmd $0 }
+  /\\$/ { mask(cmd); if (!cut) { sub(/\\$/, " ", cmd); next } }
+  cmd !~ /assert/ { cmd = ""; next }
+  { m = mask(cmd) }
+  m ~ /(&&|\|\|)[ \t]*$/ { cmd = m " "; next }
+  { check(m); cmd = "" }
+  END { if (cmd ~ /assert/) check(mask(cmd)) }'
 for sh in "${shell_files[@]}"; do
   while read -r n; do
     err "$sh:$n: assert \"…\" [ a ] && [ b ] chỉ đưa [ a ] cho assert, [ b ] sai cũng không báo. Dùng in_range hay một hàm gộp điều kiện, hoặc tách hai assert"
