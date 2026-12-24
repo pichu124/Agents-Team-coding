@@ -601,11 +601,19 @@ for f in "${sh_files[@]}"; do
   esac
 done
 set_x=0
-if [ "${#cache[@]}" -gt 0 ] && git -C "$target" update-index "${cache[@]}" 2>/dev/null; then
-  set_x=$((set_x + ${#cache[@]} / 2))
+if [ "${#cache[@]}" -gt 0 ]; then
+  if git -C "$target" update-index "${cache[@]}" 2> "$work/git"; then
+    set_x=$((set_x + ${#cache[@]} / 2))
+  else
+    echo "⚠ chưa đặt được quyền chạy trong git cho script của kit: $(head -n 1 "$work/git")" >&2
+  fi
 fi
-if [ "${#untracked[@]}" -gt 0 ] && git -C "$target" add --chmod=+x -- "${untracked[@]}" 2>/dev/null; then
-  set_x=$((set_x + ${#untracked[@]}))
+if [ "${#untracked[@]}" -gt 0 ]; then
+  if git -C "$target" add --chmod=+x -- "${untracked[@]}" 2> "$work/git"; then
+    set_x=$((set_x + ${#untracked[@]}))
+  else
+    echo "⚠ chưa stage được script của kit với quyền chạy: $(head -n 1 "$work/git")" >&2
+  fi
 fi
 [ "$set_x" -gt 0 ] && echo "✔ đặt quyền chạy trong git cho $set_x script (giữ được cả khi commit từ Windows)"
 
