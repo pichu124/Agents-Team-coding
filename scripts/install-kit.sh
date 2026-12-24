@@ -306,8 +306,8 @@ if [ -f "$settings" ] && [ -n "$py" ]; then
   merged="$work/settings.json"
   errf="$work/err"
   # Heredoc không đặt trong $(...): bash 3.2 (macOS) parse sai trường hợp đó.
-  if ! "$py" - "$kit/.claude/settings.json" "$settings" "$merged" > "$work/raised" 2>"$errf" <<'PYEOF'
-import json, re, sys
+  if ! "$py" - "$kit/.claude/settings.json" "$settings" "$merged" "$target" > "$work/raised" 2>"$errf" <<'PYEOF'
+import json, os, re, sys
 kit = json.load(open(sys.argv[1], encoding="utf-8"))
 # utf-8-sig: chấp nhận BOM mà Notepad trên Windows hay thêm vào đầu file.
 raw = open(sys.argv[2], "rb").read()
@@ -320,23 +320,27 @@ for key in ("allow", "deny"):
         if rule not in rules:
             rules.append(rule)
 # So hook theo tên file, không theo cả câu lệnh: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/x.sh"` cũng là hook x.sh của kit.
-# Bản ở thư mục nhà (~/.claude/hooks/x.sh) là của người dùng, không tính là hook của dự án.
-def hook_name(cmd):
-    cmd = re.sub(r"[\"']", "", cmd or "").replace("\\", "/")
-    m = re.search(r"(?<!\S)(\S*)\.claude/hooks/([\w.-]+)", cmd)
-    return m.group(2) if m and not re.fullmatch(r"(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)/", m.group(1)) else None
+# Chỉ tính khi đường dẫn là của dự án này (tương đối, CLAUDE_PROJECT_DIR, đường tuyệt đối của repo đích): x.sh ở thư mục nhà
+# hay repo khác không thay được hook của dự án. validate-kit.sh có bản y hệt (file chạy riêng ở repo đích), sửa thì sửa cả hai.
+def hook_name(cmd, root):
+    roots = {p.replace("\\", "/").rstrip("/") for p in (root, os.path.realpath(root))}
+    roots |= {"/" + p[0].lower() + p[2:] for p in roots if p[1:2] == ":"}
+    own = [r"\./", r"\$\{?(?:env:)?CLAUDE_PROJECT_DIR(?::?-[^}]*)?\}?/", "%CLAUDE_PROJECT_DIR%/"] + [re.escape(p + "/") for p in roots]
+    cmd = re.sub(r"[\"\x27]", "", cmd or "").replace("\\ ", " ").replace("\\", "/")
+    m = re.search(r"(?:^|[\s;&|(])(?:" + "|".join(own) + r")?\.claude/hooks/([\w.-]+)", cmd, re.I if os.name == "nt" else 0)
+    return m.group(1) if m else None
 hooks = cur.setdefault("hooks", {})
 for event, groups in kit["hooks"].items():
     existing = hooks.setdefault(event, [])
     for group in groups:
-        want = {hook_name(h["command"]): h.get("timeout") for h in group["hooks"]}
-        same = [g for g in existing if any(hook_name(h.get("command")) in want for h in g.get("hooks", []))]
+        want = {hook_name(h["command"], sys.argv[4]): h.get("timeout") for h in group["hooks"]}
+        same = [g for g in existing if any(hook_name(h.get("command"), sys.argv[4]) in want for h in g.get("hooks", []))]
         if not same:
             existing.append(group)
             continue
         # Timeout thấp hơn mức kit cần: nâng, và in "tên cũ mới" (chỉ ASCII) để installer báo. Không đặt thì giữ mặc định.
         for h in (h for g in same for h in g["hooks"]):
-            name, old = hook_name(h.get("command")), h.get("timeout")
+            name, old = hook_name(h.get("command"), sys.argv[4]), h.get("timeout")
             if isinstance(old, (int, float)) and old < (want.get(name) or 0):
                 h["timeout"] = want[name]
                 print(name, old, want[name])

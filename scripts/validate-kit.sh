@@ -111,14 +111,21 @@ for md in "${md_files[@]}"; do
 done
 
 # In mỗi lỗi một dòng ASCII cho phần bash dịch: "event <hook> <sự kiện>", "timeout <giây>", "deny <file bí mật>". Chỉ xét hook
-# của kit theo tên file. Luật deny so theo tác dụng (dạng gitignore) trên một file mẫu, không so chữ: dự án được viết rộng hơn.
+# của kit trong chính dự án (hook_name y hệt bản trong install-kit.sh, sửa thì sửa cả hai). Luật deny so theo tác dụng (dạng gitignore) trên một file mẫu, không so chữ: dự án được viết rộng hơn.
 settings_lint='
-import json, re, sys
+import json, os, re, sys
+def hook_name(cmd, root):
+    roots = {p.replace("\\", "/").rstrip("/") for p in (root, os.path.realpath(root))}
+    roots |= {"/" + p[0].lower() + p[2:] for p in roots if p[1:2] == ":"}
+    own = [r"\./", r"\$\{?(?:env:)?CLAUDE_PROJECT_DIR(?::?-[^}]*)?\}?/", "%CLAUDE_PROJECT_DIR%/"] + [re.escape(p + "/") for p in roots]
+    cmd = re.sub(r"[\"\x27]", "", cmd or "").replace("\\ ", " ").replace("\\", "/")
+    m = re.search(r"(?:^|[\s;&|(])(?:" + "|".join(own) + r")?\.claude/hooks/([\w.-]+)", cmd, re.I if os.name == "nt" else 0)
+    return m.group(1) if m else None
 raw = open(sys.argv[1], encoding="utf-8-sig").read()
 d = json.loads(raw)
 hooks = d.get("hooks") or {}
 def entries(event, name):
-    return [h for g in hooks.get(event) or [] for h in g.get("hooks") or [] if ".claude/hooks/" + name in (h.get("command") or "")]
+    return [h for g in hooks.get(event) or [] for h in g.get("hooks") or [] if hook_name(h.get("command"), sys.argv[2]) == name]
 for name, event in (("guard-irreversible.sh", "PreToolUse"), ("post-edit-format.sh", "PostToolUse"), ("stop-gate.sh", "Stop")):
     if ".claude/hooks/" + name in raw and not entries(event, name):
         print("event", name, event)
@@ -188,7 +195,7 @@ for g in d.get("hooks", {}).get("PreToolUse", []):
                 pass
 sys.exit(0 if covered == need else 1)
 PYEOF
-    found="$("$py" -c "$settings_lint" "$settings" 2>/dev/null)" || err "$settings: không đọc được phần hooks, permissions"
+    found="$("$py" -c "$settings_lint" "$settings" "$PWD" 2>/dev/null)" || err "$settings: không đọc được phần hooks, permissions"
     while read -r kind a b; do
       case "$kind" in
         event) err "$settings: $a phải đăng ký ở sự kiện $b" ;;
