@@ -1986,7 +1986,7 @@ for mode in $modes; do
     *) ok ;;
   esac
 done
-# Ca trên phải cho qua, mà runner Windows chậm từng chạm ngân sách 6 giây nên hỏi (CI PR #184): lex_awk đọc từng ký tự, 4
+# Ca trên phải cho qua, mà runner Windows chậm từng chạm ngân sách 6 giây nên hỏi (CI PR #184): lex_awk đọc từng ký tự, ~8
 # lượt trên cả 70 KB. Từ thường nằm giữa hai từ thường không đổi trạng thái nháy và không thể là từ xé, nên lex_awk không
 # cần đọc chúng. awk bọc đếm byte lex_awk nhận. Bỏ qua trên Git Bash như các test đếm việc khác.
 if [ -z "$win" ]; then
