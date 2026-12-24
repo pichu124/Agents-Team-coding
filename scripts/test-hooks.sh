@@ -2622,6 +2622,41 @@ if [ -f "$floor_file" ]; then
   fi
 fi
 
+# Đọc JSON bằng Python: mỗi lần json_get từng chạy Python hai lần (hook_python dò `import json`, rồi mới đọc), guard gọi ba
+# lần: 6 lần khởi động Python cho mỗi lệnh (~0,15 giây trên Linux, chậm hơn nhiều trên Windows, nơi không có jq thì auto
+# cũng đi đường này). Nay mỗi lần đọc chạy thẳng script, chỉ dò khi script lỗi: 3 lần. Đếm qua wrapper trên PATH.
+if [ -n "$py" ]; then
+  realpy="$(command -v "$py")"
+  mkdir -p "$tmp/pycnt" "$tmp/pyfake"
+  for n in python3 python py; do
+    printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$tmp/pycnt.log" "$realpy" > "$tmp/pycnt/$n"
+    chmod +x "$tmp/pycnt/$n"
+  done
+  : > "$tmp/pycnt.log"
+  out="$(bash_input "git -C \"$on_main\" push origin HEAD" "$work" | PATH="$tmp/pycnt:$PATH" KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh")"
+  npy="$(grep -c . "$tmp/pycnt.log")"
+  case "$out" in
+    *'nhánh main'*)
+      assert "guard đọc JSON bằng Python: wrapper ghi được → $npy lần" [ "$npy" -ge 1 ]
+      assert "guard đọc JSON bằng Python: mỗi khoá một lần chạy → $npy lần" [ "$npy" -le 3 ] ;;
+    *) bad "guard phải hỏi vì nhánh main khi đọc JSON bằng Python (có bọc python) → [$out]" ;;
+  esac
+  # python3 giả (bản Microsoft Store trên Windows: có trong PATH mà không chạy được, in lỗi, mã khác 0): bỏ qua, đọc bằng
+  # ứng viên kế (python), như trước.
+  printf '#!/bin/sh\necho x >> "%s"\necho "Python was not found" >&2\nexit 49\n' "$tmp/pyfake.log" > "$tmp/pyfake/python3"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$realpy" > "$tmp/pyfake/python"
+  chmod +x "$tmp/pyfake/python3" "$tmp/pyfake/python"
+  out="$(bash_input "git -C \"$on_main\" push origin HEAD" "$work" | PATH="$tmp/pyfake:$PATH" KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh")"
+  case "$out" in
+    *'nhánh main'*) ok ;;
+    *) bad "guard phải bỏ python3 giả và đọc JSON bằng python → [$out]" ;;
+  esac
+  # Bản giả cũng chỉ bị gọi một lần mỗi khoá (Windows chưa cài Python: mọi lệnh đều qua bản giả).
+  nfake="$(grep -c . "$tmp/pyfake.log")"
+  assert "python3 giả: wrapper ghi được → $nfake lần" [ "$nfake" -ge 1 ]
+  assert "python3 giả: mỗi khoá một lần gọi → $nfake lần" [ "$nfake" -le 3 ]
+fi
+
 # Post-edit format: không bao giờ chặn, kể cả khi file không tồn tại.
 for f in "$tmp/khong-ton-tai.ts" "$repo/app.js" "$repo/NOTES.md"; do
   printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$f" | "$hooks/post-edit-format.sh"
