@@ -1,16 +1,29 @@
 name: check
 
+# Nhánh khác main chỉ chạy qua PR: chạy cả push lẫn pull_request thì mỗi commit của PR tốn hai lượt giống nhau.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Commit mới của PR huỷ lượt cũ của chính PR đó. Lượt trên main và chạy tay có nhóm riêng (run_id) nên không bị huỷ, kể cả
+# khi đang chờ: cùng nhóm thì GitHub bỏ lượt chờ cũ dù cancel-in-progress là false.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 90 # treo thì không giữ runner tới 6 giờ
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2 # có HEAD^ để test-audit.sh so nhãn audit với bản trước (PR: đầu nhánh base)
+          fetch-depth: 2 # có HEAD^ để test-audit.sh so nhãn audit với bản trước (PR: đầu nhánh base; main: commit trước)
       # Khi dự án có dependency, thêm bước cài đặt ở đây (vd: actions/setup-node + npm ci).
       # Oracle zsh của test-audit (2.5 của docs/viec-can-lam.md) chạy khi có zsh; runner Ubuntu không chắc có sẵn. macOS có zsh.
       - name: Cài zsh
@@ -69,26 +82,32 @@ jobs:
           KIT_CHECK_ONLY: ${{ matrix.only }}
           KIT_CHECK_SKIP: ${{ matrix.skip }}
         run: KIT_SELFTEST=1 ./scripts/check.sh
-      # Lệnh nguy hiểm ở dòng đầu, theo sau ~20000 dòng (hơn 64 KiB pipe buffer), đưa qua stdin:
-      # guard phải hỏi 10/10 lần ở mọi cách đọc JSON.
+      # Lệnh nguy hiểm ở dòng đầu, theo sau ~9000 dòng, đưa qua stdin: guard phải hỏi 10/10 lần ở mọi cách đọc JSON, và hỏi
+      # vì luật deploy. Input phải hơn 128 KiB (vượt 64 KiB pipe buffer) mà dưới trần RAW_MAX 256 KiB của guard: quá trần thì
+      # guard hỏi vì độ dài, bước này không còn kiểm luật nào.
       - name: guard hỏi với lệnh dài hơn pipe buffer
         if: ${{ !cancelled() }}
         run: |
           f="$RUNNER_TEMP/long-deploy.json"
           {
             printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"npm run deploy' "$PWD"
-            printf '\\necho line-%s' {1..20000}
+            printf '\\necho line-%s' {1..9000}
             printf '","description":"test"}}\n'
           } > "$f"
-          echo "input: $(wc -c < "$f") byte"
+          size=$(($(wc -c < "$f")))
+          echo "input: $size byte"
           status=0
+          if [ "$size" -le 131072 ] || [ "$size" -ge 262144 ]; then
+            echo "input phải trong khoảng 128-256 KiB"
+            status=1
+          fi
           for mode in auto jq python sed; do
             n=0
             for _ in 1 2 3 4 5 6 7 8 9 10; do
               out="$(KIT_JSON_TOOL="$mode" .claude/hooks/guard-irreversible.sh < "$f")"
-              case "$out" in *'"permissionDecision":"ask"'*) n=$((n + 1)) ;; esac
+              case "$out" in *'"permissionDecision":"ask"'*'(deploy'*) n=$((n + 1)) ;; esac
             done
-            echo "$mode: hỏi $n/10"
-            [ "$n" = 10 ] || status=1
+            echo "$mode: hỏi vì deploy $n/10"
+            [ "$n" = 10 ] || { echo "$out"; status=1; }
           done
           exit "$status"
