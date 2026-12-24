@@ -16,6 +16,26 @@ if [ -z "$py" ]; then
   exit 0
 fi
 
+# Chỉ trên CI: ca "test hook trong repo đích" chạy lại trọn bộ test hook, hơn một giờ trên Windows, nên job Windows tách nó ra
+# (KIT_INSTALL_PART=hooks), các ca còn lại là phần rest. Không đặt thì chạy đủ.
+part="${KIT_INSTALL_PART:-}"
+unset KIT_INSTALL_PART
+case "$part" in
+  '') ;;
+  hooks | rest)
+    if [ -z "${CI:-}" ]; then
+      printf '✘ install: KIT_INSTALL_PART chỉ dùng trên CI; ở máy thường test chạy đủ\n' >&2
+      exit 2
+    fi
+    ;;
+  *)
+    printf '✘ install: KIT_INSTALL_PART phải là hooks hoặc rest, không phải %s\n' "$part" >&2
+    exit 2
+    ;;
+esac
+# Chạy thử từ ca P3: chỉ kiểm tham số.
+[ -z "${INSTALL_PROBE:-}" ] || exit 0
+
 fails=0
 pass=0
 ok() { pass=$((pass + 1)); }
@@ -27,6 +47,15 @@ assert() {
   local msg="$1"
   shift
   if "$@"; then ok; else bad "$msg"; fi
+}
+
+finish() {
+  if [ "$fails" -gt 0 ]; then
+    printf '✘ install%s: %s/%s test đỏ\n' "${part:+ ($part)}" "$fails" "$((fails + pass))" >&2
+    exit 1
+  fi
+  printf '✔ install%s: %s test xanh\n' "${part:+ ($part)}" "$pass"
+  exit 0
 }
 
 tmp="$(mktemp -d)"
@@ -70,9 +99,12 @@ assert "A: thiếu sàn số ca phải hỏi" [ -f "$a/scripts/guard-ask-floor" 
 # Bằng chứng verifier lưu ở artifacts/: phải bị ignore, không thì Stop gate chạy check ở mọi lượt.
 assert "A: artifacts/ (bằng chứng của verifier) phải bị .gitignore bỏ qua" git -C "$a" check-ignore -q artifacts/verify/x/out.txt
 # Giữ output: lần đỏ trên runner Windows và macOS (PR #50, #53) không cho biết ca nào đỏ.
-(cd "$a" && ./scripts/test-hooks.sh > "$tmp/a-hooks.log" 2>&1)
-rc=$?
-assert "A: test hook trong repo đích phải xanh (sàn số ca đúng) → $(grep -E '✘' "$tmp/a-hooks.log" | head -n 5 | cut -c1-300)" [ "$rc" -eq 0 ]
+if [ "$part" != rest ]; then
+  (cd "$a" && ./scripts/test-hooks.sh > "$tmp/a-hooks.log" 2>&1)
+  rc=$?
+  assert "A: test hook trong repo đích phải xanh (sàn số ca đúng) → $(grep -E '✘' "$tmp/a-hooks.log" | head -n 5 | cut -c1-300)" [ "$rc" -eq 0 ]
+fi
+[ "$part" != hooks ] || finish
 (cd "$a" && ./scripts/validate-kit.sh >/dev/null 2>&1)
 assert "A: validate-kit trong repo đích phải xanh" [ $? -eq 0 ]
 
@@ -2068,8 +2100,16 @@ for f in scripts/check.local.sh examples/vnstock-dashboard/check.local.sh; do
   cp "$tmp/check-local.orig" "$vl/$f"
 done
 
-if [ "$fails" -gt 0 ]; then
-  printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
-  exit 1
-fi
-printf '✔ install: %s test xanh\n' "$pass"
+# P3. KIT_INSTALL_PART (chỉ cho CI tách job Windows): ngoài CI hay giá trị lạ thì đỏ ngay, không để ai chạy thiếu mà tưởng đủ.
+#     Workflow phải có đủ hai phần.
+for v in "CI= KIT_INSTALL_PART=hooks" "CI= KIT_INSTALL_PART=rest" "CI=1 KIT_INSTALL_PART=hook" "CI=1 KIT_INSTALL_PART=hooks,rest"; do
+  # shellcheck disable=SC2086  # tách thành hai phép gán của env
+  out="$(env $v INSTALL_PROBE=1 "$kit/scripts/test-install.sh" 2>&1)"
+  rc=$?
+  assert "P3: $v phải đỏ → $out" [ "$rc" -eq 2 ]
+done
+for v in hooks rest; do
+  assert "P3: check.yml phải có job chạy phần install $v" grep -qE "^ +install: $v( |\$)" "$kit/.github/workflows/check.yml"
+done
+
+finish
