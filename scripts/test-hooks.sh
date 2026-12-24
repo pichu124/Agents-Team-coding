@@ -2259,7 +2259,13 @@ concurrently "npm run release" "ls"
 "${ROOT}/scripts/deploy.sh" prod
 "$(dirname "$0")/deploy.sh"
 node scripts/deploy.cjs
-echo `wrangler deploy`
+kubectl exec p -- sh -c "./deploy.sh prod"
+pwsh -NoProfile -Command "./deploy.sh prod"
+npm exec -c "./deploy.sh prod"
+out=$(ssh h "wrangler deploy")
+out=$(ssh h "./deploy.sh prod")
+bash -ce "wrangler deploy"
+bash -c -- "npm run release"
 EOF
 # Nhiều dòng: SQL ở heredoc hay chuỗi nhiều dòng; chuyển nhánh ở dòng trước.
 expect_guard ask $'psql prod <<\'SQL\'\nDROP TABLE users;\nSQL'
@@ -2386,6 +2392,8 @@ gcloud run services describe deploy
 docker compose logs push
 ./gradlew publishToMavenLocal
 git checkout main # xong thì git push
+git commit -m 'guard hỏi `make deploy`'
+gh pr create --draft --body 'Chạy `npm run deploy` sau merge'
 EOF
 # Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
 expect_guard ask "git checkout -b x && git push -u origin x" "$on_main"
