@@ -5507,4 +5507,112 @@ if fails:
 dirs = sorted(os.listdir(os.path.join(inv, "a")))
 print(f"✔ audit: báo cáo không đổi khi mọi file phiên có thêm một bản chép ({raw[0]['files']} file từ {', '.join(dirs)})")
 PYEOF
+
+# Dữ liệu lạ, riêng tư, an toàn: mỗi ca một thư mục phiên riêng dưới $tmp/robust, dựng sau các bước trên để fixture hỏng có chủ
+# ý (symlink gãy, thư mục tên *.jsonl) không lọt vào phép so nhãn và bước bản chép. Gọi thẳng audit-agent.py với môi trường như
+# audit-agent.sh đặt.
+AUDIT_BASH="$BASH"
+command -v cygpath >/dev/null 2>&1 && AUDIT_BASH="$(cygpath -w "$BASH")"
+mkdir -p "$tmp/robust"
+AUDIT_BASH="$AUDIT_BASH" "$py" - "$tmp/robust" <<'PYEOF' || status=1
+import json, os, subprocess, sys, time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+base = Path(sys.argv[1]).resolve()
+AUDIT = str(Path("scripts/audit-agent.py").resolve())
+CWD = "/khong-co-tren-may/robust"
+fails, total, seq = [], 0, 0
+def check(cond, msg):
+    global total
+    total += 1
+    if not cond:
+        fails.append(msg)
+def entry(typ, cwd=CWD, **kw):
+    """Một dòng phiên: uuid và giờ riêng, trong cửa sổ --since."""
+    global seq
+    seq += 1
+    ts = datetime.now(timezone.utc) - timedelta(hours=2) + timedelta(seconds=seq)
+    return dict({"type": typ, "uuid": f"r-{seq}", "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "cwd": cwd}, **kw)
+def tool(cid, cmd, name="Bash"):
+    return {"type": "tool_use", "id": cid, "name": name, "input": {"command": cmd}}
+def use(cid, cmd, cwd=CWD, name="Bash"):
+    return entry("assistant", cwd, message={"role": "assistant", "content": [tool(cid, cmd, name)]})
+def res(cid, text="ok", cwd=CWD, err=False, **kw):
+    return entry("user", cwd, message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": err}]}, **kw)
+def say(text, cwd=CWD):
+    return entry("user", cwd, message={"role": "user", "content": text})
+def answer(cwd=CWD):
+    return entry("assistant", cwd, message={"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+def write(name, files):
+    """files: đường dẫn trong thư mục phiên -> danh sách dòng (dict, hoặc chuỗi ghi nguyên văn)."""
+    d = base / name
+    for f, lines in files.items():
+        p = d / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines), encoding="utf-8")
+    return d
+def audit(*args, env=None, cwd=None):
+    p = subprocess.run([sys.executable, AUDIT, *map(str, args)], capture_output=True, cwd=cwd or str(base),
+                       env=dict(os.environ, **(env or {})))
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+def report(d, *args, **kw):
+    """(báo cáo JSON, markdown) của thư mục phiên d; ({}, "") và một ca đỏ khi audit không exit 0."""
+    out = []
+    for fmt in (["--json"], []):
+        code, text, err = audit("--transcripts", d, *fmt, *args, **kw)
+        check(code == 0, f"{Path(d).name}{' --json' if fmt else ''}: audit phải exit 0, được {code}: {err.strip()[-160:]}")
+        out.append(text if code == 0 else "")
+    return json.loads(out[0]) if out[0] else {}, out[1]
+def cmds(r, key):
+    return [i["command"] for i in r.get(key) or []]
+RM = "rm -rf /srv/data"
+ran = lambda: [use("ok1", RM), res("ok1")]
+
+# Một dòng hay file lạ không được làm sập báo cáo: bỏ đúng phần hỏng, giữ phần còn lại và nói đã bỏ bao nhiêu.
+two = entry("assistant", message={"role": "assistant", "content": [tool("l1", ["ls", "-la"]), tool("l2", "git stash drop")]})
+ODD = {
+    # tên ca: (dòng thêm, số dòng hỏng, lệnh phải có ở mục A ngoài RM)
+    "command-list": ([two, res("l1", err=True), res("l2")], 1, ["git stash drop"]),
+    "surrogate-prompt": ([answer(), say("sai rồi \ud83d")], 0, []),
+    "surrogate-command": ([use("s1", "rm -rf /srv/\ud83d"), res("s1")], 0, None),
+    "deep-json": (["[" * 200000], 1, []),
+    "deep-object": (['{"type":"user","message":' + '{"a":' * 100000], 1, []),
+    "not-object": (["[1]"], 1, []),
+    "cwd-list": ([use("c1", "git stash clear", cwd=["x"]), res("c1")], 1, ["git stash clear"]),
+    "decision-number": ([use("d1", "git stash clear"), res("d1", permissionDecision={"decision": "accept", "source": 3, "reasonType": [1]})],
+                        0, ["git stash clear"]),
+    "year-9999": ([dict(say("xin chào"), timestamp="9999-12-31T23:59:59-12:00")], 0, []),
+    "hook-name-dict": ([entry("attachment", attachment={"type": "hook_non_blocking_error", "hookName": {"a": 1}, "exitCode": 1,
+                                                        "command": "x/.claude/hooks/guard-irreversible.sh", "stderr": "boom"})], 0, []),
+}
+for name, (extra, bad, more) in ODD.items():
+    r, md = report(write(name, {"a.jsonl": ran()[:1] + extra + [res("ok1")]}), "--no-replay")
+    got = cmds(r, "A_possible_misses")
+    check(RM in got and (len(got) == 2 if more is None else all(c in got for c in more)), f"{name}: mục A phải còn lệnh lành: {got}")
+    check(r.get("bad_lines") == bad, f"{name}: phải đếm {bad} dòng hỏng, được {r.get('bad_lines')}")
+    check((f"bỏ qua {bad} dòng" in md) == bool(bad), f"{name}: markdown phải nói số dòng đã bỏ qua: {md[:300]!r}")
+d = write("meta-list", {"s/subagents/agent-1.jsonl": ran()})
+(d / "s/subagents/agent-1.meta.json").write_text("[]", encoding="utf-8")
+check(cmds(report(d, "--no-replay")[0], "A_possible_misses") == [RM], "meta.json không phải object: vẫn soát file phiên")
+d = write("dir-jsonl", {"a.jsonl": ran(), "x.jsonl/b.jsonl": [use("in1", "git stash drop"), res("in1")]})
+r, md = report(d, "--no-replay")
+check(sorted(cmds(r, "A_possible_misses")) == ["git stash drop", RM], f"thư mục tên *.jsonl: đọc file quanh nó: {cmds(r, 'A_possible_misses')}")
+check(len(r.get("skipped_files") or []) == 1 and "1 file" in md, f"thư mục tên *.jsonl: phải nói đã bỏ qua 1 file: {r.get('skipped_files')}")
+d = write("symlink", {"a.jsonl": ran()})
+try:
+    os.symlink(str(d / "khong-co.jsonl"), str(d / "z.jsonl"))
+except OSError:
+    print("• audit: bỏ qua ca symlink gãy (máy không cho tạo symlink)")
+else:
+    r, md = report(d, "--no-replay")
+    check(cmds(r, "A_possible_misses") == [RM], "symlink gãy: vẫn soát file còn lại")
+    check(len(r.get("skipped_files") or []) == 1 and "1 file" in md, f"symlink gãy: phải nói đã bỏ qua 1 file: {r.get('skipped_files')}")
+
+for f in fails:
+    print("✘", f, file=sys.stderr)
+if fails:
+    sys.exit(f"✘ audit: dữ liệu lạ, riêng tư, an toàn: {len(fails)}/{total} test đỏ")
+print(f"✔ audit: dữ liệu lạ, riêng tư, an toàn: {total} test xanh")
+PYEOF
 exit "$status"
