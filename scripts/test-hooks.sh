@@ -2657,6 +2657,24 @@ if [ -n "$py" ]; then
   assert "python3 giả: mỗi khoá một lần gọi → $nfake lần" [ "$nfake" -le 3 ]
 fi
 
+# json.py trong thư mục hiện tại (repo lạ) không được chạy khi hook đọc JSON hay dò Python: `python -c` đưa thư mục hiện tại
+# vào sys.path, -I thì không.
+if [ -n "$py" ]; then
+  mkdir -p "$tmp/pyinj"
+  printf 'open("da-chay", "w").close()\n' > "$tmp/pyinj/json.py"
+  bash_input "git push --force origin feat/x" "$work" > "$tmp/pyinj.json"
+  out="$(cd "$tmp/pyinj" && KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh" < "$tmp/pyinj.json")"
+  case "$out" in
+    *'"ask"'*) ok ;;
+    *) bad "guard phải hỏi force-push khi thư mục hiện tại có json.py → [$out]" ;;
+  esac
+  assert "guard không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
+  rm -f "$tmp/pyinj/da-chay"
+  out="$(cd "$tmp/pyinj" && KIT_JSON_TOOL=python hook_python)"
+  assert "hook_python vẫn tìm được Python khi thư mục hiện tại có json.py → [$out]" [ -n "$out" ]
+  assert "hook_python không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
+fi
+
 # Post-edit format: không bao giờ chặn, kể cả khi file không tồn tại.
 for f in "$tmp/khong-ton-tai.ts" "$repo/app.js" "$repo/NOTES.md"; do
   printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$f" | "$hooks/post-edit-format.sh"

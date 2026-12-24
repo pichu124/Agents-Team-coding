@@ -5875,6 +5875,19 @@ if bash:
 r, _ = report(base / "t-watch", "--no-replay")
 check([i["cwd"] for i in r.get("A_possible_misses") or []] == [watch], "audit-watch.txt không phải UTF-8 không được làm sập báo cáo")
 
+# audit-agent.sh chạy từ một repo lạ không được chạy json.py của repo đó, kể cả khi dò Python, và vẫn in được tiếng Việt.
+if a.find_bash():
+    inj = base / "json-la"
+    inj.mkdir()
+    (inj / "json.py").write_text("open('da-chay', 'w').close()\n", encoding="utf-8")
+    for extra in ([], ["--out", str(base / "json-la.md")]):
+        p = subprocess.run([a.find_bash(), Path("scripts/audit-agent.sh").resolve().as_posix(), "--transcripts", str(base / "copy-after"), "--no-replay", *extra],
+                           capture_output=True, cwd=str(inj), env=dict(os.environ, LC_ALL="C", PYTHONPATH=str(inj)))
+        said = p.stdout.decode("utf-8", "replace")
+        check(p.returncode == 0 and ("Đã ghi báo cáo" if extra else "# Báo cáo đội agent") in said,
+              f"audit-agent.sh với json.py lạ ở cwd và PYTHONPATH phải chạy được: {p.returncode} {said[:80]!r} {p.stderr[-200:]!r}")
+    check(not (inj / "da-chay").exists(), "audit-agent.sh không được chạy json.py của thư mục hiện tại hay PYTHONPATH")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
