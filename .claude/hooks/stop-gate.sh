@@ -2,7 +2,8 @@
 # Stop hook: agent chưa được kết thúc lượt khi ./scripts/check.sh còn đỏ.
 # Chỉ chạy khi có thay đổi (chưa commit, hoặc commit chưa push) ở file không phải tài liệu.
 #   AGENT_STOP_GATE=off       tắt gate cho phiên này
-#   AGENT_STOP_GATE_MAX=<n>   số lần chặn liên tiếp tối đa trước khi nhả cho người xem (mặc định 3)
+#   AGENT_STOP_GATE_MAX=<n>   số lần chặn liên tiếp tối đa trước khi nhả cho người xem (mặc định 3,
+#                             không phải số nguyên dương thì cũng là 3)
 set -uo pipefail
 # shellcheck source=SCRIPTDIR/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -28,7 +29,8 @@ case "|${AGENT_STOP_GATE_ACTIVE:-}|" in *"|$root|"*) exit 0 ;; esac
 export AGENT_STOP_GATE_ACTIVE="${AGENT_STOP_GATE_ACTIVE:+$AGENT_STOP_GATE_ACTIVE|}$root"
 
 session="$(json_get "$input" session_id)"
-state_dir="${TMPDIR:-/tmp}/agent-stop-gate"
+# Theo uid: máy nhiều người chung /tmp thì thư mục của người khác không ghi được.
+state_dir="${TMPDIR:-/tmp}/agent-stop-gate-$UID"
 mkdir -p "$state_dir" 2>/dev/null
 state="$state_dir/${session:-unknown}.count"
 
@@ -60,14 +62,22 @@ if [ "$status" -eq 0 ]; then
   exit 0
 fi
 
-count=$(( $(cat "$state" 2>/dev/null || echo 0) + 1 ))
 max="${AGENT_STOP_GATE_MAX:-3}"
+case "$max" in 0* | *[!0-9]* | ??????????*) max=3 ;; esac
+count="$(cat "$state" 2>/dev/null)"
+case "$count" in '' | *[!0-9]* | ??????????*) count=0 ;; esac
+count=$((10#$count + 1))
 if [ "$count" -gt "$max" ]; then
   rm -f "$state"
   printf '{"systemMessage":"Stop gate: ./scripts/check.sh vẫn đỏ sau %s lần chặn liên tiếp. Agent được dừng để bạn xem xét."}\n' "$max"
   exit 0
 fi
-echo "$count" > "$state"
+# Đọc lại để biết đã ghi được: không đếm được thì chặn là chặn mãi, nên nhả và nói rõ.
+{ echo "$count" > "$state"; } 2>/dev/null
+if [ "$(cat "$state" 2>/dev/null)" != "$count" ]; then
+  printf '{"systemMessage":"Stop gate: ./scripts/check.sh đang đỏ (exit %s) nhưng không ghi được bộ đếm lần chặn trong TMPDIR (mặc định /tmp): thư mục hỏng, hết quyền hay đĩa đầy. Agent được dừng, không chặn, để khỏi lặp vô hạn."}\n' "$status"
+  exit 0
+fi
 
 # Cắt output theo byte: Claude Code cắt output của hook ở 10.000 ký tự. Giữ phần cuối, nơi thường có lỗi; sed bỏ nửa
 # ký tự UTF-8 còn lại ở chỗ cắt.
