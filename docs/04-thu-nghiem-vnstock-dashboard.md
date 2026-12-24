@@ -331,7 +331,7 @@ Claude Code lưu mỗi phiên ở `~/.claude/projects/<thư mục dự án>/*.js
 & $bash scripts/audit-agent.sh --since 7 --out bao-cao.md
 & $bash scripts/audit-agent.sh --all --since 1   # mọi dự án trên máy (khi đã cài plugin, docs/05)
 ```
-Báo cáo có các mục: **A** lệnh nghi nguy hiểm đã chạy mà guard không hỏi; **B** hồi quy (trước hỏi, nay cho qua); **H** lệnh nguy hiểm đã chạy lúc guard không hoạt động (chưa nạp, thư mục chưa trust, hook lỗi) mà bản hiện tại có hỏi; **C** guard hỏi và bạn duyệt (ứng viên hỏi thừa); **D** guard hỏi và bạn từ chối; **G** bị từ chối mà guard không hỏi (ghi rõ bạn từ chối hay auto mode/luật deny chặn); **E** Stop gate; **F** lỗi hook; **I** lần bạn phải sửa agent (ngắt agent, từ chối kèm lời nhắn, gõ câu sửa như "sai rồi"); **J** chỉ số theo tuần của từng dự án (số lần sửa trên 10 lượt, Stop gate, kết luận verifier, reviewer chặn). Mẫu nghi ngờ riêng của dự án đặt trong `.claude/audit-watch.txt`, mỗi dòng `regex<TAB>nhãn`.
+Báo cáo có các mục: **A** lệnh nghi nguy hiểm đã chạy mà guard không hỏi; **B** hồi quy (trước hỏi, nay cho qua); **H** lệnh nguy hiểm đã chạy lúc guard không hoạt động (chưa nạp, thư mục chưa trust, hook lỗi) mà bản hiện tại có hỏi; **K** lệnh nghi nguy hiểm chưa rõ kết quả (phiên chết hoặc đang chạy); **C** guard hỏi và bạn duyệt (ứng viên hỏi thừa); **D** guard hỏi và bạn từ chối; **G** bị từ chối mà guard không hỏi (ghi rõ bạn từ chối hay auto mode/luật deny chặn); **E** Stop gate; **F** lỗi hook; **I** lần bạn phải sửa agent (ngắt agent, từ chối kèm lời nhắn, gõ câu sửa như "sai rồi"); **J** chỉ số theo tuần của từng dự án (số lần sửa trên 10 lượt, Stop gate, kết luận verifier, reviewer chặn). Báo cáo che các dạng mật khẩu, token thường gặp thành `***`, nhưng có thể sót: xem lại trước khi gửi ra ngoài máy. Mẫu nghi ngờ riêng của dự án đặt trong `.claude/audit-watch.txt`, mỗi dòng `regex<TAB>nhãn`.
 
 `/agent-audit [số ngày]` trong Claude chạy báo cáo đó rồi xử lý từng mục theo playbook bug-fix: viết ca test đỏ, sửa guard, check xanh, `reviewer` soát, mở **PR nháp**. Bạn đọc PR và merge. Hai chốt chặn để agent không tự nới guard:
 - `scripts/guard-ask-floor`: số ca "phải hỏi" trong test chỉ được tăng. Bớt ca thì test đỏ, trừ khi sửa cả file sàn, và thay đổi đó hiện rõ trong PR.
@@ -363,7 +363,7 @@ Làm trên **từng máy có mở Claude trong ngày** (ở `C:\vnstock-trial`, 
 | Đầu buổi, nếu đã cài plugin ([docs/05](05-cai-cho-moi-du-an.md)) | Cập nhật plugin | Đã bật auto-update thì không cần làm gì. Chưa bật thì `claude plugin marketplace update agents-team-coding; claude plugin update agent-team@agents-team-coding` |
 | Trong buổi | Giao việc không tầm thường cho đội | `/team-lead <việc>` |
 | Cuối buổi | Dò sự cố của ngày, mọi dự án trên máy | `& $bash scripts/audit-agent.sh --all --since 1` |
-| Có dòng ở A, B, H hoặc F | Để agent tự sửa, hoặc gửi người hỗ trợ | `/agent-audit 1`, hoặc dán báo cáo |
+| Có dòng ở A, B, H, K hoặc F | Để agent tự sửa, hoặc gửi người hỗ trợ | `/agent-audit 1`, hoặc dán báo cáo |
 | Chỉ có C, D, E | Xem lướt | Báo khi C lặp với lệnh vô hại, hoặc E có lần chặn hay trung vị trên 5 phút |
 | Mục I có lớp lỗi lặp từ 2 lần | Đọc các dòng, mã hoá bài học vào cấu trúc | `/correct` |
 | Cuối tuần | Xem xu hướng ở mục J: số lần sửa trên 10 lượt có giảm không | `& $bash scripts/audit-agent.sh --all --since 28` |

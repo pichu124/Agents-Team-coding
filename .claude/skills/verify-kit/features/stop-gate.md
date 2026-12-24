@@ -1,6 +1,6 @@
 # Stop gate: chưa được kết thúc lượt khi check đỏ
 
-Khi agent định kết thúc lượt, Claude Code chạy `.claude/hooks/stop-gate.sh` với JSON sự kiện Stop. Repo có thay đổi ở file không phải tài liệu (chưa commit, hoặc commit chưa push) thì gate chạy `./scripts/check.sh`. Check đỏ thì gate in `{"decision":"block","reason":"..."}` kèm phần cuối của output (tối đa 40 dòng, 8000 byte), và agent phải làm tiếp. Sau `AGENT_STOP_GATE_MAX` lần chặn liên tiếp (mặc định 3), gate nhả bằng một `systemMessage` để người xem. Không có thay đổi, chỉ đổi file tài liệu, hoặc check xanh thì gate im lặng, exit 0.
+Khi agent định kết thúc lượt, Claude Code chạy `.claude/hooks/stop-gate.sh` với JSON sự kiện Stop. Repo có thay đổi ở file không phải tài liệu (chưa commit, hoặc commit chưa push) thì gate chạy `./scripts/check.sh`. Check đỏ thì gate in `{"decision":"block","reason":"..."}` kèm 40 dòng (8000 byte) cuối của output, và agent phải làm tiếp. Sau `AGENT_STOP_GATE_MAX` lần chặn liên tiếp (mặc định 3), gate nhả bằng một `systemMessage` để người xem. Không có thay đổi, chỉ đổi file `.md`, hoặc check xanh thì gate im lặng, exit 0.
 
 ## Sub-features
 
