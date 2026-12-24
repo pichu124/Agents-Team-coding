@@ -22,7 +22,7 @@ input="$(cat)"
 registered() {
   local py s
   if py="$(hook_python)"; then
-    printf '%s' "$input" | "$py" -c '
+    printf '%s' "$input" | "$py" -I -c '
 import json, re, sys
 proj, name = sys.argv[1], sys.argv[2]
 try:

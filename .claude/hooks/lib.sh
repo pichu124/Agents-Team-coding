@@ -113,16 +113,18 @@ text_grep() {
 
 # find_up <thư mục bắt đầu> <đường dẫn tương đối>: tìm ngược lên tới gốc dự án.
 find_up() {
-  local d="$1" stop="${CLAUDE_PROJECT_DIR:-/}"
+  local d="$1" stop="${CLAUDE_PROJECT_DIR:-/}" up
   while [ -n "$d" ]; do
     if [ -e "$d/$2" ]; then
       printf '%s\n' "$d/$2"
       return 0
     fi
-    if [ "$d" = "/" ] || [ "$d" = "$stop" ]; then
+    # dirname dừng ở "/", ở "." (đường tương đối) hay ở gốc ổ đĩa (C:/): hết đường lên.
+    up="$(dirname "$d")"
+    if [ "$d" = "$stop" ] || [ "$up" = "$d" ]; then
       return 1
     fi
-    d="$(dirname "$d")"
+    d="$up"
   done
   return 1
 }

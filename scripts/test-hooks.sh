@@ -2600,6 +2600,8 @@ out="$(cd "$on_main" && bash_input "git push" "$work" | "$hooks/guard-irreversib
 assert "guard không được xét thư mục của tiến trình hook → $out" [ -z "$out" ]
 
 # Stop gate: repo tạm có check.sh giả (xanh khi có file GREEN).
+# Bộ đếm lần chặn nằm trong TMPDIR: đặt vào thư mục tạm của lần chạy này để lần chạy trước không ảnh hưởng.
+export TMPDIR="$tmp"
 make_repo() {
   mkdir -p "$1/scripts"
   gitc "$1" init -q
@@ -2612,8 +2614,14 @@ make_repo() {
 }
 repo="$tmp/stop"
 make_repo "$repo"
-session="test-$$-$RANDOM"
-stop_input() { printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","stop_hook_active":false}' "$session" "$1"; }
+# Đếm, không dùng $RANDOM: vài chục phiên trong 32768 số thì có lúc trùng, bộ đếm lần chặn cộng dồn.
+sessions=0
+new_session() {
+  sessions=$((sessions + 1))
+  session="test-$$-$sessions"
+}
+new_session
+stop_input() { printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s","stop_hook_active":%s}' "$session" "$1" "${TRANSCRIPT:-}" "${STOP_ACTIVE:-false}"; }
 run_stop() { stop_input "${1:-$repo}" | AGENT_STOP_GATE_MAX=2 "$hooks/stop-gate.sh" 2>/dev/null; }
 # Chặn = JSON {"decision":"block"} với exit 0, hoặc exit 2 khi không có jq/Python.
 blocked() {
@@ -2687,17 +2695,120 @@ code=$?
 assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới check.sh (exit $code) → $out" [ "$code" -eq 0 ]
 assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới check.sh → $out" [ -z "$out" ]
 
-session="test-$$-$RANDOM"
+new_session
 out="$(stop_input "$repo" | KIT_JSON_TOOL=sed AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
-assert "stop-gate: không có jq/Python thì chặn bằng exit 2 (exit $code)" [ "$code" -eq 2 ]
+# Không chặn bằng exit 2 ở đây: stderr mang output của check, có "No such file" thì Claude Code có thể coi là hook lỗi
+# (không chặn).
+if [ "$code" -eq 0 ] && blocked; then ok; else bad "stop-gate: không có jq/Python thì vẫn chặn bằng JSON (exit $code) → $out"; fi
+# Không có cách nào dựng JSON (awk cũng hỏng): vẫn chặn, bằng exit 2, stderr không mang output của check.
+mkdir -p "$tmp/bad awk"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bad awk/awk"
+chmod +x "$tmp/bad awk/awk"
+err2="$tmp/err2 repo"
+make_repo "$err2"
+printf '#!/usr/bin/env bash\necho "cat: x: No such file or directory"\nexit 1\n' > "$err2/scripts/check.sh"
+new_session
+out="$(stop_input "$err2" | KIT_JSON_TOOL=sed PATH="$tmp/bad awk:$PATH" CLAUDE_PROJECT_DIR="$err2" "$hooks/stop-gate.sh" 2>"$tmp/stop.err")"; code=$?
+assert "stop-gate: không dựng được JSON thì vẫn chặn bằng exit 2 (exit $code) → $out" [ "$code" -eq 2 ]
+case "$(cat "$tmp/stop.err")" in
+  *"No such file"* | '') bad "stop-gate: stderr của exit 2 phải có lý do, không mang output của check → $(cat "$tmp/stop.err")" ;;
+  *) ok ;;
+esac
 
 if [ -n "$py" ]; then
   # Máy không có jq (Windows): JSON chặn do Python in, phải parse được và giữ đủ lý do.
-  session="test-$$-$RANDOM"
+  new_session
   out="$(stop_input "$repo" | KIT_JSON_TOOL=python AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
-  reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.read()); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
+  reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.buffer.read().decode("utf-8")); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
   case "$reason" in "block|"*"lần chặn 1/9"*) ok ;; *) bad "stop-gate qua Python: JSON chặn phải parse được, có lý do → $out" ;; esac
+
+  # Output của check dài hay có ký tự lạ: vẫn phải chặn bằng JSON hợp lệ (UTF-8 chặt), lý do giữ phần cuối của output và
+  # ngắn hơn 10.000 ký tự. Từng đưa cả lý do vào tham số của jq/Python: "Argument list too long", in rỗng rồi exit 0.
+  longr="$tmp/long repo"
+  make_repo "$longr"
+  # long_check <tên ca> <thân check.sh> <chuỗi phải có trong lý do>
+  long_check() {
+    local m
+    printf '#!/usr/bin/env bash\n%s\nexit 1\n' "$2" > "$longr/scripts/check.sh"
+    for m in $modes; do
+      new_session
+      out="$(stop_input "$longr" | KIT_JSON_TOOL="$m" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+      reason="$(printf '%s' "$out" | "$py" -c '
+import json, sys
+d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+assert d["decision"] == "block" and len(d["reason"]) < 10000
+sys.stdout.buffer.write(d["reason"].encode("utf-8"))' 2>/dev/null)"
+      case "$code:$reason" in 0:*"$3"*) ok ;; *) bad "stop-gate [$m]: $1 thì vẫn phải chặn, giữ phần cuối output (exit $code, ${#out} ký tự) → $(printf '%s' "$out" | head -c 200)" ;; esac
+    done
+  }
+  long_check "output một dòng 200.000 ký tự" "printf '%0200000d loi-cuoi\\n' 0" "000 loi-cuoi"
+  long_check "output 45 dòng × 3.500 ký tự" "for i in {1..45}; do printf '%03500d dong-%s\\n' 0 \"\$i\"; done" "0 dong-45"
+  # Ba độ dài đuôi: chỗ cắt theo byte rơi vào từng vị trí trong ký tự 3 byte.
+  for t in x xx xxx; do
+    long_check "chỗ cắt nằm giữa ký tự UTF-8 (đuôi $t)" "printf 'ệ%.0s' {1..9000}; echo $t" "ệệệ$t"
+  done
+  # shellcheck disable=SC1003
+  long_check "output có nháy, \\, tab, ký tự điều khiển" "printf 'a\"b\\\\c\\td\\033[31me\\001f\\nNo such file & \\\\n\\n'" $'a"b\\c\td\033[31me\001f\nNo such file & \\n'
 fi
+
+# Bộ đếm lần chặn. Không đặt AGENT_STOP_GATE_MAX: chặn 3 lần rồi nhả.
+new_session
+for n in 1 2 3; do
+  out="$(stop_input "$repo" | env -u AGENT_STOP_GATE_MAX "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  if blocked && text_grep "$out" -qF "(lần chặn $n/3)"; then ok; else bad "stop-gate: mặc định phải chặn lần $n/3 (exit $code) → $out"; fi
+done
+out="$(stop_input "$repo" | env -u AGENT_STOP_GATE_MAX "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+if [ "$code" -eq 0 ] && text_grep "$out" -q systemMessage; then ok; else bad "stop-gate: mặc định phải nhả sau 3 lần chặn (exit $code) → $out"; fi
+# Không phải số nguyên dương (hay dài quá số của bash): dùng 3. Từng so sánh lỗi rồi chặn mãi, hoặc nhả ngay.
+for v in abc 0 -1 1.5 '2 ' 99999999999999999999; do
+  new_session
+  out="$(stop_input "$repo" | AGENT_STOP_GATE_MAX="$v" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  if blocked && text_grep "$out" -qF "(lần chặn 1/3)"; then ok; else bad "stop-gate: AGENT_STOP_GATE_MAX='$v' phải dùng 3 (exit $code) → $out"; fi
+done
+# Không ghi được bộ đếm (TMPDIR hỏng, đĩa đầy): vẫn chặn một lần, rồi nhả kèm lý do khi Claude Code báo lượt này đã bị
+# chặn (stop_hook_active). Từng chặn mãi ở "1/3"; nhả ngay lần đầu thì đĩa đầy là hết gate.
+released_no_state() {
+  if [ "$code" -eq 0 ] && text_grep "$out" -q '^{"systemMessage":".*không ghi được bộ đếm.*"}$'; then ok; else bad "stop-gate: $1 thì phải nhả kèm lý do (exit $code) → $out"; fi
+}
+echo x > "$tmp/notdir"
+new_session
+out="$(stop_input "$repo" | TMPDIR="$tmp/notdir" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+assert "stop-gate: TMPDIR không phải thư mục thì vẫn chặn lần đầu (exit $code) → $out" blocked
+out="$(STOP_ACTIVE=true stop_input "$repo" | TMPDIR="$tmp/notdir" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+released_no_state "TMPDIR không phải thư mục"
+# Git Bash không có ulimit -f (ghi vẫn được) thì bỏ ca này. State đã có số 1: ghi lỗi làm file rỗng, đọc lại thành 0.
+nofile bash -c 'echo x > "$0"' "$tmp/ulimit-probe" 2>/dev/null
+if [ ! -s "$tmp/ulimit-probe" ]; then
+  new_session
+  run_stop >/dev/null
+  out="$(stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  assert "stop-gate: đĩa đầy thì vẫn chặn lần đầu (exit $code) → $out" blocked
+  out="$(STOP_ACTIVE=true stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  released_no_state "đĩa đầy"
+fi
+# File đếm còn số cũ mà không ghi được nữa (ổ thành chỉ đọc): từng đọc ra số 1 cũ, tưởng ghi được và chặn mãi. Thư mục ở
+# chỗ của file đếm thì echo > lỗi với mọi người dùng (root bỏ qua chmod); cat giả in số cũ.
+mkdir -p "$tmp/oldcount" "$tmp/oldstate"
+new_session
+mkdir -p "$tmp/oldstate/agent-stop-gate-$UID/$session.count"
+printf '#!/bin/sh\ncase "$*" in *.count) echo 1 ;; *) exec "%s" "$@" ;; esac\n' "$(command -v cat)" > "$tmp/oldcount/cat"
+chmod +x "$tmp/oldcount/cat"
+out="$(STOP_ACTIVE=true stop_input "$repo" | PATH="$tmp/oldcount:$PATH" TMPDIR="$tmp/oldstate" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+released_no_state "file đếm còn số cũ, không ghi được"
+# check.sh mất bit chạy (chmod, giải nén zip): từng im lặng cho dừng dù check đỏ.
+make_repo "$tmp/noexec"
+echo x >> "$tmp/noexec/app.js"
+chmod -x "$tmp/noexec/scripts/check.sh"
+new_session
+out="$(run_stop "$tmp/noexec")"; code=$?
+assert "stop-gate: check.sh mất bit chạy thì vẫn phải chạy và chặn khi đỏ (exit $code) → $out" blocked
+# Máy nhiều người dùng chung /tmp: thư mục agent-stop-gate của người khác (không ghi được) không làm hỏng bộ đếm.
+mkdir -p "$tmp/shared"
+echo x > "$tmp/shared/agent-stop-gate"
+new_session
+stop_input "$repo" | TMPDIR="$tmp/shared" "$hooks/stop-gate.sh" >/dev/null 2>&1
+out="$(stop_input "$repo" | TMPDIR="$tmp/shared" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+if blocked && text_grep "$out" -qF "(lần chặn 2/3)"; then ok; else bad "stop-gate: thư mục state phải riêng theo người dùng (exit $code) → $out"; fi
 
 # Commit cục bộ trên nhánh chưa có upstream vẫn là thay đổi chưa push → phải chạy check.
 remote="$tmp/remote.git"
@@ -2710,13 +2821,94 @@ gitc "$feat" checkout -q -b feat/x
 echo "x" > "$feat/app.js"
 gitc "$feat" add app.js
 gitc "$feat" commit -q -m "feat: app"
-session="test-$$-$RANDOM"
+new_session
 out="$(run_stop "$feat")"; code=$?
 assert "stop-gate: commit chưa push trên nhánh không có upstream phải bị chặn khi check đỏ (exit $code)" blocked
 gitc "$feat" push -q -u origin feat/x >/dev/null 2>&1
-session="test-$$-$RANDOM"
+new_session
 out="$(run_stop "$feat")"; code=$?
 assert "stop-gate: đã push hết thì cho dừng (exit $code)" [ "$code" -eq 0 ]
+
+# gate_case <chặn|cho dừng> <repo> <tên ca>: một lần Stop ở phiên mới (KEEP=1: giữ phiên).
+gate_case() {
+  [ -n "${KEEP:-}" ] || new_session
+  out="$(stop_input "$2" | "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  if [ "$1" = chặn ]; then
+    assert "stop-gate: $3 thì phải chặn khi check đỏ (exit $code) → $out" blocked
+  else
+    assert "stop-gate: $3 thì phải cho dừng, không chạy check (exit $code) → $out" [ "$code:$out" = 0: ]
+  fi
+}
+commit_file() { # <repo> <file>
+  mkdir -p "$(dirname "$1/$2")"
+  echo "$RANDOM" >> "$1/$2"
+  gitc "$1" add "$2"
+  gitc "$1" commit -q -m "$2"
+}
+# Nhánh đã có upstream, đã push hết (repo feat ở trên): từng loại thay đổi một.
+commit_file "$feat" lib.js
+gate_case chặn "$feat" "commit mới chưa push trên nhánh có upstream"
+gitc "$feat" push -q >/dev/null 2>&1
+echo y >> "$feat/app.js"
+gate_case chặn "$feat" "sửa file đã theo dõi, chưa git add"
+gitc "$feat" checkout -q -- app.js
+echo y > "$feat/new.js"
+gitc "$feat" add new.js
+gate_case chặn "$feat" "file mới chỉ git add"
+gitc "$feat" rm -q -f new.js
+# .txt là file cấu hình của công cụ thì không phải tài liệu.
+for f in requirements.txt sub/requirements-dev.txt requirements/base.txt constraints.txt CMakeLists.txt; do
+  mkdir -p "$(dirname "$feat/$f")"
+  echo x > "$feat/$f"
+  gate_case chặn "$feat" "chỉ đổi $f"
+  gitc "$feat" clean -fdq
+done
+echo x > "$feat/notes.txt"
+echo x > "$feat/requirements.md"
+gate_case "cho dừng" "$feat" "chỉ đổi notes.txt, requirements.md"
+gitc "$feat" clean -fdq
+# Merge cục bộ hai nhánh đã push: kết quả merge chưa nằm trên remote.
+gitc "$feat" checkout -q -b side HEAD~1
+commit_file "$feat" side.js
+gitc "$feat" push -q origin side >/dev/null 2>&1
+gitc "$feat" checkout -q -b docs HEAD~1
+commit_file "$feat" docs.md
+gitc "$feat" push -q origin docs >/dev/null 2>&1
+gitc "$feat" checkout -q --no-track -b merged origin/feat/x
+gate_case "cho dừng" "$feat" "nhánh mới trỏ vào commit đã push"
+gitc "$feat" merge -q --no-ff -m merge side
+gate_case chặn "$feat" "merge commit cục bộ của hai nhánh đã push"
+gitc "$feat" checkout -q --no-track -b merged-docs origin/feat/x
+gitc "$feat" merge -q --no-ff -m merge docs
+gate_case "cho dừng" "$feat" "merge commit cục bộ chỉ mang vào tài liệu"
+
+# Repo không có remote: commit từ lúc phiên bắt đầu (dòng đầu có timestamp của transcript), không biết thì so với nhánh
+# chính cục bộ. Check đã xanh (hay chưa có gì mới) thì các lượt sau chỉ hỏi đáp không chạy check lại.
+solo="$tmp/solo"
+export GIT_COMMITTER_DATE='1577836800 +0000' # 2020-01-01: có trước phiên
+new_repo "$solo" main
+make_repo "$solo"
+unset GIT_COMMITTER_DATE
+echo GREEN >> "$solo/.git/info/exclude"
+printf '%s\n' '{"type":"summary"}' '{"type":"user","timestamp":"2021-01-01T00:00:00.123Z"}' '{"type":"user","timestamp":"2099-01-01T00:00:00.123Z"}' > "$tmp/transcript.jsonl"
+gate_case "cho dừng" "$solo" "không remote, nhánh chính, không biết lúc bắt đầu phiên"
+export TRANSCRIPT="$tmp/transcript.jsonl"
+gate_case "cho dừng" "$solo" "không remote, phiên chưa commit gì"
+commit_file "$solo" a.js
+gate_case chặn "$solo" "không remote, commit trên nhánh chính ngay lượt đầu của phiên"
+touch "$solo/GREEN"
+KEEP=1 gate_case "cho dừng" "$solo" "không remote, check xanh"
+rm "$solo/GREEN"
+KEEP=1 gate_case "cho dừng" "$solo" "không remote, lượt hỏi đáp sau khi check đã xanh"
+echo y > "$solo/b.js"
+KEEP=1 gate_case chặn "$solo" "không remote, file chưa commit"
+commit_file "$solo" b.js
+KEEP=1 gate_case chặn "$solo" "không remote, commit luôn phần đang bị chặn"
+unset TRANSCRIPT
+gitc "$solo" checkout -q -b feat/y
+gate_case "cho dừng" "$solo" "không remote, nhánh mới bằng nhánh chính"
+commit_file "$solo" c.js
+gate_case chặn "$solo" "không remote, nhánh khác có commit chưa vào nhánh chính"
 
 # Sàn số ca "phải hỏi": được thêm, không được bớt. Bớt ca để guard dễ dãi hơn phải là quyết định
 # của người, sửa scripts/guard-ask-floor trong cùng thay đổi để người review thấy.
@@ -2789,6 +2981,86 @@ for f in "$tmp/khong-ton-tai.ts" "$repo/app.js" "$repo/NOTES.md"; do
   printf '{"tool_name":"Write","tool_input":{"file_path":"%s"}}' "$f" | "$hooks/post-edit-format.sh"
   code=$?
   assert "post-edit-format phải luôn exit 0 ($f)" [ "$code" -eq 0 ]
+done
+# fake_fmt <đường dẫn> <điều kiện bỏ qua>: formatter giả, thêm dòng "formatted" vào file ở tham số cuối. Điều kiện là lệnh
+# bash dùng $f (đường dẫn) và ${f##*/} (tên file), chạy ở thư mục mà hook gọi formatter.
+fake_fmt() {
+  mkdir -p "$(dirname "$1")"
+  printf '#!/usr/bin/env bash\nf="${!#}"\n%s && exit 0\necho formatted >> "$f"\n' "$2" > "$1"
+  chmod +x "$1"
+}
+# fmt_case <1|0> <dự án> <file> <tên ca>: gọi hook cho file (tạo mới), đếm số lần file được format. File bên cạnh không
+# được đụng tới. Chạy từ thư mục của repo kit: formatter không được dựa vào cwd của hook. JSON_PATH: file_path đã escape.
+fmt_case() {
+  local n side
+  mkdir -p "$(dirname "$3")"
+  side="$(dirname "$3")/side.${3##*.}"
+  echo x > "$3"
+  echo x > "$side"
+  printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "${JSON_PATH:-$3}" | CLAUDE_PROJECT_DIR="$2" "$hooks/post-edit-format.sh"
+  code=$?
+  n="$(grep -c formatted "$3")"
+  assert "post-edit-format: $4 (exit $code, format $n lần, cần $1)" [ "$code:$n:$(cat "$side")" = "0:$1:x" ]
+}
+fmt="$tmp/fmt proj"
+# prettier đọc .prettierignore, biome tìm biome.json theo cwd.
+prettier_skip='grep -qsxF "${f##*/}" .prettierignore .gitignore'
+fake_fmt "$fmt/node_modules/.bin/prettier" "$prettier_skip"
+fmt_case 0 "$fmt" "$fmt/src/a.ts" "không có cấu hình prettier thì không được gọi prettier"
+echo '{}' > "$fmt/.prettierrc"
+fmt_case 1 "$fmt" "$fmt/src/a.ts" "có .prettierrc thì phải format đúng file"
+fmt_case 0 "$fmt" "$fmt/src/a.md" "loại file không format"
+echo gen.ts > "$fmt/.prettierignore"
+fmt_case 0 "$fmt" "$fmt/src/gen.ts" "file trong .prettierignore không được format"
+mkdir -p "$fmt/pkg"
+echo '{}' > "$fmt/pkg/.prettierrc"
+fmt_case 0 "$fmt" "$fmt/pkg/src/gen.ts" ".prettierignore ở gốc, .prettierrc ở gói con"
+fmt_case 1 "$fmt" "$fmt/pkg/src/a.ts" "gói con có .prettierrc riêng"
+# .prettierignore ở gói con không được che .prettierignore, .gitignore ở gốc dự án (prettier 3 đọc cả .gitignore).
+: > "$fmt/pkg/.prettierignore"
+fmt_case 0 "$fmt" "$fmt/pkg/src/gen.ts" ".prettierignore ở cả gốc và gói con"
+echo built.ts > "$fmt/.gitignore"
+echo x > "$fmt/pkg/src/built.ts"
+fmt_case 0 "$fmt" "$fmt/pkg/src/built.ts" ".gitignore ở gốc, cấu hình ở gói con"
+# Worktree của chính repo nằm ngoài thư mục dự án thì vẫn format, bằng công cụ của worktree đó; repo khác thì không.
+make_repo "$tmp/fmtwt"
+gitc "$tmp/fmtwt" worktree add -q "$tmp/fmtwt-ngoài" -b fmtwt >/dev/null 2>&1
+fake_fmt "$tmp/fmtwt-ngoài/node_modules/.bin/prettier" "$prettier_skip"
+echo '{}' > "$tmp/fmtwt-ngoài/.prettierrc"
+echo x > "$tmp/fmtwt-ngoài/a.ts"
+fmt_case 1 "$tmp/fmtwt" "$tmp/fmtwt-ngoài/a.ts" "worktree của repo nằm ngoài thư mục dự án"
+# File ngoài dự án (tên thư mục có tên dự án làm tiền tố): không chạy công cụ trong node_modules của repo đó.
+fake_fmt "$fmt 2/node_modules/.bin/prettier" "$prettier_skip"
+echo '{}' > "$fmt 2/.prettierrc"
+fmt_case 0 "$fmt" "$fmt 2/a.ts" "file ngoài CLAUDE_PROJECT_DIR thì không được chạy formatter của repo khác"
+fmt_case 0 "$fmt" "$fmt/../fmt proj 2/a.ts" "đường dẫn có .. ra ngoài CLAUDE_PROJECT_DIR"
+# CLAUDE_PROJECT_DIR là symlink (macOS: /tmp → /private/tmp) thì file trong dự án vẫn là trong dự án.
+if ln -s "$fmt" "$tmp/fmt link" 2>/dev/null && [ -L "$tmp/fmt link" ]; then
+  fmt_case 1 "$tmp/fmt link" "$fmt/src/a.ts" "CLAUDE_PROJECT_DIR là symlink tới dự án"
+fi
+# Windows: Claude Code gửi đường dẫn dạng C:\...
+if [ -n "$win" ]; then
+  JSON_PATH="$(cygpath -w "$fmt/src/a.ts" | sed 's/\\/\\\\/g')" fmt_case 1 "$(cygpath -w "$fmt")" "$fmt/src/a.ts" "đường dẫn C:\\... của Windows"
+fi
+bio="$tmp/fmt biome"
+fake_fmt "$bio/node_modules/.bin/biome" '{ [ ! -f biome.json ] || grep -qF "${f##*/}" biome.json; }'
+echo '{"files":{"ignore":["gen.ts"]}}' > "$bio/biome.json"
+fmt_case 1 "$bio" "$bio/src/a.ts" "có biome.json thì phải format đúng file"
+fmt_case 0 "$bio" "$bio/src/gen.ts" "file biome.json loại trừ không được format"
+# ruff chỉ xét exclude với file truyền thẳng khi có --force-exclude.
+rf="$tmp/fmt ruff"
+fake_fmt "$rf/.venv/bin/ruff" '[ "${f##*/}" = gen.py ] && case " $* " in *" --force-exclude "*) ;; *) false ;; esac'
+fmt_case 0 "$rf" "$rf/src/a.py" "không có cấu hình ruff thì không được gọi ruff"
+echo 'exclude = ["gen.py"]' > "$rf/ruff.toml"
+fmt_case 1 "$rf" "$rf/src/a.py" "có ruff.toml thì phải format đúng file"
+fmt_case 0 "$rf" "$rf/src/gen.py" "file ruff.toml loại trừ không được format"
+
+# find_up phải dừng với đường tương đối và C:\... (dirname dừng ở ".", từng lặp vô hạn tới timeout của hook).
+for d in src . 'C:\khong\co'; do
+  # shellcheck disable=SC2016  # bash con mở rộng
+  CLAUDE_PROJECT_DIR="$fmt" guard_timeout=5 hook_limit bash -c '. "$0/lib.sh"; find_up "$1" khong-co-file' "$hooks" "$d" >/dev/null 2>&1
+  code=$?
+  assert "find_up phải dừng với '$d' (exit $code, 142 là quá 5 giây)" [ "$code" -eq 1 ]
 done
 
 if [ "$fails" -gt 0 ]; then
