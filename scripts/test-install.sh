@@ -1813,6 +1813,74 @@ else
   printf '⚠ bỏ qua phần còn lại của ca BA Node: máy này không có node\n'
 fi
 
+# BB. settings.json: hook của kit phải ở đúng sự kiện, guard có timeout đủ (quá timeout thì Claude Code cho lệnh chạy mà không
+#     hỏi), và có luật deny cho từng loại file bí mật. Ở repo đích, hook riêng, cách viết lệnh khác và luật deny rộng hơn của
+#     dự án là hợp lệ, không được báo.
+vs="$tmp/settings check"
+new_repo "$vs"
+install "$vs"
+vs_s="$vs/.claude/settings.json"
+cp "$vs_s" "$tmp/vs-settings"
+vs_edit() { # vs_edit <câu lệnh Python sửa d>: ghi settings.json từ bản gốc, chạy validate-kit, đặt $out và $rc
+  "$py" -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+exec(sys.argv[3])
+json.dump(d, open(sys.argv[2], "w", encoding="utf-8"), indent=2)' "$tmp/vs-settings" "$vs_s" "$1"
+  out="$(cd "$vs" && ./scripts/validate-kit.sh 2>&1)"
+  rc=$?
+}
+vs_red() { # vs_red <mô tả> <chuỗi phải có trong báo lỗi>
+  assert "BB: $1 phải đỏ → $out" [ "$rc" -ne 0 ]
+  case "$out" in *"$2"*) ok ;; *) bad "BB: $1 phải báo '$2' → $out" ;; esac
+  assert "BB: $1: chỉ báo đúng một lỗi → $out" [ "$(grep -c '^✘ \.claude' <<<"$out")" = 1 ]
+}
+vs_edit 'd["hooks"]["PostToolUse"] += d["hooks"].pop("Stop")'
+vs_red "Stop gate gắn vào PostToolUse" "stop-gate.sh phải đăng ký ở sự kiện Stop"
+vs_edit 'd["hooks"]["PreToolUse"] += d["hooks"].pop("PostToolUse")'
+vs_red "hook format gắn vào PreToolUse" "post-edit-format.sh phải đăng ký ở sự kiện PostToolUse"
+vs_edit 'd["hooks"]["Stop"] += d["hooks"].pop("PreToolUse")'
+case "$rc:$out" in
+  [1-9]*"guard-irreversible.sh phải đăng ký ở sự kiện PreToolUse"*) ok ;;
+  *) bad "BB: guard gắn vào Stop phải đỏ và nêu sự kiện đúng → $out" ;;
+esac
+vs_edit 'd["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 5'
+vs_red "guard có timeout 5 giây" "timeout của guard-irreversible.sh là 5 giây"
+for spec in "Read(./.env)|.env" "Read(./.env.*)|.env.local" "Read(./**/*.pem)|*.pem" "Read(./**/*.key)|*.key" \
+  "Read(./secrets/**)|secrets/"; do
+  vs_edit "d['permissions']['deny'].remove('${spec%%|*}')"
+  vs_red "thiếu luật deny ${spec%%|*}" "chưa chặn đọc ${spec#*|}"
+done
+vs_edit 'd["permissions"]["deny"] = ["Read(**/.env)", "Read(**/.env.*)", "Read(*.pem)", "Read(/**/*.key)", "Read(secrets/**)", "Bash(rm *)"]
+h = d["hooks"]
+h["PreToolUse"][0]["hooks"][0]["command"] = "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-irreversible.sh\""
+h["PreToolUse"][0]["hooks"][0]["timeout"] = 30
+del h["Stop"][0]["hooks"][0]["timeout"]
+h["PreToolUse"].append({"matcher": "Write", "hooks": [{"type": "command", "command": "./tools/own.sh", "timeout": 1}]})
+h["Stop"].append({"hooks": [{"type": "prompt", "prompt": "x"}]})
+h["SessionStart"] = [{"hooks": [{"type": "command", "command": "python .claude/hooks/hello.py"}]}]'
+assert "BB: hook riêng, cách viết lệnh khác, luật deny rộng hơn của dự án phải xanh → $out" [ "$rc" -eq 0 ]
+vs_edit 'd["permissions"]["deny"] = ["Read"]'
+assert "BB: deny mọi lệnh Read thì đủ → $out" [ "$rc" -eq 0 ]
+
+# check.local.sh của repo kit (và bản mẫu trong examples/) phải qua bash -n; ở repo đích nó là file của dự án, không kiểm.
+echo 'if then' > "$vs/scripts/check.local.sh"
+vs_edit 'pass'
+assert "BB: validate-kit không được kiểm check.local.sh của dự án → $out" [ "$rc" -eq 0 ]
+vl="$tmp/kit copy BB"
+kit_copy "$vl"
+cp -R "$kit/.claude-plugin" "$kit/plugin" "$kit/examples" "$vl/"
+(cd "$vl" && ./scripts/validate-kit.sh >/dev/null 2>&1)
+assert "BB: bản chép repo kit phải xanh trước khi sửa" [ $? -eq 0 ]
+for f in scripts/check.local.sh examples/vnstock-dashboard/check.local.sh; do
+  cp "$vl/$f" "$tmp/check-local.orig"
+  echo 'if then' >> "$vl/$f"
+  out="$(cd "$vl" && ./scripts/validate-kit.sh 2>&1)"
+  rc=$?
+  assert "BB: $f sai cú pháp phải đỏ" [ "$rc" -ne 0 ]
+  case "$out" in *"$f: lỗi cú pháp bash"*) ok ;; *) bad "BB: phải báo $f: lỗi cú pháp bash → $out" ;; esac
+  cp "$tmp/check-local.orig" "$vl/$f"
+done
+
 if [ "$fails" -gt 0 ]; then
   printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
