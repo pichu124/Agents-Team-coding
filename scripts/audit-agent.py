@@ -3275,11 +3275,24 @@ def weekly_rows(events, project):
     return [rows[k] for k in sorted(rows)]
 
 
-class Context:
-    """Guard và mẫu nghi ngờ áp cho một lệnh: của repo chứa cwd nếu repo đó cài kit, không thì của dự án mặc định."""
+def same_as_kit(guard):
+    """guard và lib.sh cạnh nó trùng nguyên văn bản của kit (bỏ qua \\r: core.autocrlf)."""
+    try:
+        return all((guard.parent / f).read_bytes().replace(b"\r\n", b"\n") == (KIT_GUARD.parent / f).read_bytes().replace(b"\r\n", b"\n")
+                   for f in (KIT_GUARD.name, "lib.sh"))
+    except OSError:
+        return False
 
-    def __init__(self, default_root):
+
+class Context:
+    """Guard và mẫu nghi ngờ áp cho một lệnh. Mẫu: của repo chứa cwd nếu repo đó cài kit, không thì của dự án mặc định.
+    Guard: của kit chứa script này, vì cwd trong file phiên có thể là repo lạ mà chạy guard của nó là chạy mã của nó. Guard riêng
+    của dự án chỉ chạy khi allow_project_guard; không thì guard khác bản của kit được ghi vào skipped."""
+
+    def __init__(self, default_root, allow_project_guard=False):
         self.default_root = default_root
+        self.allow_project_guard = allow_project_guard
+        self.skipped = set()
         self.cache = {}
         self.by_cwd = {}
 
@@ -3295,9 +3308,14 @@ class Context:
             return self.by_cwd[cwd]
         r = self.kit_root(cwd)
         if r not in self.cache:
-            g = r / ".claude" / "hooks" / "guard-irreversible.sh" if r is not None else None
-            self.cache[r] = ((g if g is not None and g.is_file() else KIT_GUARD).as_posix(),
-                             SUSPICIOUS + (load_watch(r) if r is not None else []))
+            guard = KIT_GUARD
+            own = r / ".claude" / "hooks" / "guard-irreversible.sh" if r is not None else None
+            if own is not None and own.is_file():
+                if self.allow_project_guard:
+                    guard = own
+                elif not same_as_kit(own):
+                    self.skipped.add(str(r))
+            self.cache[r] = (guard.as_posix(), SUSPICIOUS + (load_watch(r) if r is not None else []))
         self.by_cwd[cwd] = self.cache[r]
         return self.cache[r]
 
@@ -3374,6 +3392,8 @@ def main():
     ap.add_argument("--transcripts", action="append", default=[], help="thư mục chứa *.jsonl (lặp được)")
     ap.add_argument("--since", type=float, default=7, help="chỉ đọc phiên sửa trong N ngày gần đây (mặc định 7)")
     ap.add_argument("--no-replay", action="store_true", help="không chạy lại guard hiện tại")
+    ap.add_argument("--allow-project-guard", action="store_true",
+                    help="chạy lại bằng guard riêng của từng dự án có cwd trong file phiên (CHẠY MÃ của repo đó; mặc định dùng guard của kit)")
     ap.add_argument("--json", action="store_true", help="in JSON thay cho markdown")
     ap.add_argument("--out", help="ghi báo cáo ra file")
     args = ap.parse_args()
@@ -3429,7 +3449,7 @@ def main():
             skipped.append(f"{f}: {exc.strerror}")
     for cid, c in s.calls.items():
         c.update(s.results.get(cid) or {})
-    ctx = Context(None if args.all else root)
+    ctx = Context(None if args.all else root, args.allow_project_guard)
 
     bash = find_bash()
     replayed = {}
@@ -3485,6 +3505,7 @@ def main():
         "D_asked_rejected": rows["D"], "G_rejected_not_asked": rows["G"], "H_ran_unguarded": rows["H"],
         "K_unknown_result": rows["K"],
         "hook_errors": list(s.hook_errors.values()), "old_entries_skipped": len(s.old_entries),
+        "project_guards_skipped": sorted(ctx.skipped) if can_replay else [],
         "guard_records": sum(cid in s.calls for cid in s.guard),
         "replay_errors": sorted({r["error"] for r in replayed.values() if r.get("error")})[:5],
         "stop_gate": {"runs": len(s.stop_runs), "blocks": list(s.stop_blocks.values()), "released_after_max": len(s.stop_releases),
@@ -3529,6 +3550,10 @@ def render(r):
     if r["shell_commands"] and not r["guard_records"]:
         L += ["ℹ File phiên không có bản ghi kết quả của guard (bản Claude Code này không ghi). Mục B cần bản ghi đó nên luôn rỗng; "
               "C, D, H được suy từ việc bạn có thấy hộp hỏi hay không.", ""]
+    if r["project_guards_skipped"]:
+        L += ["ℹ Các dự án sau có guard riêng khác guard của kit đang soát. Audit không chạy mã của dự án nên A, B, H tính theo guard "
+              "của kit; tin dự án đó thì thêm --allow-project-guard để dùng guard của nó: "
+              + ", ".join(f"`{x}`" for x in r["project_guards_skipped"]), ""]
     if r["replay_errors"]:
         L += ["⚠ Chạy lại guard bị lỗi hay hết giờ cả khi chạy lại tuần tự (máy chậm: chạy lại audit; các lệnh đó coi như "
               "chưa biết guard có hỏi không): "
