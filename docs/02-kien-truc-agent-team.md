@@ -105,7 +105,7 @@ Guard so chữ của lệnh với một danh sách mẫu, trước khi lệnh ch
 - **Push nhánh thường và tag:** `git push origin feat/x`, `git push --tags`.
 - **Xoá một thư mục cụ thể:** `rm -rf src`, `rm -rf packages/app`, `rm -rf ~/projects/app`, `rm -rf ../repo-khác`, `rm -rf "$DIR"`, xoá từng file, `find src -delete`. Guard chỉ hỏi với đích rộng như `/`, `~`, `.`, `..`, `.git`, `*`, một cấp dưới gốc hay dưới thư mục nhà.
 - **Việc nằm trong script:** `./cleanup.sh`, `python -c "shutil.rmtree(…)"`, `npm run ship`, `make release`, `psql -f drop.sql`. Guard không mở file ra đọc. Nó chỉ nhận theo tên: script hay target tên `deploy`, `publish`, và `npm run release`.
-- **Công cụ ngoài danh sách:** `curl -X DELETE`, `aws ec2 terminate-instances`, `gcloud projects delete`, `ansible-playbook`, `dd`, `mkfs`, `docker system prune -a`, `gh workflow run`.
+- **Công cụ ngoài danh sách:** `curl -X DELETE`, `aws ec2 terminate-instances`, `az group delete`, `ansible-playbook`, `dd`, `mkfs`, `docker system prune -a`, `gh workflow run`.
 - **Thao tác không qua Bash hay PowerShell:** tool MCP, Edit, Write. Hook chỉ gắn với matcher `Bash|PowerShell`.
 - **Cách viết hiếm** để giấu chữ lệnh: danh sách ở [viec-can-lam.md](viec-can-lam.md).
 
