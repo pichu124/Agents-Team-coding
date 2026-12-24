@@ -2307,6 +2307,12 @@ expect_guard allow "cat > docs/x.md <<'EOF'
 $(for i in $(seq 60); do printf -- '- Step %s: the docker image `app` is built with "build args" and the container starts on port 80%s after health check\n' "$i" "$i"; done)
 EOF"
 while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c"; done <<'EOF'
+bash -lc 'rm -rf build && cmake -S . -B build'
+bash -c "rm -rf dist && npm run build && cp -r out ."
+cmd /c "rd /s /q dist && cd .."
+powershell -c "Remove-Item -Recurse dist; Set-Location .."
+ssh h "docker compose down && docker compose up -d -v"
+bash -c "make build && ls deploy"
 git push -u origin feat/x>/dev/null
 git push -q origin feat/x
 git push -nv origin feat/x
