@@ -5820,6 +5820,30 @@ wk = [sum(w[k] for w in r.get("weekly") or []) for k in ("prompts", "fixes")]  #
 check(wk == [2, 0], f"J: /clear, /model, /config không phải lượt hỏi hay câu sửa, skill thì có: {wk}")
 check("kể cả lần thoát sớm" in md[md.find("## E."):md.find("## F.")], "E: phải nói trung vị gồm cả lần Stop không chạy check")
 
+# Lệnh lặp lại trong phiên chỉ gắn nhãn một lần, và nhãn vẫn theo đúng thư mục (audit-watch.txt riêng của từng repo).
+REP = "python3 - <<'EOF'\nprint('x')\nEOF\nbash -c 'rm -rf src'"
+real, calls = a.suspicious_labels, [0]
+def counted(*args, **kw):
+    calls[0] += 1
+    return real(*args, **kw)
+def label_calls(n):
+    d = write(f"repeat-{n}", {"a.jsonl": [x for i in range(n) for x in (use(f"rp{i}", REP), res(f"rp{i}"))]})
+    calls[0], argv, stdout = 0, sys.argv, sys.stdout
+    sys.argv = ["audit-agent.py", "--transcripts", str(d), "--no-replay", "--json", "--out", str(base / "repeat.json")]
+    a.suspicious_labels = counted
+    try:
+        with open(os.devnull, "w", encoding="utf-8") as sys.stdout:
+            a.main()
+    finally:
+        sys.argv, sys.stdout, a.suspicious_labels = argv, stdout, real
+    return calls[0], len(json.loads((base / "repeat.json").read_text(encoding="utf-8"))["A_possible_misses"])
+(once, n1), (many, n40) = label_calls(1), label_calls(40)
+check((n1, n40) == (1, 40) and many == once > 0, f"40 lần cùng một lệnh phải gắn nhãn như một lần: {once} lượt đọc thành {many}")
+watch = kit_repo("watch")
+(Path(watch) / ".claude/audit-watch.txt").write_text("\\bdanger-cmd\\b\tmẫu riêng\n", encoding="utf-8")
+r, _ = report(write("t-watch", {"a.jsonl": [use("w1", "danger-cmd"), res("w1"), use("w2", "danger-cmd", watch), res("w2")]}), "--no-replay")
+check([i["cwd"] for i in r.get("A_possible_misses") or []] == [watch], "nhãn của lệnh lặp vẫn theo mẫu riêng của từng thư mục")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
