@@ -2512,7 +2512,7 @@ new_session() {
   session="test-$$-$sessions"
 }
 new_session
-stop_input() { printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s","stop_hook_active":false}' "$session" "$1" "${TRANSCRIPT:-}"; }
+stop_input() { printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s","stop_hook_active":%s}' "$session" "$1" "${TRANSCRIPT:-}" "${STOP_ACTIVE:-false}"; }
 run_stop() { stop_input "${1:-$repo}" | AGENT_STOP_GATE_MAX=2 "$hooks/stop-gate.sh" 2>/dev/null; }
 # Chặn = JSON {"decision":"block"} với exit 0, hoặc exit 2 khi không có jq/Python.
 blocked() {
@@ -2656,13 +2656,16 @@ for v in abc 0 -1 1.5 '2 ' 99999999999999999999; do
   out="$(stop_input "$repo" | AGENT_STOP_GATE_MAX="$v" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   if blocked && text_grep "$out" -qF "(lần chặn 1/3)"; then ok; else bad "stop-gate: AGENT_STOP_GATE_MAX='$v' phải dùng 3 (exit $code) → $out"; fi
 done
-# Không ghi được bộ đếm (TMPDIR hỏng, đĩa đầy): nhả kèm lý do. Từng chặn mãi ở "1/3".
+# Không ghi được bộ đếm (TMPDIR hỏng, đĩa đầy): vẫn chặn một lần, rồi nhả kèm lý do khi Claude Code báo lượt này đã bị
+# chặn (stop_hook_active). Từng chặn mãi ở "1/3"; nhả ngay lần đầu thì đĩa đầy là hết gate.
 released_no_state() {
   if [ "$code" -eq 0 ] && text_grep "$out" -q '^{"systemMessage":".*không ghi được bộ đếm.*"}$'; then ok; else bad "stop-gate: $1 thì phải nhả kèm lý do (exit $code) → $out"; fi
 }
 echo x > "$tmp/notdir"
 new_session
 out="$(stop_input "$repo" | TMPDIR="$tmp/notdir" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+assert "stop-gate: TMPDIR không phải thư mục thì vẫn chặn lần đầu (exit $code) → $out" blocked
+out="$(STOP_ACTIVE=true stop_input "$repo" | TMPDIR="$tmp/notdir" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
 released_no_state "TMPDIR không phải thư mục"
 # Git Bash không có ulimit -f (ghi vẫn được) thì bỏ ca này. State đã có số 1: ghi lỗi làm file rỗng, đọc lại thành 0.
 nofile bash -c 'echo x > "$0"' "$tmp/ulimit-probe" 2>/dev/null
@@ -2670,6 +2673,8 @@ if [ ! -s "$tmp/ulimit-probe" ]; then
   new_session
   run_stop >/dev/null
   out="$(stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  assert "stop-gate: đĩa đầy thì vẫn chặn lần đầu (exit $code) → $out" blocked
+  out="$(STOP_ACTIVE=true stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   released_no_state "đĩa đầy"
 fi
 # Máy nhiều người dùng chung /tmp: thư mục agent-stop-gate của người khác (không ghi được) không làm hỏng bộ đếm.
