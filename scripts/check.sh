@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # "The check": MỘT lệnh duy nhất mà agent, Stop hook và CI cùng chạy.
 #   1. Luôn chạy scripts/validate-kit.sh. Test hành vi của hook (scripts/test-hooks.sh, khá chậm
-#      trên Windows) chỉ chạy khi file của kit thay đổi, khi CI=true, hoặc KIT_SELFTEST=1.
+#      trên Windows) chỉ chạy khi file của kit có thay đổi chưa commit, khi CI=true, hoặc KIT_SELFTEST=1.
 #   2. Có scripts/check.local.sh thì chạy nó: đây là định nghĩa check thật của dự án.
 #   3. Không có thì dùng `make check` nếu Makefile có target `check`.
 #   4. Không có nữa thì tự nhận diện Node / Python / Go / Rust và chạy các check tìm thấy.
@@ -87,11 +87,11 @@ missing() {
 }
 
 tool() {
-  if [ -x ".venv/bin/$1" ]; then
-    printf '%s\n' ".venv/bin/$1"
-  else
-    command -v "$1"
-  fi
+  local d
+  for d in .venv/bin .venv/Scripts; do # Scripts: venv trên Windows
+    [ -x "$d/$1" ] && printf '%s\n' "$d/$1" && return
+  done
+  command -v "$1"
 }
 
 node_checks() {
@@ -102,6 +102,14 @@ node_checks() {
   fi
   if ! command -v "$pm" >/dev/null 2>&1; then
     missing "node: thiếu $pm"
+    return
+  fi
+  if ! command -v node >/dev/null 2>&1; then
+    missing "node: thiếu node (cần để đọc package.json)"
+    return
+  fi
+  if ! node -e 'require("./package.json")' 2>/dev/null; then
+    missing "node: không đọc được package.json (JSON sai cú pháp)"
     return
   fi
   if [ ! -d node_modules ]; then
@@ -126,9 +134,22 @@ python_checks() {
   if t="$(tool mypy)" && { [ -f mypy.ini ] || grep -qs '^\[tool\.mypy\]' pyproject.toml; }; then
     project_step "python:mypy" "$t" .
   fi
-  if t="$(tool pytest)" && { [ -d tests ] || [ -d test ] || compgen -G "test_*.py" >/dev/null; }; then
-    project_step "python:pytest" "$t" -q
+  if t="$(tool pytest)"; then
+    if [ -d tests ] || [ -d test ] || compgen -G "test_*.py" >/dev/null; then
+      project_step "python:pytest" "$t" -q
+    fi
+  elif has_py_tests; then
+    missing "python: thiếu pytest (cài nó, hoặc tạo scripts/check.local.sh nếu dự án test bằng lệnh khác)"
   fi
+}
+# Có file test Python thật: thư mục tests/ chỉ có dữ liệu hay test của ngôn ngữ khác thì không đòi pytest.
+has_py_tests() {
+  local d
+  compgen -G "test_*.py" >/dev/null && return 0
+  for d in tests test; do
+    [ -d "$d" ] && [ -n "$(find "$d" \( -name 'test_*.py' -o -name '*_test.py' \))" ] && return 0
+  done
+  return 1
 }
 
 go_checks() {
@@ -151,8 +172,9 @@ rust_checks() {
   project_step "rust:test" cargo test --quiet
 }
 
-if [ -x scripts/validate-kit.sh ] && pick kit; then
-  step "kit" ./scripts/validate-kit.sh
+# Script của kit chạy qua bash, chỉ cần có file: mất bit chạy (chmod, giải nén zip) thì vẫn phải chạy, không bỏ qua im lặng.
+if [ -f scripts/validate-kit.sh ] && pick kit; then
+  step "kit" bash ./scripts/validate-kit.sh
 fi
 # Installer không chép bản plugin: ở repo đích, test-plugin.sh, plugin/, .claude-plugin/ là của dự án.
 in_kit_repo() { [ -f .claude-plugin/plugin.json ] && [ -f plugin/run-hook.sh ]; }
@@ -162,13 +184,13 @@ kit_changed() {
   in_kit_repo && paths+=(scripts/test-plugin.sh plugin/run-hook.sh plugin/hooks.json .claude-plugin)
   [ -n "$(git status --porcelain -- "${paths[@]}" 2>/dev/null)" ]
 }
-if [ -x scripts/test-hooks.sh ]; then
+if [ -f scripts/test-hooks.sh ]; then
   if [ -n "${CI:-}" ] || [ "${KIT_SELFTEST:-0}" = 1 ] || kit_changed; then
-    pick hooks && step "hooks" ./scripts/test-hooks.sh
-    [ -x scripts/test-audit.sh ] && pick audit && step "audit" ./scripts/test-audit.sh
-    in_kit_repo && [ -x scripts/test-plugin.sh ] && pick plugin && step "plugin" ./scripts/test-plugin.sh
+    pick hooks && step "hooks" bash ./scripts/test-hooks.sh
+    [ -f scripts/test-audit.sh ] && pick audit && step "audit" bash ./scripts/test-audit.sh
+    in_kit_repo && [ -f scripts/test-plugin.sh ] && pick plugin && step "plugin" bash ./scripts/test-plugin.sh
   else
-    printf '\n• hooks: bỏ qua test của kit vì hook không đổi (KIT_SELFTEST=1 để chạy)\n'
+    printf '\n• hooks: bỏ qua test của kit vì không có thay đổi chưa commit ở hook và script của kit (KIT_SELFTEST=1 để chạy)\n'
   fi
 fi
 
