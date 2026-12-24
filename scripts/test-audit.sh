@@ -5609,6 +5609,34 @@ else:
     check(cmds(r, "A_possible_misses") == [RM], "symlink gãy: vẫn soát file còn lại")
     check(len(r.get("skipped_files") or []) == 1 and "1 file" in md, f"symlink gãy: phải nói đã bỏ qua 1 file: {r.get('skipped_files')}")
 
+# Trạng thái của lệnh: bản chép dở, chưa có kết quả, không chạy (tool_use_error).
+u, r1 = ran()
+for name, files in (("copy-after", {"a.jsonl": [u, r1], "b.jsonl": [u]}), ("copy-before", {"a.jsonl": [u], "b.jsonl": [u, r1]}),
+                    ("copy-result-first", {"a.jsonl": [r1], "b.jsonl": [u]})):
+    r, md = report(write(name, files), "--no-replay")
+    check(cmds(r, "A_possible_misses") == [RM] and not cmds(r, "K_unknown_result") and r.get("unknown_result") == 0,
+          f"{name}: bản chép chỉ có dòng tool_use không được hạ lệnh đã chạy về chưa rõ: A {cmds(r, 'A_possible_misses')}")
+PD = {"decision": "accept", "source": "user_temporary"}
+r, _ = report(write("copy-permission", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, r1]}), "--no-replay")
+check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"], "bản chép thiếu quyết định cấp phép không xoá quyết định đã có")
+r, md = report(write("no-result", {"a.jsonl": ran() + [use("n1", "rm -rf /srv/other"), use("n2", "ls -la")]}), "--no-replay")
+check(cmds(r, "A_possible_misses") == [RM] and not cmds(r, "H_ran_unguarded"), "lệnh chưa có kết quả không lẫn vào lệnh đã chạy")
+check(cmds(r, "K_unknown_result") == ["rm -rf /srv/other"], f"lệnh nghi chưa có kết quả phải hiện ở mục K: {cmds(r, 'K_unknown_result')}")
+check(r.get("unknown_result") == 2 and "2 lệnh chưa rõ kết quả" in md, f"phải in số lệnh chưa rõ kết quả: {r.get('unknown_result')}")
+kline = next((x for x in md.splitlines() if x.startswith("- `rm -rf /srv/other`")), "")
+check("chưa rõ kết quả" in kline and "xoá đệ quy" in kline, f"dòng mục K phải ghi chưa rõ kết quả và nhãn: {kline!r}")
+r, md = report(write("no-result-ask", {"a.jsonl": [use("n3", "git push --force origin x")]}))
+check(cmds(r, "K_unknown_result") == ["git push --force origin x"], "mục K có cả lệnh mà guard nay hỏi")
+TUE = "<tool_use_error>%s</tool_use_error>"
+r, md = report(write("not-run", {"a.jsonl": ran() + [
+    use("e1", "rm -rf /srv/e1"), res("e1", TUE % "Cancelled: parallel tool call Bash errored", err=True),
+    use("e2", "git push --force origin e2"), res("e2", TUE % "InputValidationError: Bash failed", err=True),
+    use("e3", "rm -rf /srv/e3"), res("e3", "Exit code 1\nrm: lỗi", err=True),
+    use("e4", "rm -rf /srv/e4"), res("e4", TUE % "chỉ là output")]}))
+got = sorted(cmds(r, "A_possible_misses") + cmds(r, "H_ran_unguarded"))
+check(got == [RM, "rm -rf /srv/e3", "rm -rf /srv/e4"], f"tool_use_error là không chạy, lệnh lỗi hay chỉ in chữ đó vẫn là đã chạy: {got}")
+check(not cmds(r, "K_unknown_result") and r.get("not_run") == 2 and "2 lệnh không chạy" in md, f"phải in số lệnh không chạy: {r.get('not_run')}")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
