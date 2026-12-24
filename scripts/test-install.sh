@@ -31,6 +31,13 @@ assert() {
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# validate-kit gọi shellcheck trên cùng bộ file của kit ở mọi lần chạy (~12 giây mỗi lần, hơn 40 lần). Mặc định dùng bản giả;
+# ca O chạy bản thật (PATH="$real_path") một lần ở repo đích và một lần ở bản chép repo kit.
+real_path="$PATH"
+mkdir "$tmp/fake shellcheck"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/fake shellcheck/shellcheck"
+chmod +x "$tmp/fake shellcheck/shellcheck"
+PATH="$tmp/fake shellcheck:$PATH"
 new_repo() {
   mkdir -p "$1"
   git -C "$1" init -q
@@ -470,13 +477,13 @@ done
 echo 'if then' >> "$o/plugin/run-hook.sh" # lỗi cú pháp: bash -n cũng không được chạy trên file của dự án
 install "$o"
 assert "O: install phải exit 0 khi dự án có file trùng tên mà kit không chép" [ $? -eq 0 ]
-out="$(cd "$o" && ./scripts/validate-kit.sh 2>&1)"
+out="$(cd "$o" && PATH="$real_path" ./scripts/validate-kit.sh 2>&1)"
 assert "O: validate-kit không được kiểm file shell của dự án → $out" [ $? -eq 0 ]
 p="$tmp/kit copy"
 mkdir -p "$p/.claude"
 cp -R "$kit/.claude/agents" "$kit/.claude/skills" "$kit/.claude/hooks" "$kit/.claude/settings.json" "$p/.claude/"
 cp -R "$kit/.claude-plugin" "$kit/plugin" "$kit/scripts" "$p/"
-(cd "$p" && ./scripts/validate-kit.sh >/dev/null 2>&1)
+(cd "$p" && PATH="$real_path" ./scripts/validate-kit.sh >/dev/null 2>&1)
 assert "O: validate-kit trong bản chép repo kit phải xanh" [ $? -eq 0 ]
 for f in $repo_only; do
   printf 'printf x %s grep -q x\n' "$bar" >> "$p/$f"
