@@ -194,6 +194,75 @@ attrs="$target/.gitattributes"
 new_attrs=""
 LC_ALL=C grep -qsxF '*.sh text eol=lf' "$attrs" || new_attrs=1
 
+# .gitignore mới (ngoại lệ cho file kit bị ignore, và artifacts/): soạn và thử trong cây thư mục tạm chỉ có các file
+# .gitignore của repo, nên luật nào chặn mà ngoại lệ không gỡ được thì biết trước khi chép. Dùng git dir thật: vẫn tính
+# info/exclude, excludesFile của người dùng và file đã theo dõi.
+sim="$work/tree"
+sim_ignore="$sim/$pre.gitignore"
+gitdir="$(git -C "$target" rev-parse --absolute-git-dir)"
+top="$target/$(git -C "$target" rev-parse --show-cdup)"
+mkdir -p "$sim/$pre" || write_failed .gitignore
+sim_copy() { # sim_copy <thư mục thật>/ <thư mục trong cây tạm>/
+  [ -f "$1.gitignore" ] || return 0
+  mkdir -p "$2" && cat "$1.gitignore" > "$2.gitignore" || write_failed .gitignore
+}
+rel=""
+rest="$pre"
+while [ -n "$rest" ]; do
+  sim_copy "$top$rel" "$sim/$rel"
+  rel="$rel${rest%%/*}/"
+  rest="${rest#*/}"
+done
+for d in "" .claude/ .claude/agents/ .claude/hooks/ .claude/skills/ .claude/skills/team-lead/ .claude/rules/ scripts/ \
+  artifacts/ artifacts/verify/; do
+  sim_copy "$target/$d" "$sim/$pre$d"
+done
+sim_ignored() { git -C "$sim/$pre" --git-dir="$gitdir" --work-tree="$sim" check-ignore "$@"; }
+ignore_msg=""
+ignored=()
+for probe in .claude/agents/architect.md .claude/hooks/stop-gate.sh .claude/skills/team-lead/SKILL.md \
+             .claude/rules/agent-team.md .claude/settings.json .claude/agent-team-kit.txt scripts/check.sh; do
+  [ -L "$target/${probe%%/*}" ] && continue # thư mục là symlink: git không theo dõi file bên trong, ngoại lệ vô nghĩa
+  sim_ignored -q "$probe" && ignored+=("$probe")
+done
+if [ "${#ignored[@]}" -gt 0 ]; then
+  {
+    echo
+    echo "# Bộ agent team (Agents-Team-coding)"
+    # Git không bật lại được file nằm trong thư mục cha đã bị ignore, nên mở từ thư mục cấp cao nhất.
+    # Chỉ ghi !dir/ (không ghi !dir/**): dạng ** đứng cuối file sẽ đè luật .env, *.log... phía trên.
+    for p in "${ignored[@]}"; do
+      case "$p" in
+        .claude/settings.json | .claude/agent-team-kit.txt) echo "!$p" ;;
+        .claude/*) d="${p#.claude/}"; printf '!.claude/%s/\n' "${d%%/*}" ;;
+        *) printf '!%s/\n' "${p%%/*}" ;;
+      esac
+    done
+  } >> "$sim_ignore" || write_failed .gitignore
+  nstill=0
+  for p in "${ignored[@]}"; do
+    sim_ignored -q "$p" || continue
+    nstill=$((nstill + 1))
+    echo "✘ $p bị ignore, ngoại lệ !... không gỡ được: $(sim_ignored -v "$p" | cut -f 1)" >&2
+  done
+  if [ "$nstill" -gt 0 ]; then
+    echo "✘ dừng: $nstill file của kit bị ignore, chưa đổi gì trong repo." >&2
+    echo "  Sửa luật rồi chạy lại, vd đổi .claude/ thành .claude/* trong .gitignore." >&2
+    exit 1
+  fi
+  ignore_msg="✔ .gitignore: thêm ngoại lệ cho ${ignored[*]}$nl"
+fi
+# Bằng chứng của verifier (artifacts/verify/<slug>/) không thuộc mã nguồn. Không ignore thì Stop gate
+# coi là thay đổi và chạy check ở mọi lượt, và agent có thể lỡ commit nó.
+if ! sim_ignored -q artifacts/verify/probe.txt; then
+  {
+    echo
+    echo "# Bằng chứng của verifier (Agents-Team-coding)"
+    echo "artifacts/"
+  } >> "$sim_ignore" || write_failed .gitignore
+  ignore_msg="$ignore_msg✔ .gitignore: bỏ qua artifacts/ (bằng chứng của verifier)$nl"
+fi
+
 # Mọi đích sắp ghi, kiểm trước khi đụng repo.
 nblocked=0
 for f in "${files[@]}"; do
@@ -205,7 +274,7 @@ for f in .claude/settings.json .claude/rules/agent-team.md .claude/agent-team-ki
 done
 [ ! -f "$target/CLAUDE.md" ] && blocked CLAUDE.md && nblocked=$((nblocked + 1))
 [ -n "$new_attrs" ] && blocked .gitattributes && nblocked=$((nblocked + 1))
-blocked .gitignore && nblocked=$((nblocked + 1))
+[ -n "$ignore_msg" ] && blocked .gitignore && nblocked=$((nblocked + 1))
 if [ "$nblocked" -gt 0 ]; then
   echo "✘ dừng: $nblocked file không ghi được. Sửa các đường dẫn trên rồi chạy lại (chưa đổi gì trong repo)." >&2
   exit 1
@@ -491,46 +560,9 @@ if [ -n "$new_attrs" ]; then
   echo "✔ .gitattributes: giữ LF cho *.sh (Windows)"
 fi
 
-ignored=()
-for probe in .claude/agents/architect.md .claude/hooks/stop-gate.sh .claude/skills/team-lead/SKILL.md \
-             .claude/rules/agent-team.md .claude/settings.json .claude/agent-team-kit.txt scripts/check.sh; do
-  [ -e "$target/$probe" ] || continue
-  git -C "$target" check-ignore -q "$probe" && ignored+=("$probe")
-done
-if [ "${#ignored[@]}" -gt 0 ]; then
-  {
-    echo
-    echo "# Bộ agent team (Agents-Team-coding)"
-    # Git không bật lại được file nằm trong thư mục cha đã bị ignore, nên mở từ thư mục cấp cao nhất.
-    # Chỉ ghi !dir/ (không ghi !dir/**): dạng ** đứng cuối file sẽ đè luật .env, *.log... phía trên.
-    for p in "${ignored[@]}"; do
-      case "$p" in
-        .claude/settings.json | .claude/agent-team-kit.txt) echo "!$p" ;;
-        .claude/*) d="${p#.claude/}"; printf '!.claude/%s/\n' "${d%%/*}" ;;
-        *) printf '!%s/\n' "${p%%/*}" ;;
-      esac
-    done
-  } >> "$target/.gitignore" || write_failed .gitignore
-  still=()
-  for p in "${ignored[@]}"; do
-    git -C "$target" check-ignore -q "$p" && still+=("$p")
-  done
-  if [ "${#still[@]}" -gt 0 ]; then
-    echo "✘ .gitignore vẫn bỏ qua: ${still[*]} (thư mục cha bị ignore cả cụm; sửa tay .gitignore)" >&2
-    exit 1
-  fi
-  echo "✔ .gitignore: thêm ngoại lệ cho ${ignored[*]}"
-fi
-
-# Bằng chứng của verifier (artifacts/verify/<slug>/) không thuộc mã nguồn. Không ignore thì Stop gate
-# coi là thay đổi và chạy check ở mọi lượt, và agent có thể lỡ commit nó.
-if ! git -C "$target" check-ignore -q artifacts/verify/probe.txt; then
-  {
-    echo
-    echo "# Bằng chứng của verifier (Agents-Team-coding)"
-    echo "artifacts/"
-  } >> "$target/.gitignore" || write_failed .gitignore
-  echo "✔ .gitignore: bỏ qua artifacts/ (bằng chứng của verifier)"
+if [ -n "$ignore_msg" ]; then
+  put "$sim_ignore" .gitignore
+  printf '%s' "$ignore_msg"
 fi
 
 sh_files=()
