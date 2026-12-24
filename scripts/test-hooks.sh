@@ -1960,6 +1960,38 @@ for mode in $modes; do
     *) ok ;;
   esac
 done
+# Ca trên phải cho qua, mà runner Windows chậm từng chạm ngân sách 6 giây nên hỏi (CI PR #184): lex_awk đọc từng ký tự, ~8
+# lượt trên cả 70 KB. Từ thường nằm giữa hai từ thường không đổi trạng thái nháy và không thể là từ xé, nên lex_awk không
+# cần đọc chúng. awk bọc đếm byte lex_awk nhận. Bỏ qua trên Git Bash như các test đếm việc khác.
+if [ -z "$win" ]; then
+  mkdir -p "$tmp/lexawk"
+  printf '#!/bin/sh\ncase "$*" in *"hh <= nh"*) echo x >> "%s/lexawk.n"; tee -a "%s/lexawk.log" | "%s" "$@"; exit ;; esac\nexec "%s" "$@"\n' \
+    "$tmp" "$tmp" "$realawk" "$realawk" > "$tmp/lexawk/awk"
+  chmod +x "$tmp/lexawk/awk"
+  for mode in $modes; do
+    : > "$tmp/lexawk.log"
+    : > "$tmp/lexawk.n"
+    out="$(PATH="$tmp/lexawk:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/dmnoask.json" 2>/dev/null)"
+    n1="$(($(wc -c < "$tmp/lexawk.log")))"
+    n2="$(($(wc -l < "$tmp/lexawk.n")))"
+    assert "lệnh 70 KB chữ thường: cho qua khi đếm việc [$mode] → [$out]" [ -z "$out" ]
+    assert "lệnh 70 KB chữ thường: lex_awk có chạy [$mode] → $n2 lượt" [ "$n2" -ge 1 ]
+    assert "lệnh 70 KB chữ thường: lex_awk không đọc lại chữ thường [$mode] → $n1 byte, $n2 lượt" [ "$n1" -le 8192 ]
+  done
+fi
+# Bỏ chữ thường trước lex_awk không được làm lọt từ xé, tên lệnh do mở rộng sinh ra, here-doc, nháy hay comment nằm giữa
+# hai đoạn chữ dài (trên 4 KB).
+lw="$(printf 'chữ thường x %.0s' $(seq 400))"
+for mode in $modes; do
+  expect_guard ask "echo $lw; c\$()d '$on_main' && echo $lw && git push origin HEAD"
+  expect_guard ask "echo $lw '\`'; c\`:\`d '$on_main' && git push origin HEAD; echo $lw"
+  expect_guard ask "echo \"$lw \\\" cd q\"; cd '$on_main' && git push origin HEAD; echo $lw"
+  expect_guard ask "echo $lw; if true; then \$X '$on_main'; fi; git push origin HEAD; echo $lw"
+  expect_guard ask "cat << E${nl}$lw don't \` $lw${nl}E${nl}c\`\`d '$on_main' && git push origin HEAD"
+  expect_guard ask "echo a # $lw ' \` $lw${nl}c\$X''d '$on_main' && git push origin HEAD"
+  expect_guard ask "echo $lw c\\${nl}d; \$'\\x63'd '$on_main' && git push origin HEAD; echo $lw"
+  expect_guard allow "echo $lw '\$y' \"\$x\" $lw; git push origin HEAD"
+done
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).
 {
