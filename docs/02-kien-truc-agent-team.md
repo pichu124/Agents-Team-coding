@@ -85,7 +85,7 @@ Khuyến nghị:
 | 4. Agents, skills, CLAUDE.md | `.claude/agents/`, `.claude/skills/`, [`CLAUDE.md`](../CLAUDE.md) | Agent thường tuân theo nhưng có thể bỏ qua |
 | 5. Người review | Bạn, trên PR có bằng chứng | Không mở rộng được theo số PR |
 
-Quy tắc: **mỗi rule trong CLAUDE.md phải ghi rõ thứ thực thi nó.** Bảng rule nằm ở cuối [`CLAUDE.md`](../CLAUDE.md). Rule nào chỉ có "lời nhắc" làm thứ thực thi mà vẫn bị vi phạm lặp lại thì phải được đẩy lên tầng cao hơn.
+Quy tắc: **mỗi rule trong CLAUDE.md phải ghi rõ thứ thực thi nó.** Bảng rule nằm ở cuối [`CLAUDE.md`](../CLAUDE.md). Rule chỉ cần khi sửa hook, script hay test của kit nằm ở [`.claude/rules/kit-dev.md`](../.claude/rules/kit-dev.md), Claude Code chỉ nạp nó khi đọc các file đó. Rule nào chỉ có "lời nhắc" làm thứ thực thi mà vẫn bị vi phạm lặp lại thì phải được đẩy lên tầng cao hơn.
 
 ## 6. Ma trận tự chủ
 
