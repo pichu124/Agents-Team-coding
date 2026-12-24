@@ -117,7 +117,7 @@ esac
 S='[[:space:]]'
 # Kết thúc một từ: khoảng trắng, dấu nối lệnh, redirect dính liền (`main>/dev/null`), dấu nháy hoặc hết chuỗi.
 # shellcheck disable=SC1003  # dấu \ trong bracket là ký tự cần khớp
-E='([[:space:];&|)<>`"\'"'"']|$)'
+E='([[:space:];&|)<>"\'"'"']|$)'
 # Option chen giữa tên tool và subcommand: git -C dir, kubectl -n prod, terraform -chdir=infra...
 # Giá trị option có thể nằm trong nháy và chứa dấu cách: git -C "C:/my repo" push.
 # Giá trị không nháy: đọc theo cả hai cách, \ là ký tự thường (PowerShell: C:\x\) hoặc là escape
@@ -141,7 +141,9 @@ B1='(('"$BA|$BP"'([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[
 B="$B0$B1"
 # BN: như B, nhưng dấu nháy mở chỉ là đầu lệnh khi nó mở chuỗi lệnh của một lệnh khác (`bash -c "…"`, `ssh host "…"`,
 # `cmd /c "…"`). Cho các tên công cụ hay gặp trong chữ thường: `git commit -m "make the deploy…"`, `cat "scripts/deploy.sh"`.
-BN='(^|[;&|(`{]|[[:space:]](-[a-z]*c|-command|/[ck]|--run)[[:space:]]+["'"'"']|(^|[;&|[:space:]])(ssh|eval|concurrently)[[:space:]][^;&|]*["'"'"']|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'"$B1"
+# BQ: dấu nháy mở của một chuỗi lệnh.
+BQ='[[:space:]](-[a-z]*c[a-z]*|/[ck]|--run)([[:space:]]+-[^[:space:]]*)*[[:space:]]+["'"'"']|(^|[;&|(`[:space:]])(ssh|su|eval|concurrently)[[:space:]][^;&|]*["'"'"']'
+BN='(^|[;&|(`{]|'"$BQ"'|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'"$B1"
 G="git(\.exe)?${O}${S}+"
 MAIN='(main|master|trunk|production|release)'
 # Nhánh hiện tại là nhánh chính: repo có cả tag lẫn nhánh tên main thì symbolic-ref --short in "heads/main" (khỏi nhập
@@ -950,7 +952,7 @@ if [ -z "$hits" ]; then
       dx1='?'
       lt='<'
       case "$raw" in *"$lt$lt"*) dx1="" ;; esac
-      if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{]|(^|[[:space:]])(ssh|su|eval)[[:space:]][^;&|]*[\"'])[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
+      if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
         hits=1
         reason="chạy script deploy"
       fi
