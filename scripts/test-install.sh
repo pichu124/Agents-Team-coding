@@ -1687,6 +1687,132 @@ want='5 - ~/.claude/hooks/stop-gate.sh
 600 - "$CLAUDE_PROJECT_DIR"/.claude/hooks/stop-gate.sh'
 assert "AZ: hook trùng tên ở thư mục nhà phải giữ nguyên, hook của dự án vẫn được đăng ký → $got" [ "$got" = "$want" ]
 
+# BA. check.sh không được xanh khi check không chạy. Script của kit mất bit chạy (chmod, giải nén zip) vẫn phải chạy; dự án
+#     tự nhận diện (không có scripts/check.local.sh) mà thiếu công cụ hay package.json hỏng thì đỏ. PATH chỉ có các lệnh
+#     check.sh cần (bọc lệnh thật) nên máy có sẵn pytest cũng không che được ca thiếu; npm, make, pytest, node là lệnh giả.
+ck_bin="$tmp/check bin"
+mkdir -p "$ck_bin"
+fake() { # fake <tên lệnh> <thân script>
+  printf '#!%s\n%s\n' "$BASH" "$2" > "$ck_bin/$1"
+  chmod +x "$ck_bin/$1"
+}
+for t in bash env dirname tr grep find git; do fake "$t" "exec \"$(command -v "$t")\" \"\$@\""; done
+ck_repo() { # ck_repo <thư mục>: repo chỉ có check.sh, đã commit
+  new_repo "$1"
+  mkdir -p "$1/scripts"
+  cp "$kit/scripts/check.sh" "$1/scripts/"
+}
+ck() { # ck <repo> [BIẾN=giá trị...]: chạy check.sh với PATH ở trên, đặt $out và $rc
+  local d="$1"
+  shift
+  out="$(cd "$d" && env -u CI -u KIT_SELFTEST PATH="$ck_bin" "$@" "$BASH" scripts/check.sh 2>&1)"
+  rc=$?
+}
+ck_red() { # ck_red <mô tả> <chuỗi phải có>
+  assert "BA: $1 phải đỏ → $out" [ "$rc" -ne 0 ]
+  case "$out" in *"$2"*) ok ;; *) bad "BA: $1 phải báo '$2' → $out" ;; esac
+}
+ck_green() { # ck_green <mô tả> <chuỗi phải có>
+  assert "BA: $1 phải xanh → $out" [ "$rc" -eq 0 ]
+  case "$out" in *"$2"*) ok ;; *) bad "BA: $1 phải có '$2' → $out" ;; esac
+}
+
+# Script của kit mất bit chạy: vẫn chạy, và đỏ khi nó đỏ. Ở repo kit, test-plugin.sh cũng vậy.
+cx="$tmp/no exec bit"
+ck_repo "$cx"
+mkdir -p "$cx/plugin" "$cx/.claude-plugin"
+echo '{}' > "$cx/.claude-plugin/plugin.json"
+echo ':' > "$cx/plugin/run-hook.sh"
+for t in validate-kit test-hooks test-audit test-plugin; do
+  printf '#!/usr/bin/env bash\necho "đã chạy %s"\nexit 1\n' "$t" > "$cx/scripts/$t.sh"
+  chmod 644 "$cx/scripts/$t.sh"
+done
+ck "$cx" KIT_SELFTEST=1
+for t in validate-kit test-hooks test-audit test-plugin; do
+  ck_red "$t.sh mất bit chạy và đỏ" "đã chạy $t"
+done
+
+# Hook đổi trong commit chưa push thì cây làm việc sạch: câu bỏ qua không được nói "hook không đổi".
+cm="$tmp/committed hook"
+ck_repo "$cm"
+mkdir -p "$cm/.claude/hooks"
+echo ':' > "$cm/.claude/hooks/lib.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$cm/scripts/test-hooks.sh"
+chmod +x "$cm/scripts/test-hooks.sh"
+commit_all "$cm" "sửa hook"
+ck "$cm"
+ck_green "hook đã commit" "bỏ qua test của kit"
+case "$out" in *"hook không đổi"*) bad "BA: hook vừa đổi trong commit cuối mà báo 'hook không đổi' → $out" ;; *) ok ;; esac
+
+# File nào của kit đổi (chưa commit) thì test của kit phải chạy: bớt một đường trong danh sách của check.sh là đỏ.
+for f in .claude/hooks/guard-irreversible.sh .claude/hooks/lib.sh scripts/check.sh scripts/test-hooks.sh \
+  scripts/validate-kit.sh scripts/guard-ask-floor scripts/audit-agent.sh scripts/audit-agent.py scripts/test-audit.sh; do
+  had=""
+  [ -f "$cm/$f" ] && had=1
+  echo '# sửa' >> "$cm/$f"
+  ck "$cm"
+  case "$out" in *"▶ hooks"*) ok ;; *) bad "BA: sửa $f phải kích hoạt test hook → $out" ;; esac
+  if [ -n "$had" ]; then git -C "$cm" checkout -q -- "$f"; else rm -f "$cm/$f"; fi
+done
+
+# Python: có file test mà không có pytest thì báo thiếu, như nhánh Node, Go, Rust. Không có test thì không đòi.
+cp_="$tmp/python project"
+ck_repo "$cp_"
+printf '[project]\nname = "x"\nversion = "0"\n' > "$cp_/pyproject.toml"
+mkdir -p "$cp_/tests"
+echo "dữ liệu mẫu" > "$cp_/tests/data.txt"
+ck "$cp_"
+ck_green "Python chưa có file test, không có pytest" "Chưa nhận diện"
+printf 'def test_a():\n    assert 0\n' > "$cp_/tests/test_a.py"
+ck "$cp_"
+ck_red "Python có test mà thiếu pytest" "python: thiếu pytest"
+fake pytest 'echo "pytest $*"; exit "${PYTEST_RC:-0}"'
+ck "$cp_" PYTEST_RC=1
+ck_red "Python pytest đỏ" "✘ python:pytest"
+ck "$cp_"
+ck_green "Python pytest xanh" "✔ python:pytest"
+rm -f "$ck_bin/pytest"
+mkdir -p "$cp_/.venv/Scripts" # venv trên Windows (Git Bash tự hiểu pytest là pytest.exe)
+printf '#!%s\necho "pytest trong venv"\n' "$BASH" > "$cp_/.venv/Scripts/pytest"
+chmod +x "$cp_/.venv/Scripts/pytest"
+ck "$cp_"
+ck_green "Python có pytest trong .venv/Scripts" "pytest trong venv"
+
+# make check.
+cmk="$tmp/make project"
+ck_repo "$cmk"
+printf 'check:\n\t@true\n' > "$cmk/Makefile"
+fake make 'echo "make $*"; exit "${MAKE_RC:-0}"'
+ck "$cmk" MAKE_RC=1
+ck_red "make check đỏ" "✘ make check"
+ck "$cmk"
+ck_green "make check xanh" "✔ make check"
+
+# Node: npm giả in lệnh nó nhận; NPM_RED là tên script phải đỏ. Cần node thật để đọc package.json.
+cn="$tmp/node project"
+ck_repo "$cn"
+printf '{"scripts": {"lint": "x", "test": "y"}}\n' > "$cn/package.json"
+fake npm 'echo "npm $*"; [ "$2" != "${NPM_RED:-}" ]'
+ck "$cn"
+ck_red "Node không có lệnh node" "node: thiếu node"
+if command -v node >/dev/null 2>&1; then
+  fake node "exec \"$(command -v node)\" \"\$@\""
+  ck "$cn"
+  ck_red "Node chưa cài dependency" "node: chưa cài dependency"
+  mkdir "$cn/node_modules"
+  ck "$cn"
+  ck_green "Node xanh" "✔ node:lint"
+  case "$out" in *"npm run test"*"✔ node:test"*) ok ;; *) bad "BA: Node phải chạy cả script test → $out" ;; esac
+  case "$out" in *typecheck*) bad "BA: Node không được chạy script không khai trong package.json → $out" ;; *) ok ;; esac
+  ck "$cn" NPM_RED=test
+  ck_red "Node test đỏ" "✘ node:test"
+  printf '{"scripts": {"lint": "x", "test": "y"},}\n' > "$cn/package.json"
+  ck "$cn"
+  ck_red "package.json sai cú pháp" "package.json"
+else
+  printf '⚠ bỏ qua phần còn lại của ca BA Node: máy này không có node\n'
+fi
+
 if [ "$fails" -gt 0 ]; then
   printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
