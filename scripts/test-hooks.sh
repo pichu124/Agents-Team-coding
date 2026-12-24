@@ -1992,6 +1992,308 @@ for mode in $modes; do
   expect_guard ask "echo $lw c\\${nl}d; \$'\\x63'd '$on_main' && git push origin HEAD; echo $lw"
   expect_guard allow "echo $lw '\$y' \"\$x\" $lw; git push origin HEAD"
 done
+# Dạng viết thường gặp (review toàn bộ code 24/12): guard từng chỉ nhận một cách viết của mỗi luật. Chạy ở một mode: bộ đọc
+# JSON không đổi cách so mẫu, và mỗi ca tốn một lần gọi guard.
+mode=auto
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c"; done <<'EOF'
+git push -uf origin feat/x
+git push -fu origin feat/x
+git push -qf
+git push -vd origin feat/x
+git push --force-with-lease=feat/x:abc123 origin feat/x
+git push --force-with-lease="$BR" origin "$BR"
+git push origin feat/x --force>/dev/null
+git push origin main>/dev/null 2>&1
+git push origin HEAD:main>push.log
+git push --all origin
+git push --mirror
+git push --force-if-includes origin feat/x
+git push origin -d feat/x
+git push origin master
+git push origin HEAD:trunk
+git push origin production
+git push origin release
+git.exe push -f origin feat/x
+git checkout main && git merge feat/x && git push
+git checkout main && git merge --no-ff feat/x && git push origin HEAD
+git switch master && git push
+git checkout -q main; git pull; git push
+git checkout "main" && git push
+git checkout -B main feat/x && git push
+git branch -M main && git push -u origin HEAD
+bash -c 'git checkout main && git push'
+git checkout -b x && git checkout main && git push
+rm -r --force ~
+rm --recursive --force ~
+rm -rf ~>/dev/null
+sudo -E rm -rf ~
+sudo -n rm -rf /
+sudo -u root rm -rf /
+timeout 60 rm -rf ~
+timeout -k 5 1m rm -rf ~
+FOO=1 rm -rf ~
+FOO="a b" rm -rf ~
+env FOO=1 rm -rf ~
+command rm -rf ~
+nice -n 10 rm -rf ~
+! rm -rf ~
+if ! rm -rf ~; then echo x; fi
+/bin/rm -rf ~
+sudo /usr/bin/rm -rf /
+rm -rf ../..
+rm -rf ../../*
+rm -rf $PWD
+rm -rf "$PWD"
+rm -rf "$PWD"/*
+rm -rf "$(pwd)"
+rm -rf "$CLAUDE_PROJECT_DIR"
+rm -rf .git
+rm -rf ./.git/
+rm -rf /home
+rm -rf /home/user
+rm -rf /home/user/*
+rm -rf /etc
+rm -rf /usr/local
+rm -rf /data
+rm -rf /srv/data
+rm -rf ~/Documents
+rm -rf $HOME/projects
+find . -delete
+find ~ -delete
+find . -type f -delete
+find . -mindepth 1 -delete
+find / -exec rm -rf {} +
+CI=1 npm run deploy
+NODE_ENV=production npm run deploy
+npm run deploy>log
+npm run deploy:prod
+npm --prefix app run deploy
+pnpm --filter web deploy
+pnpm deploy
+yarn deploy
+bun run deploy
+make deploy
+make -C infra deploy
+make deploy-prod
+./deploy.sh
+bash scripts/deploy.sh prod
+wrangler deploy
+npx wrangler deploy
+pnpm dlx wrangler deploy
+npx -y wrangler@latest deploy
+firebase deploy --only hosting
+serverless deploy
+cdk deploy --all
+cdk destroy
+npx cdk deploy
+pulumi up --yes
+pulumi destroy
+tofu apply
+terragrunt apply
+gcloud run deploy web --image x
+sam deploy
+supabase functions deploy hello
+netlify deploy --prod
+netlify deploy -p
+vercel --prod
+vercel --target=production
+vercel promote https://x.vercel.app
+fly deploy
+flyctl deploy
+railway up
+terraform destroy
+kubectl replace -f x.yaml
+kubectl rollout restart deployment/web
+kubectl scale deployment/web --replicas=0
+kubectl drain node-1
+helm install web ./chart
+helm uninstall web
+helm delete web
+helm rollback web 1
+pnpm publish
+yarn publish
+yarn npm publish
+bun publish
+cargo publish
+npm unpublish x@1.0.0
+npm run release
+npx changeset publish
+npx lerna publish
+poetry publish --build
+uv publish
+gem push x-1.0.gem
+npx vsce publish
+mvn deploy
+mvn -B clean deploy
+goreleaser release
+twine upload dist/*
+docker push x/y:1
+docker image push x/y:1
+docker compose push
+docker buildx build --push -t x/y .
+podman push x/y
+gh release create v1
+gh release delete v1 --yes
+gh repo delete o/r --yes
+gh api -X PUT repos/o/r/pulls/12/merge
+gh api repos/o/r/pulls/12/merge -X PUT -f merge_method=squash
+gh api --method PUT /repos/o/r/pulls/12/merge
+gh api --method=PUT repos/o/r/pulls/12/merge
+gh api -X PATCH repos/o/r/git/refs/heads/main -F force=true
+gh api -X DELETE repos/o/r
+gh api -XDELETE repos/o/r/git/refs/heads/x
+gh api -X POST repos/o/r/merges -f base=main -f head=x
+glab mr merge 5
+dropdb prod
+PGPASSWORD=x dropdb prod
+sudo -u postgres dropdb prod
+mysql -e "DROP TABLE users"
+mariadb -e "drop database x"
+sqlite3 a.db "DROP TABLE users"
+psql -c "DROP SCHEMA public CASCADE"
+psql -c "TRUNCATE users"
+psql -c "DELETE FROM users"
+echo "DROP TABLE users;" | psql
+docker exec db psql -c "DROP TABLE users"
+npx prisma migrate reset
+npx prisma db push --force-reset
+npx prisma db push --accept-data-loss
+rails db:drop
+rake db:reset
+rails db:migrate:reset
+php artisan migrate:fresh
+python manage.py flush
+supabase db reset
+redis-cli FLUSHALL
+redis-cli -h x flushdb
+mongosh --eval "db.dropDatabase()"
+docker compose down -v
+docker-compose down --volumes
+docker volume rm pgdata
+docker volume prune -f
+docker system prune -a --volumes
+aws s3 rm s3://b --recursive
+aws s3 rb s3://b --force
+EOF
+# Nhiều dòng: SQL ở heredoc hay chuỗi nhiều dòng; chuyển nhánh ở dòng trước.
+expect_guard ask $'psql prod <<\'SQL\'\nDROP TABLE users;\nSQL'
+expect_guard ask $'psql -c "\nDROP TABLE users;\n"'
+expect_guard ask $'git checkout main\ngit merge feat/x\ngit push'
+expect_guard ask $'git push \\\n  --force-with-lease="$BR" \\\n  origin "$BR"'
+# Lệnh thường ngày gần giống các dạng trên: không được hỏi.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c"; done <<'EOF'
+git push -u origin feat/x>/dev/null
+git push -q origin feat/x
+git push -nv origin feat/x
+git push -o ci.skip origin feat/x
+git push --follow-tags origin feat/x
+git push --set-upstream origin feat/deploy-fix
+git checkout main && git pull && git checkout -b feat/y && git push -u origin feat/y
+git switch main && git pull && git switch -c feat/y && git push -u origin feat/y
+git checkout main -- src/a.py && git push origin feat/x
+git push origin feat/x && git checkout main
+git checkout main && git pull
+git checkout feat/x && git push origin feat/x
+git stash push -m x
+rm -rf dist
+rm -rf ./dist/* build/
+rm -rf /tmp/x
+rm -rf /tmp/*
+rm -rf ../old-build
+rm -rf "$TMPDIR/x"
+rm -rf ~/.cache/pip/http
+rm -rf /home/user/app/dist
+rm -f .git/index.lock
+rm -rf packages/a/node_modules
+sudo rm -rf /var/cache/apt/archives
+timeout 60 npm test
+CI=1 npm test
+FOO=1 rm -rf dist
+find . -name '*.pyc' -delete
+find . -type d -name __pycache__ -exec rm -rf {} +
+find . -name '*.log' -mtime +7
+npm run build
+make build
+make release
+cat deploy.sh
+bash -n scripts/deploy.sh
+vim docs/deploy.md
+wrangler dev
+vercel deploy
+netlify deploy
+firebase emulators:start
+cdk diff
+pulumi preview
+gcloud run services list
+supabase start
+supabase functions serve
+docker compose up -d
+docker compose down
+docker volume ls
+docker build -t x/y .
+docker buildx build -t x/y .
+helm list
+helm template web ./chart
+kubectl logs web-1
+gh api repos/o/r/pulls/12
+gh api repos/o/r/pulls/12/merge
+gh api -X POST repos/o/r/issues/1/comments -f body=x
+gh api -X POST repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc
+gh api -X PATCH repos/o/r/pulls/12 -f title=x
+gh pr create --draft --title x
+gh release list
+gh repo view o/r
+psql -c "SELECT * FROM users"
+psql -c "select deleted from t"
+sqlite3 a.db .tables
+truncate -s 0 a.log
+truncate -s 0 a.log; psql -c "select 1"
+echo "drop table la gi"
+redis-cli get x
+aws s3 ls s3://b
+aws s3 cp a s3://b/a
+aws s3 rm s3://b/a
+python manage.py migrate
+rails db:migrate
+npx prisma migrate dev
+npx prisma db push
+cargo build --release
+npm version patch
+poetry build
+mvn -B test
+goreleaser release --snapshot --clean
+EOF
+# Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
+expect_guard ask "git checkout -b x && git push -u origin x" "$on_main"
+# Không đọc được lệnh từ JSON (JSON cụt): so mẫu trên input thô, thà hỏi thừa.
+for mode in $modes; do
+  out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin x' |
+    KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" 2>/dev/null)"
+  case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi JSON cụt [$mode] → [$out]" ;; esac
+done
+mode=auto
+# Thiếu HOME (container, service): từng chết vì `HOME: unbound variable`, và Claude Code cho lệnh chạy.
+for c in 'cd ~/x && git push' 'git -C ~/r push' 'cd $HOME/x && git push' 'cd ~ && git push'; do
+  out="$(bash_input "$c" "$work" | env -u HOME KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh" 2>/dev/null)"
+  case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi không có HOME: $c → [$out]" ;; esac
+done
+out="$(bash_input 'cd sub/a:b && ls' "$work" | env -u HOME KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh" 2>&1)"
+assert "không có HOME, lệnh thường: guard im lặng → [$out]" [ -z "$out" ]
+# Thiếu công cụ hay lib.sh (cài dở): hỏi, không im lặng cho qua. PATH chỉ có các công cụ còn lại.
+if [ -z "$win" ]; then
+  for t in grep awk cat sed tr; do
+    mkdir -p "$tmp/no-$t"
+    for u in bash env dirname git jq python3 sleep wc grep awk cat sed tr; do
+      [ "$u" = "$t" ] || { p="$(command -v "$u")" && ln -sf "$p" "$tmp/no-$t/$u"; }
+    done
+    out="$(bash_input 'git push --force origin x' "$work" | PATH="$tmp/no-$t" KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh" 2>/dev/null)"
+    case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi máy thiếu $t → [$out]" ;; esac
+  done
+fi
+mkdir -p "$tmp/nolib"
+cp "$hooks/guard-irreversible.sh" "$tmp/nolib/"
+out="$(bash_input 'git push --force origin x' "$work" | KIT_JSON_TOOL=auto "$tmp/nolib/guard-irreversible.sh" 2>/dev/null)"
+case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh → [$out]" ;; esac
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).
 {
