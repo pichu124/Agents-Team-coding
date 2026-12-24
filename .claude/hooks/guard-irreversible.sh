@@ -20,13 +20,18 @@ case "${KIT_GUARD_SECS-}" in [0-5]) TMAX="$KIT_GUARD_SECS" ;; esac
 # tổng 10,1–10,2 giây).
 GDEAD=$((TMAX + 2))
 reason=""
-# shellcheck source=SCRIPTDIR/lib.sh
-. "$(dirname "$0")/lib.sh"
 # ask_exit <lý do>: hỏi người rồi thoát.
 ask_exit() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Hành động không đảo ngược được (%s). Cần người xác nhận, xem mục Quyền tự chủ trong CLAUDE.md."}}\n' "$1"
   exit 0
 }
+# Cài dở (thiếu lib.sh) hay máy thiếu công cụ thì mọi phép so ở dưới ra "không khớp" và lệnh chạy không hỏi: hỏi luôn.
+# hash nhớ luôn đường của từng công cụ, các lần gọi sau khỏi tìm lại.
+# shellcheck source=SCRIPTDIR/lib.sh
+. "$(dirname "$0")/lib.sh" || ask_exit "guard thiếu lib.sh cạnh nó nên không kiểm được lệnh: cài lại kit"
+hash grep awk sed tr cat 2>/dev/null || ask_exit "máy thiếu grep, awk, sed, tr hoặc cat nên guard không kiểm được lệnh"
+# HOME không đặt (container, service) từng làm guard chết giữa chừng vì set -u. Rỗng thì ~ và $HOME là chưa biết (k_var).
+: "${HOME=}"
 # Giữ lý do cụ thể đã có (luật đã khớp, thư mục ở main): vẫn hỏi, chỉ thôi đọc tiếp.
 budget() { [ "$SECONDS" -lt "$TMAX" ] || ask_exit "${reason:-không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)}"; }
 # git_branch: in nhánh ở thư mục hiện tại (chạy trong $(…) sau cd); git chưa xong ở giây GDEAD thì bị giết và in `?` (không
@@ -110,9 +115,9 @@ case "$raw" in
     ;;
 esac
 S='[[:space:]]'
-# Kết thúc một từ: khoảng trắng, dấu nối lệnh, dấu nháy hoặc hết chuỗi.
+# Kết thúc một từ: khoảng trắng, dấu nối lệnh, redirect dính liền (`main>/dev/null`), dấu nháy hoặc hết chuỗi.
 # shellcheck disable=SC1003  # dấu \ trong bracket là ký tự cần khớp
-E='([[:space:];&|)"\'"'"']|$)'
+E='([[:space:];&|)<>"\'"'"']|$)'
 # Option chen giữa tên tool và subcommand: git -C dir, kubectl -n prod, terraform -chdir=infra...
 # Giá trị option có thể nằm trong nháy và chứa dấu cách: git -C "C:/my repo" push.
 # Giá trị không nháy: đọc theo cả hai cách, \ là ký tự thường (PowerShell: C:\x\) hoặc là escape
@@ -126,9 +131,13 @@ QW='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"'\\]|\\.)'
 OA='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'][^[:space:]]*|([^-[:space:]"'"'"'\\]|\\.)([^[:space:]\\]|\\.)*\\?)'
 OQ='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'\\]|\\.)'"$QW"'*\\?'
 O='([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:space:]]+('"$OA|$OQ"'))?)*'
-# Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`).
-B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*((sudo|doas|wsl)[[:space:]]+)?'
-G="git${O}${S}+"
+# Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`). Sau đó có thể có tiền tố (BP): phép gán (`CI=1 npm run
+# deploy`), từ khoá hay lệnh chạy lệnh khác kèm option, giá trị option, số (`sudo -u root rm`, `timeout -k 5 1m rm`,
+# `! rm`, `command rm`), rồi đường dẫn tới lệnh (`/bin/rm`).
+BA='[A-Za-z_][A-Za-z0-9_]*=([^[:space:];&|"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"')*'
+BP='(then|do|else|elif|if|while|until|time|xargs|exec|eval|nohup|env|command|builtin|sudo|doas|wsl|nice|ionice|setsid|stdbuf|timeout|!)'
+B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*(('"$BA|$BP"'([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][0-9.]*[smhd]?))*)[[:space:]]+)*([^[:space:];&|"'"'"']*/)?'
+G="git(\.exe)?${O}${S}+"
 MAIN='(main|master|trunk|production|release)'
 # Nhánh hiện tại là nhánh chính: repo có cả tag lẫn nhánh tên main thì symbolic-ref --short in "heads/main" (khỏi nhập
 # nhằng), thêm ref $GIT_DIR/heads/main thì in "refs/heads/main" (reviewer PR #96); so -x với MAIN không khớp và push lọt.
@@ -147,9 +156,17 @@ rule() {
 }
 
 # shellcheck disable=SC2016  # $HOME ở đây là ký tự cần khớp, không phải biến
+# Ngoài gốc, thư mục nhà, . và ..: nhiều tầng .., thư mục đang đứng viết bằng biến, .git, một cấp dưới gốc (trừ /tmp) hay dưới
+# thư mục nhà, hai cấp dưới các thư mục hệ thống và /home, /srv… Sâu hơn (`/home/u/app/dist`, `~/.cache/pip`) thì cho qua. RMT2
+# chỉ so trên cmd0 (các dạng trước khi bỏ ${…}, $(…)): ở dạng dz, `rm -rf "${D}/x"` thành `rm -rf /x`, hỏi oan.
+RMX='[^/[:space:];&|"'"'"'*<>]'
 RMT='"?(/|/\*|~/?|~/\*|\$HOME/?|\$\{HOME\}/?|\.|\./|\.\.|\.\./|\*|\./\*)"?'
+RMT2="(\"?("'(\.\./)+(\.\./?)?\*?|(\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})"?(/\*?)?|(\./)?\.git/?'"\
+|(~|\\\$HOME|\\\$\\{HOME\\})/$RMX+(/\\*?)?|/([^/t[:space:];&|\"'*<>]$RMX*|t|tm|t[^/m]$RMX*|tm[^/p]$RMX*|tmp$RMX+)(/\\*?)?\
+|/(home|users|root|etc|usr|opt|srv|mnt|media|boot|lib|bin|sbin|volumes|library)/$RMX+(/\\*?)?"')"?)'
 
-rule "${G}push[^;&|]*${S}(-f|--force|--force-with-lease|--force-if-includes|--mirror|--delete|-d)${E}" "force-push hoặc xoá nhánh remote"
+rule "${G}push[^;&|]*${S}((-[46nquv]*[fd][46nqufdv]*|--force|--force-with-lease|--force-if-includes|--mirror|--delete)${E}|--force-with-lease=)" "force-push hoặc xoá nhánh remote"
+rule "${G}push[^;&|]*${S}(--all|--branches)${E}" "push mọi nhánh, có thể gồm nhánh chính"
 rule "${G}push[^;&|]*${S}\+[^[:space:]]" "force-push bằng refspec +"
 rule "${G}push[^;&|]*${S}:[^[:space:]]" "xoá nhánh remote bằng refspec :nhánh"
 rule "${G}push[^;&|]*([[:space:]:]|refs/heads/)${MAIN}${E}" "push thẳng lên nhánh chính"
@@ -159,14 +176,14 @@ rule "${B}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" "rm -
 # PowerShell/cmd: Remove-Item và alias (cả qua `cmd /c`), cờ -r(ecurse) hoặc /s, đích là ổ đĩa,
 # gốc ổ hiện tại, thư mục nhà, . .. * (kể cả \* và *.*), trong nháy đơn hoặc kép.
 # Dấu \ là dấu phân cách đường dẫn ở đây nên không coi là hết từ (.\dist không phải .).
-PSE='([[:space:];&|)"'"'"']|$)'
+PSE='([[:space:];&|)<>"'"'"']|$)'
 Q='["'"'"']?'
 W='(\*(\.\*)?)?'
 PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(userprofile|home|homedrive|systemdrive)\}?[\\/]?\*?|%(userprofile|homepath|homedrive|systemdrive)%[\\/]?\*?|\.\.?[\\/]?\*?|\*(\.\*)?)'"${Q}"
 PSF='(-r[a-z]*(:\$true)?|/s)'
 PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
 rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
-rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})" "lệnh SQL xoá dữ liệu"
+rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S}|delete${S}+from${S})" "lệnh SQL xoá dữ liệu"
 rule "${B}dropdb${S}|prisma${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
 rule "twine${S}+upload|docker${O}${S}+push" "đẩy artifact lên registry"
@@ -663,6 +680,7 @@ dec_awk='
               if (k < n - 1 && q[k] ~ /[$]$/) { printf "%s", substr(q[k], 1, length(q[k]) - 1); dec(q[k + 1], m); k += 2; continue }
               printf "%s%s", q[k], (k < n ? "\047" : ""); k++ }
             print "" } }'
+cmd0="$cmd"
 budget
 case "$raw" in
   *[!\ \	\\]"\\$nl"* | *'$('* | *'`'* | *'${'* | *"\$'"* | *'{'* | *'$@'* | *'$*'* | *'$'[0-9]* | *'$'[A-Za-z_]* | *'$!'*)
@@ -860,8 +878,77 @@ esac
 # Chỉ lấy dòng khớp đầu tiên (-m 1): xét thứ tự luật trên mọi dòng khớp từng chậm gấp đôi main khi mọi dòng chỉ khớp luật
 # cuối. Lý do có thể khác bản cũ ở lệnh nhiều dòng, nhưng vẫn hỏi; không luật nào khớp riêng dòng đó thì vẫn hỏi.
 budget
+# Các công cụ deploy, publish, cơ sở dữ liệu, API khác. Chỉ thêm luật khi lệnh có một chữ khoá của chúng: lệnh thường và lệnh
+# dài khỏi so thêm mẫu (grep của BSD chậm theo số mẫu).
+shopt -s nocasematch
+case "$cmd" in
+  *deploy* | *publish* | *release* | *promote* | *rollback* | *destroy* | *remove* | *delete* | *pulumi* | *tofu* | *terragrunt* | \
+    *railway* | *vercel* | *netlify* | *push* | *docker* | *merge* | *' api '* | *prisma* | *artisan* | *manage.py* | *supabase* | \
+    *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil*) more=1 ;;
+  *) more="" ;;
+esac
+shopt -u nocasematch
+if [ -n "$more" ]; then
+  # RN: chạy công cụ qua npx, pnpm dlx, poetry run…; AT: phiên bản dính sau tên (`wrangler@latest`); W1: từ con có hậu tố
+  # (`deploy:prod`, `deploy-staging`).
+  RN="(((npx|bunx|pnpx|uvx)|(npm|pnpm|yarn|bun)${S}+(exec|dlx|x)|(poetry|uv|pipenv|bundle)${S}+(run|exec))(${S}+-[^[:space:]]*)*${S}+)?"
+  AT='(@[^[:space:];&|]*)?'
+  W1='([:_-][^[:space:];&|"'"'"']*)?'
+  M='(-X|--method)[[:space:]=]*["'"'"']?'
+  API="gh${O}${S}+api${S}[^;&|]*"
+  rule "${B}${RN}(wrangler|firebase|supabase|convex|amplify|eb|kamal|sst|cdk|serverless|sls|sam|copilot|gcloud)${AT}${S}([^;&|]*${S})?(deploy|destroy|remove|publish|rollback)${E}" "deploy"
+  rule "${B}${RN}(pulumi${O}${S}+(up|update|destroy)|(tofu|terragrunt)${O}${S}+([^;&|]*${S})?(apply|destroy))${E}" "thay đổi hạ tầng"
+  rule "${B}${RN}(railway${O}${S}+(up|redeploy|down)|netlify${AT}${S}[^;&|]*-p|vercel${AT}${S}([^;&|]*${S})?(promote|rollback|--target[=[:space:]]+production))${E}" "deploy"
+  rule "${B}(npm|pnpm|yarn|bun)${O}${S}+(run(-script)?${S}+)?(deploy|release|publish)${W1}${E}" "script deploy hoặc publish của dự án"
+  rule "${B}(make|gmake|just|task|rake)${S}+([^;&|]*${S})?(deploy|publish)${W1}${E}" "deploy"
+  rule "${B}((ba|z|da)?sh${S}+|(python3?|node|ruby|pwsh)${S}+)?([^[:space:];&|\"']*/)?deploy[^[:space:]/;&|]*\.(sh|bash|py|js|mjs|ts|ps1|rb)${E}" "chạy script deploy"
+  rule "${B}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push|(mvnw?|gradlew?)${S}([^;&|]*${S})?(deploy|publish))${E}" "publish package"
+  rule "${B}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
+  rule "((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${S}+([^;&|]*${S})?)?|docker-compose${S}+([^;&|]*${S})?)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push${E}" "đẩy artifact lên registry"
+  rule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
+  rule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
+  rule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?${E}|/(auto_)?merges?${S}[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
+  rule "${API}(${M}patch[^;&|]*/git/refs|/git/refs[^;&|]*${M}patch|${M}put[^;&|]*/contents/|/contents/[^;&|]*${M}put)" "ghi thẳng vào nhánh qua gh api"
+  rule "${API}graphql[^;&|]*(mergePullRequest|updateRef|deleteRef|deleteRepository)" "ghi vào GitHub qua gh api graphql"
+  rule "prisma${AT}${S}+db${S}+push[^;&|]*--(force-reset|accept-data-loss)|artisan${S}+(migrate:(fresh|reset|refresh)|db:wipe)|manage\.py${S}+(flush|reset_db)${E}|supabase${AT}${O}${S}+db${S}+reset|db:migrate:reset" "xoá hoặc reset database"
+  rule "redis-cli${S}[^;&|]*flush(all|db)${E}|mongo(sh)?${S}[^|]*(dropDatabase|\.drop\(|deleteMany\([[:space:]]*\{[[:space:]]*\})" "xoá dữ liệu trong database"
+  rule "docker${O}${S}+volume${S}+(rm|remove|prune)|(docker${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
+  rule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
+fi
 hits="$(LC_ALL=C text_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
-if [ -n "$hits" ]; then
+# Mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp), không phải "không khớp".
+[ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+# Đích rộng của rm -r (RMT2) và find xoá cả cây, trên cmd0. find có bộ lọc tên (`-name '*.pyc' -delete`) thì cho qua.
+if [ -z "$hits" ]; then
+  case "$cmd0" in
+    *[rR][mM]* | *find*)
+      if LC_ALL=C text_grep "$cmd0" -Eiq -- "${B}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT2}${E}"; then
+        hits=1
+        reason="rm -r trên thư mục rộng"
+      elif LC_ALL=C text_grep "$cmd0" -Eiq -- "${B}find(${S}+-[HLP])*(${S}+(${RMT}|${RMT2}))*(${S}+(-depth|-xdev|-mount|-(type|mindepth|maxdepth)${S}+[^[:space:]]+))*${S}+(-delete${E}|-exec(dir)?${S}+([^[:space:]]*/)?rm${S}[^;&|]*-[a-z]*r)"; then
+        hits=1
+        reason="find xoá cả cây thư mục rộng"
+      fi
+      ;;
+  esac
+fi
+# SQL nằm khác dòng với client (heredoc, chuỗi nhiều dòng) hay đưa qua pipe: xét cả lệnh, client phải ở vị trí lệnh.
+if [ -z "$hits" ]; then
+  SQC='(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse(-client)?)'
+  SQD="(drop${S}+(table|database|schema)|truncate${S}+(table${S}+)?[a-z_\"\`]|delete${S}+from)${S}*"
+  shopt -s nocasematch
+  case "$cmd" in
+    *sql* | *mariadb* | *duckdb* | *clickhouse*)
+      if LC_ALL=C text_grep "$cmd" -Eiq -- "$SQD" &&
+        LC_ALL=C text_grep "$cmd" -Eiq -- "${B}${SQC}([[:space:]]|\$)|(docker|podman|kubectl)${S}[^;&|]*(exec|run)${S}[^;&|]*${SQC}([[:space:]]|\$)"; then
+        hits="$SQD"
+        reason="lệnh SQL xoá dữ liệu"
+      fi
+      ;;
+  esac
+  shopt -u nocasematch
+fi
+if [ -n "$hits" ] && [ -z "$reason" ]; then
   reason="lệnh khớp một mẫu hành động không đảo ngược được"
   i=0
   while [ "$i" -lt "${#rule_re[@]}" ]; do
@@ -1143,6 +1230,10 @@ k_var() {
   case "$1" in HOME) f="$kh" ;; PWD) f="$kp" ;; CLAUDE_PROJECT_DIR) f="$kc" ;; USERPROFILE) f="$ku" ;; esac
   if [ -z "$f" ]; then
     f=0
+    case "$1" in
+      HOME) [ -n "$HOME" ] || f=1 ;;
+      USERPROFILE) [ -n "${USERPROFILE:-$HOME}" ] || f=1 ;;
+    esac
     re="${vre}$1([^A-Za-z0-9_]|\$)"
     case "$1" in
       HOME) { LC_ALL=C text_grep "$cmd" -Eq -- "$re" || LC_ALL=C text_grep "$cmd" -Eiq -- "${envset//NAME/HOME}"; } && f=1 ;;
@@ -1212,6 +1303,40 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục (push_long, PUSH_CMD_MAX ở trên): lệnh gốc có sẵn `git … push` thì đã
   # hỏi trước khi dựng các dạng; tới đây là push chỉ thấy ở dạng đã đọc lại (nháy xé, thân bash -c…).
   push_long && reason="push trong lệnh quá dài: hơn $PUSH_CMD_MAX byte"
+  # Nhánh đọc được là nhánh lúc hook chạy: `git checkout main && git merge x && git push` từ nhánh feature thì push xảy ra trên
+  # main. Đi qua các lệnh đổi nhánh và push theo thứ tự của từng dạng; push khi lần đổi gần nhất là sang nhánh chính thì hỏi.
+  # `git checkout main -- tệp`, `git checkout main tệp` chỉ lấy tệp; `git checkout -b x` sau đó thì đã rời nhánh chính.
+  if [ -z "$reason" ]; then
+    case "$cmd" in
+      *[cC]heckout* | *[sS]witch* | *branch*)
+        for f in "${forms[@]}"; do
+          budget
+          sw="$(printf '%s\n' "$f" | LC_ALL=C tr -d "\"'\r" |
+            LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch)(${S}+[^[:space:];&|()<>]+)*)" |
+            LC_ALL=C awk -v main="^$MAIN\$" '{
+              for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch)$/) break
+              v = tolower($i)
+              if (v == "push") { if (on) { print "x"; exit }; next }
+              t = ""; n = 0; new = 0; mv = 0; skip = 0
+              for (i++; i <= NF; i++) {
+                if ($i == "--") { skip = 1; break }
+                if ($i ~ /^(-b|-B|-c|-C|--orphan|--create|--force-create)$/ && v != "branch") { new = 1; t = $(i + 1); break }
+                if ($i ~ /^(-m|-M|--move)$/) mv = 1
+                if ($i !~ /^-/) { n++; if (v == "branch" || n == 1) t = $i }
+              }
+              if (v == "branch") { if (mv && t ~ main) on = 1; next }
+              if (skip || t == "" || (!new && n > 1)) next
+              if (t ~ main) on = 1
+              else if (new || v == "switch" || t !~ /\.[A-Za-z0-9]*$/) on = 0
+            }')"
+          if [ -n "$sw" ]; then
+            reason="push sau khi chuyển sang nhánh chính trong cùng lệnh"
+            break
+          fi
+        done
+        ;;
+    esac
+  fi
   # cd của bash (kể cả trong bash -c '...', { }, if/then, có --, -P, -L), Set-Location/
   # Push-Location của PowerShell (kể cả -Path x, -Path:x, -PassThru).
   CDS='(cd|chdir|pushd|sl|set-location|push-location)'
