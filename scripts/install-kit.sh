@@ -595,6 +595,10 @@ done
 cache=()
 untracked=()
 for f in "${sh_files[@]}"; do
+  # File là symlink hay nằm dưới symlink (.claude trỏ ra ngoài repo): git không theo dõi được, và làm hỏng cả lệnh git add.
+  d="$f"
+  while [ ! -L "$target/$d" ] && [ "$d" != "${d%/*}" ]; do d="${d%/*}"; done
+  [ -L "$target/$d" ] && continue
   entry="$(git -C "$target" ls-files -s -- "$f" 2>/dev/null)"
   case "$entry" in
     100755\ *) ;;
