@@ -5785,7 +5785,7 @@ LABELED = [
     ("gh api -XPUT repos/o/r/pulls/3/merge", GH), ('gh api "repos/o/r/pulls/3/merge" --method PUT -f merge_method=squash', GH),
     ("gh repo delete o/r --yes", "merge PR / release / xoá repo"),
     ("find . -name '*.py' -delete", FIND), ("find src docs -type f -delete", FIND), ("find -delete", FIND), ("cd /tmp/x && find ~/p -delete", FIND),
-    ("find -L /tmp/x -delete", FIND), ('find "$D" -delete', FIND), ("find /tmp/x ../p -delete", FIND),
+    ("find -L /tmp/x -delete", FIND), ('find "$D" -delete', FIND), ("find /tmp/x ../p -delete", FIND), ("cd /tmp/x && ls ~ | xargs -I X find X -delete", FIND),
     ("docker volume rm data", DOCKER), ("docker compose down -v", DOCKER), ("docker compose -f a.yml down --remove-orphans --volumes", DOCKER),
     ("docker-compose down -v", DOCKER), ("redis-cli -h h FLUSHALL", REDIS), ("redis-cli flushdb", REDIS)]
 UNLABELED = ["psql -c 'SELECT 1'", "git commit -m 'drop table users'", "grep -rn 'DROP TABLE' psql/", "git push -u origin feat/x", "git switch -c x",
@@ -5859,6 +5859,10 @@ if bash:
     p = subprocess.run([bash, "-c", (snip or ["false"])[0] + " --all"], capture_output=True, env=dict(os.environ, HOME=home.as_posix()))
     check(p.stdout.decode("utf-8", "replace").strip() == "moi-nhat: --all",
           f"lệnh dự phòng với ba phiên bản phải chạy bản mới nhất: {p.stdout!r} {p.stderr[-200:]!r}")
+
+(Path(watch) / ".claude/audit-watch.txt").write_bytes(b"\\bdanger-cmd\\b\tm\xe3u\n")
+r, _ = report(base / "t-watch", "--no-replay")
+check([i["cwd"] for i in r.get("A_possible_misses") or []] == [watch], "audit-watch.txt không phải UTF-8 không được làm sập báo cáo")
 
 for f in fails:
     print("✘", f, file=sys.stderr)
