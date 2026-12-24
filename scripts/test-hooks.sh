@@ -2693,6 +2693,81 @@ session="test-$$-$RANDOM"
 out="$(run_stop "$feat")"; code=$?
 assert "stop-gate: đã push hết thì cho dừng (exit $code)" [ "$code" -eq 0 ]
 
+# gate_case <chặn|cho dừng> <repo> <tên ca>: một lần Stop ở phiên mới (KEEP=1: giữ phiên).
+gate_case() {
+  [ -n "${KEEP:-}" ] || session="test-$$-$RANDOM"
+  out="$(stop_input "$2" | "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  if [ "$1" = chặn ]; then
+    assert "stop-gate: $3 thì phải chặn khi check đỏ (exit $code) → $out" blocked
+  else
+    assert "stop-gate: $3 thì phải cho dừng, không chạy check (exit $code) → $out" [ "$code:$out" = 0: ]
+  fi
+}
+commit_file() { # <repo> <file>
+  mkdir -p "$(dirname "$1/$2")"
+  echo "$RANDOM" >> "$1/$2"
+  gitc "$1" add "$2"
+  gitc "$1" commit -q -m "$2"
+}
+# Nhánh đã có upstream, đã push hết (repo feat ở trên): từng loại thay đổi một.
+commit_file "$feat" lib.js
+gate_case chặn "$feat" "commit mới chưa push trên nhánh có upstream"
+gitc "$feat" push -q >/dev/null 2>&1
+echo y >> "$feat/app.js"
+gate_case chặn "$feat" "sửa file đã theo dõi, chưa git add"
+gitc "$feat" checkout -q -- app.js
+echo y > "$feat/new.js"
+gitc "$feat" add new.js
+gate_case chặn "$feat" "file mới chỉ git add"
+gitc "$feat" rm -q -f new.js
+# .txt là file cấu hình của công cụ thì không phải tài liệu.
+for f in requirements.txt sub/requirements-dev.txt constraints.txt CMakeLists.txt; do
+  mkdir -p "$feat/sub"
+  echo x > "$feat/$f"
+  gate_case chặn "$feat" "chỉ đổi $f"
+  gitc "$feat" clean -fdq
+done
+echo x > "$feat/notes.txt"
+echo x > "$feat/requirements.md"
+gate_case "cho dừng" "$feat" "chỉ đổi notes.txt, requirements.md"
+gitc "$feat" clean -fdq
+# Merge cục bộ hai nhánh đã push: kết quả merge chưa nằm trên remote.
+gitc "$feat" checkout -q -b side HEAD~1
+commit_file "$feat" side.js
+gitc "$feat" push -q origin side >/dev/null 2>&1
+gitc "$feat" checkout -q -b docs
+commit_file "$feat" docs.md
+gitc "$feat" push -q origin docs >/dev/null 2>&1
+gitc "$feat" checkout -q --no-track -b merged origin/feat/x
+gate_case "cho dừng" "$feat" "nhánh mới trỏ vào commit đã push"
+gitc "$feat" merge -q --no-ff -m merge side
+gate_case chặn "$feat" "merge commit cục bộ của hai nhánh đã push"
+gitc "$feat" checkout -q --no-track -b merged-docs origin/side
+gitc "$feat" merge -q --no-ff -m merge docs
+gate_case "cho dừng" "$feat" "merge commit cục bộ chỉ mang vào tài liệu"
+
+# Repo không có remote: so với nhánh chính cục bộ, hoặc với HEAD ở lần Stop đầu của phiên. Check đã xanh (hay chưa có gì
+# mới) thì các lượt sau chỉ hỏi đáp không chạy check lại.
+solo="$tmp/solo"
+new_repo "$solo" main
+make_repo "$solo"
+echo GREEN >> "$solo/.git/info/exclude"
+gate_case "cho dừng" "$solo" "không remote, nhánh chính, chưa có gì mới"
+commit_file "$solo" a.js
+KEEP=1 gate_case chặn "$solo" "không remote, commit mới trên nhánh chính giữa phiên"
+touch "$solo/GREEN"
+KEEP=1 gate_case "cho dừng" "$solo" "không remote, check xanh"
+rm "$solo/GREEN"
+KEEP=1 gate_case "cho dừng" "$solo" "không remote, lượt hỏi đáp sau khi check đã xanh"
+echo y > "$solo/b.js"
+gate_case chặn "$solo" "không remote, file chưa commit"
+commit_file "$solo" b.js
+KEEP=1 gate_case chặn "$solo" "không remote, commit luôn phần đang bị chặn"
+gitc "$solo" checkout -q -b feat/y
+gate_case "cho dừng" "$solo" "không remote, nhánh mới bằng nhánh chính"
+commit_file "$solo" c.js
+gate_case chặn "$solo" "không remote, nhánh khác có commit chưa vào nhánh chính"
+
 # Sàn số ca "phải hỏi": được thêm, không được bớt. Bớt ca để guard dễ dãi hơn phải là quyết định
 # của người, sửa scripts/guard-ask-floor trong cùng thay đổi để người review thấy.
 floor_file="$root/scripts/guard-ask-floor"
