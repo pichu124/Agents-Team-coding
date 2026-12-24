@@ -290,6 +290,13 @@ for sh in "${shell_files[@]}"; do
     err "$sh:$n: assert \"…\" [ a ] && [ b ] chỉ đưa [ a ] cho assert, [ b ] sai cũng không báo. Dùng in_range hay một hàm gộp điều kiện, hoặc tách hai assert"
   done < <(LC_ALL=C awk "$assert_chain" "$sh" | tr -d '\r')
 done
+# `$tên` dính liền ký tự ngoài ASCII (`$msg…`): bash 3.2 của macOS đọc byte đó vào tên biến, `set -u` giết script.
+hib="$(printf '[\200-\377]')"
+for sh in "${shell_files[@]}"; do
+  while IFS=: read -r n _; do
+    err "$sh:$n: \$tên dính liền ký tự ngoài ASCII, bash 3.2 (macOS) đọc nó vào tên biến; viết \${tên}"
+  done < <(LC_ALL=C grep -nE -- "(^|[^\\])\\\$[A-Za-z_][A-Za-z0-9_]*$hib" "$sh" | LC_ALL=C grep -Ev '^[0-9]+:[[:space:]]*#')
+done
 # Hook không dùng here-doc, <<<, <(...) hay >(...): bash đi qua file tạm hay /dev/fd, đĩa đầy hay TMPDIR không ghi
 # được thì vòng đọc không chạy lần nào và guard cho qua (PR #21), hay hook của plugin không chạy (PR #35). Duyệt
 # chuỗi trong bộ nhớ (text_grep của lib.sh). Báo theo dòng: dịch bit $((a << 2)) cũng bị báo, viết bằng phép nhân.

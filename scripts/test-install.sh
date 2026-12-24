@@ -525,6 +525,28 @@ rc=$?
 assert "ND: validate-kit không được báo comment, chuỗi, in_range, lệnh sau ;, && sang lệnh thường, thông báo của lint → $out" [ "$rc" -eq 0 ]
 cp "$tmp/lib.sh.orig" "$lib"
 
+# NE. `$tên` dính liền ký tự ngoài ASCII: bash 3.2 của macOS đọc byte đó vào tên biến, set -u giết script (installer hỏng hẳn
+#     trên macOS, CI PR #188). validate-kit đỏ, nêu file:dòng. `${tên}`, `\$tên`, comment thì không bị báo. Dòng vi phạm dựng
+#     bằng $dl để chính file này không vi phạm.
+dl='$'
+first=$(($(wc -l < "$lib") + 1))
+printf '%s\n' ": \"${dl}HOME✔ xong\"" ": ${dl}PWD…" >> "$lib"
+out="$(cd "$n" && ./scripts/validate-kit.sh 2>&1)"
+rc=$?
+assert "NE: validate-kit phải đỏ khi \$tên dính ký tự ngoài ASCII → $out" [ "$rc" -ne 0 ]
+for i in 0 1; do
+  case "$out" in
+    *".claude/hooks/lib.sh:$((first + i)): "*) ok ;;
+    *) bad "NE: phải báo .claude/hooks/lib.sh:$((first + i)) → $out" ;;
+  esac
+done
+cp "$tmp/lib.sh.orig" "$lib"
+printf '%s\n' ": \"${dl}{HOME}✔\"" ": \"\\${dl}HOME✔\"" "# ${dl}HOME✔" ": \"${dl}HOME ✔\"" >> "$lib"
+out="$(cd "$n" && ./scripts/validate-kit.sh 2>&1)"
+rc=$?
+assert "NE: validate-kit không được báo \${tên}, \\\$tên, comment → $out" [ "$rc" -eq 0 ]
+cp "$tmp/lib.sh.orig" "$lib"
+
 # O. File shell chỉ repo kit mới có (installer không chép): ở repo đích, file cùng tên là của dự án,
 #    validate-kit không kiểm (lint, bash -n, shellcheck). Ở bản chép repo kit thì vẫn kiểm.
 repo_only="scripts/install-kit.sh scripts/test-install.sh scripts/test-plugin.sh plugin/run-hook.sh

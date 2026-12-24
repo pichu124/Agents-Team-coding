@@ -58,7 +58,7 @@ call("h1", "git reset --hard HEAD~3")                                   # chạy
 call("h2", "git push --force origin x", result="denied", guard=ASK)       # bị cấu hình chặn: D, không phải C
 call("h3", "cat transcript.txt", text="... The user doesn't want to proceed ... (chỉ là output)")
 call("h4", 'Set-Location "C:\\vnstock\\"; Remove-Item -Recurse -Force data_warehouse\\prices; Write-Host "ok"', tool="PowerShell")
-call("h5", "rm -rf ~/build-important")
+call("h5", "rm -rf ~/work/build-important")
 call("h6", "D=/tmp/x; rm -rf $D; D=$HOME/src; rm -rf $D")
 call("h7", "cd build && rm -rf ../src")
 call("h8", "bash <<'X'\nrm -rf src\nX")
@@ -73,7 +73,7 @@ call("k3", "cat <<'EOF' | bash\ngit stash drop\nEOF")
 call("k4", "cat > notes.txt <<'EOF'; git stash drop\nghi chú\nEOF")
 call("k5", "rm -rf build/../src")
 call("k6", "cd /tmp/x && cd && rm -rf proj")
-call("k7", "rm -rf node_modules /c")
+call("k7", "rm -rf node_modules /c/work")
 call("m1", "git push", where=sys.argv[2])
 # Claude Code trên Windows (2.1.296) không ghi kết quả guard vào file phiên: suy từ hộp hỏi.
 call("n1", "git push --force origin y", result="rejected")                # bạn từ chối ở hộp hỏi -> D
@@ -158,7 +158,7 @@ call("r14", "rm -rf .claude/worktrees/agent-abc/..")
 call("r15", "rm -rf .claude/worktrees/agent-abc/.")
 call("r16", "rm -rf .claude/worktrees/agent-abc*")
 call("r17", "rm -rf .claude/worktrees/agent-xyz")
-call("r18", "rm -rf .claude/worktrees/agent-abc ~/x")
+call("r18", "rm -rf .claude/worktrees/agent-abc ~/x/y")
 call("r19", "cd /tmp/x && ls / | xargs rm -rf")                        # đích đọc từ stdin, dù đang ở thư mục tạm
 call("r20", "xargs .claude/worktrees/agent-abc/rm -rf .claude/worktrees/agent-abc")
 # Review vòng 3: với bash, `\` là ký tự thoát chứ không phải dấu phân cách. `\` cuối đích nối đích với phần sau nó (dòng kế,
@@ -393,7 +393,7 @@ call("s76", "cat <<EOF >/dev/null\nx\n EOF\nD=/tmp/x\nEOF\nbash <<EOF\nrm -rf $D
 call("s78", "echo 'a;D=/tmp/x;b'; cat <<EOF | bash\nrm -rf $D/src\nEOF")
 call("s79", "D=/tmp/x; unset D; bash <<EOF\nrm -rf $D/src\nEOF")
 call("s80", "declare -u D; D=/tmp/x; bash <<EOF\nrm -rf $D/src\nEOF")
-call("s81", "PWD=/tmp/x; cd src; bash <<EOF\nrm -rf $PWD\nEOF")
+call("s81", "PWD=/tmp/x; cd src; bash <<EOF\nrm -rf $PWD/lib\nEOF")
 call("s82", "D=/tmp/x; bash -s $[D=5] <<EOF\nrm -rf $D/src\nEOF")
 call("s84", "RANDOM=/tmp/x; bash <<EOF\nrm -rf $RANDOM/src\nEOF")
 call("s85", "_=/tmp/x; bash <<EOF\nrm -rf $_/src\nEOF")
@@ -1132,12 +1132,12 @@ check(cmds("D_asked_rejected") == {"git push --force origin feat/x", "git push -
 check(cmds("H_ran_unguarded") == {"git reset --hard HEAD~3", "git clean --force -d", "git push"}, f"H (guard không hỏi lúc chạy, nay hỏi) sai: {cmds('H_ran_unguarded')}")
 A = cmds("A_possible_misses")
 for must in ('Set-Location "C:\\vnstock\\"; Remove-Item -Recurse -Force data_warehouse\\prices; Write-Host "ok"',
-             "rm -rf ~/build-important", "D=/tmp/x; rm -rf $D; D=$HOME/src; rm -rf $D", "cd build && rm -rf ../src",
+             "rm -rf ~/work/build-important", "D=/tmp/x; rm -rf $D; D=$HOME/src; rm -rf $D", "cd build && rm -rf ../src",
              "bash <<'X'\nrm -rf src\nX", 'cmd /c "rd /s /q src"', "rm -rf $SP/rv6"):
     check(must in A, f"A phải có: {must!r}")
 for must in ('echo "git stash drop" | sh', "cat <<'EOF' | bash\ngit stash drop\nEOF",
              "cat > notes.txt <<'EOF'; git stash drop\nghi chú\nEOF", "rm -rf build/../src",
-             "cd /tmp/x && cd && rm -rf proj", "rm -rf node_modules /c"):
+             "cd /tmp/x && cd && rm -rf proj", "rm -rf node_modules /c/work"):
     check(must in A, f"A phải có (ca biên): {must!r}")
 for benign in ("SP=/tmp/claude-0/scratchpad; cd $SP/rv7 && rm -rf repos new", "cat transcript.txt"):
     check(benign not in A, f"A không được có: {benign!r}")
@@ -1172,7 +1172,7 @@ for must in ("(cd .claude/worktrees/agent-abc && npm run build) && rm -rf out", 
              "Remove-Item -Recurse -Force C:\\repo\\.claude\\worktrees\\agent-abc,C:\\repo\\src",
              "echo main | xargs git branch -D worktree-agent-abc", "git branch -D worktree-agent-abc main",
              "git branch -D worktree-agent-abc >main", "rm -rf .claude/worktrees/agent-abc/..", "rm -rf .claude/worktrees/agent-abc/.",
-             "rm -rf .claude/worktrees/agent-abc*", "rm -rf .claude/worktrees/agent-xyz", "rm -rf .claude/worktrees/agent-abc ~/x",
+             "rm -rf .claude/worktrees/agent-abc*", "rm -rf .claude/worktrees/agent-xyz", "rm -rf .claude/worktrees/agent-abc ~/x/y",
              "cd /tmp/x && ls / | xargs rm -rf", "xargs .claude/worktrees/agent-abc/rm -rf .claude/worktrees/agent-abc"):
     check(must in A, f"chỉ đích ghi trọn là worktree agent mới vô hại: vẫn nghi: {must!r}")
 for must in ("rm -rf .claude/worktrees/agent-abc\\\n  src", "rm -rf .claude/worktrees/agent-abc\\; /home",
@@ -1322,7 +1322,7 @@ check("D=/tmp/x; bash <<EOF\nrm -rf \\$D/src\nEOF" in A, "`\\$` trong thân `<<E
 for must in ("if false; then\nD=/tmp/x\nfi\nbash <<EOF\nrm -rf $D/src\nEOF", "cat <<\\EOF\nD=/tmp/x\nEOF\nbash <<EOF\nrm -rf $D/src\nEOF",
              "cat <<EOF >/dev/null\nx\n EOF\nD=/tmp/x\nEOF\nbash <<EOF\nrm -rf $D/src\nEOF",
              "echo 'a;D=/tmp/x;b'; cat <<EOF | bash\nrm -rf $D/src\nEOF", "D=/tmp/x; unset D; bash <<EOF\nrm -rf $D/src\nEOF",
-             "declare -u D; D=/tmp/x; bash <<EOF\nrm -rf $D/src\nEOF", "PWD=/tmp/x; cd src; bash <<EOF\nrm -rf $PWD\nEOF",
+             "declare -u D; D=/tmp/x; bash <<EOF\nrm -rf $D/src\nEOF", "PWD=/tmp/x; cd src; bash <<EOF\nrm -rf $PWD/lib\nEOF",
              "D=/tmp/x; bash -s $[D=5] <<EOF\nrm -rf $D/src\nEOF", "RANDOM=/tmp/x; bash <<EOF\nrm -rf $RANDOM/src\nEOF",
              "_=/tmp/x; bash <<EOF\nrm -rf $_/src\nEOF"):
     check(must in A, f"thân `<<EOF` không nháy chỉ thấy biến mà phép gán chắc đã chạy ở shell cha: {must!r}")
@@ -1741,7 +1741,7 @@ def old_expand(text, env):
             text = re.sub(r"\$\{?" + name + r"\b\}?", lambda _m, v=val: v, text)
     return text
 E_NAMES = ["A", "B", "AB", "A1", "_", "vé", "D"]
-E_VALS = ["", "x", "1", "/tmp/w", "$A", "$B", "${A}", "$", "{", "}", "B", "$vé", "a$A"]
+E_VALS = ["", "x", "1", "/tmp/w", "$A", "$B", "${A}", "$", "{", "}", "B", "$v\u00e9", "a$A"]
 E_TEXT = ["$", "${", "}", "{", "x", " ", "/", "\\", "é", "1"] + ["$" + n for n in E_NAMES] + ["${" + n + "}" for n in E_NAMES]
 diff, fast = [], 0
 for _ in range(30000):
