@@ -3101,17 +3101,43 @@ def add_event(s, e, path, kind, **extra):
 
 # Bí mật bị che khi in báo cáo (redact). Giá trị: chuỗi trong nháy (nháy mà sau nó là khoảng trắng hay toán tử là nháy đóng của
 # chuỗi bao ngoài, như `grep "X_TOKEN=" f`), hay một từ. Giá trị chỉ là biến hay `$(…)` thì để nguyên: không phải bí mật.
-_SECRET_NAME = r"(?<![\w-])[\w-]*(?:password|passwd|passphrase|token|secret|api_?key|[A-Za-z0-9][_-](?:key|pass|pwd))"
+_SECRET_NAME = r"(?<![\w-])[\w-]*(?:password|passwd|passphrase|token|secret|api[ _-]?key|[A-Za-z0-9][_-](?:key|pass|pwd))"
+_SECRET_EQ = r"=(?:[ \t]+(?=[\"']))?|[ \t]+=[ \t]*"
 _SECRET_OPEN = r"(?![\s;&|)]|$)"
 _SECRET_VALUE = (r"(?!\\?\"?\$(?:\(|(?:\w+|\{\w+\})\\?[\"']?(?![^\s;&|)])))"
                  r"(?:\\\"" + _SECRET_OPEN + r"[^\"]*\"|\"" + _SECRET_OPEN + r"(?:[^\"\\]|\\[\s\S])*\"?|'" + _SECRET_OPEN + r"[^']*'?"
                  r"|(?:\\.|[^\s;&|()<>\"'`\\]))(?:\\.|[^\s;&|()<>\"'`\\]|\"[^\"\s;]*\"|'[^'\s;]*')*")
+_VAR_ONLY = r"\$(?:\w+|\{\w+\})(?![^\s\"'\\])"
+
+
+def _in_command(names, rx):
+    """(regex, hàm thay): che bằng rx chỉ trong đoạn lệnh (tới `;|&` ngoài nháy hay hết dòng) sau tên lệnh names: cờ ngắn như -p, -u
+    là chuyện khác ở lệnh khác."""
+    flag = re.compile(rx, re.IGNORECASE)
+    return (r"\b(?:" + names + r")\b(?:\\[\s\S]|\"(?:[^\"\\]|\\[\s\S])*\"|'[^']*'|[^\n\\;|&\"'])*", lambda m: flag.sub(r"\1***", m[0]))
+
+
+_CURL_USER = r"(?<!\S)(?:(?-i:-[A-Za-z]*u)[ \t]*|--(?:proxy-)?user[ \t=]+)"
 SECRETS = [(re.compile(rx, re.IGNORECASE), to) for rx, to in (
-    (r"(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END|\Z)", r"\1***\2"),
+    (r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END|\Z)", r"\1***\2"),
     (r"(\w://[^\s/:@'\"]*:)(?!\$\{?\w+\}?@)[^\s/@'\"]+(?=@)", r"\1***"),
-    (r"\b(bearer[ \t]+|authorization\W{1,5}(?:basic|token)[ \t]+)[\w.~+/=:-]+", r"\1***"),
-    (r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|akia|asia|glpat-|xox[abprs]-)[\w-]{8,}", r"\1***"),
-    (r"(" + _SECRET_NAME + r"(?:\\?[\"'])?(?:=(?:[ \t]+(?=[\"']))?|[ \t]+=[ \t]*|[ \t]*:[ \t]*)(?![=~]))" + _SECRET_VALUE, r"\1***"),
+    (r"\b(bearer[ \t]+)[\w.~+/=:-]+", r"\1***"),
+    # Header Authorization: có khoảng trắng sau `:` thì che tới hết chuỗi (mọi kiểu xác thực), dính liền thì che một từ.
+    (r"\b(authorization:[ \t]+)(?!(?:[\w-]+[ \t]+)?" + _VAR_ONLY + r")[^\n\"'\\;|&]+", r"\1***"),
+    (r"\b(authorization(?::|\\?[\"'][ \t]*[:=][ \t]*|=))(?=\S)" + _SECRET_VALUE, r"\1***"),
+    (r"(?<![A-Za-z0-9])(sk-|sk_live_|sk_test_|gh[pousr]_|github_pat_|akia|asia|aiza|glpat-|xox[abprs]-)[\w-]{8,}", r"\1***"),
+    (r"(?<![A-Za-z0-9])(npm_|hf_)[A-Za-z0-9]{16,}", r"\1***"),  # không `_`: npm_config_cache, hf_hub_download là tên thường
+    (r"(?<![A-Za-z0-9])(eyJ)[\w-]{5,}\.[\w-]{5,}\.[\w-]*", r"\1***"),  # JWT
+    _in_command("curl", r"(" + _CURL_USER + r"([\"'])[^:\"'\n]*:)(?!" + _VAR_ONLY + r")(?:(?!\2)[^\\\n]|\\.)+"),
+    _in_command("curl", r"(" + _CURL_USER + r"[^\s:\"'\\]*:(?!//))" + _SECRET_VALUE),
+    _in_command(r"mysql\w*|mariadb[\w-]*", r"((?<!\S)(?-i:-p)(?=\S))" + _SECRET_VALUE),
+    _in_command("sshpass", r"(\A[^ \t]+[ \t]+(?:-[^p\s]\S*[ \t]+){0,4}(?-i:-p)[ \t]*)" + _SECRET_VALUE),
+    _in_command(r"gh[ \t]+secret[ \t]+set", r"((?<!\S)(?:--body[ \t=]+|(?-i:-b)[ \t]*))" + _SECRET_VALUE),
+    (r"(" + _SECRET_NAME + r"(?:\\?[\"'])?(?:" + _SECRET_EQ + r"|[ \t]*:[ \t]*)(?![=~]))" + _SECRET_VALUE, r"\1***"),
+    (r"((?<![\w-])[\w-]*pass(?:" + _SECRET_EQ + r")(?![=~]))" + _SECRET_VALUE, r"\1***"),
+    # Lời người dùng: "mật khẩu: X", "mật khẩu của db là X"; không phải "mật khẩu là gì".
+    (r"(\b(?:m[aậ]t[ \t]+kh[aẩ]u|password|api[ _-]?key)(?:[ \t]+(?:của|cua|cho)(?:[ \t]+[^\s:=]+){1,3}?)?(?:[ \t]*[:=][ \t]*|[ \t]+l[àa][ \t]+))"
+     r"(?!(?:gì|gi|sai|đúng|dung|bắt)(?!\w))" + _SECRET_VALUE, r"\1***"),
     (r"((?<!\S)--(?:[\w-]*-)?(?:password|passwd|passphrase|token|secret|api-key)[ \t]+(?!-))" + _SECRET_VALUE, r"\1***"),
 )]
 
@@ -3133,7 +3159,7 @@ SHOWN_MAX = 4000  # chữ cần đọc để in một dòng cắt ngắn: che tr
 
 
 def clip(text, n=200):
-    one = redact(" ".join(text.split())[:SHOWN_MAX])
+    one = redact(" ".join(unicodedata.normalize("NFC", text).split())[:SHOWN_MAX])
     return one if len(one) <= n else one[: n - 1] + "…"
 
 
