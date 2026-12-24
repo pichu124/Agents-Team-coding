@@ -1800,7 +1800,7 @@ for pre_ in '~/' /Users/alice/ /root/ "$hp_root/other/" "$hp_root-2/"; do
   assert "AZ: hook ở $pre_: validate-kit không được đòi timeout của nó → $out" [ "$rc" -eq 0 ]
 done
 # shellcheck disable=SC2016  # $CLAUDE_PROJECT_DIR là chữ của câu lệnh
-for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' "$hp_root/"; do
+for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' '$(git rev-parse --show-toplevel)/' "$hp_root/"; do
   hp_run "$pre_"
   want="10 Bash|PowerShell bash \"$pre_.claude/hooks/$g\""
   assert "AZ: hook ở '$pre_' là của dự án: một đăng ký, timeout nâng lên 10 → $got" [ "$got" = "$want" ]
@@ -1810,6 +1810,16 @@ for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' "$hp_root/"
   out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
   case "$out" in *"timeout của $g là 5 giây"*) ok ;; *) bad "AZ: hook ở '$pre_' timeout 5: validate-kit phải báo → $out" ;; esac
 done
+
+# Lệnh viết bằng \ (PowerShell): installer coi là đã đăng ký, validate-kit cũng phải thấy.
+# shellcheck disable=SC2016
+printf '{"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "& \\"$env:CLAUDE_PROJECT_DIR\\\\.claude\\\\hooks\\\\%s\\"", "timeout": 10}]}]}}\n' "$g" > "$hp/.claude/settings.json"
+run_install "$hp"
+assert "AZ: hook viết bằng \\ chỉ có một đăng ký → $(hook_dump "$hp/.claude/settings.json" PreToolUse)" \
+  [ "$(hook_dump "$hp/.claude/settings.json" PreToolUse | wc -l | tr -d ' ')" = 1 ]
+out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
+rc=$?
+assert "AZ: hook viết bằng \\: validate-kit phải xanh → $out" [ "$rc" -eq 0 ]
 
 # BA. check.sh không được xanh khi check không chạy. Script của kit mất bit chạy (chmod, giải nén zip) vẫn phải chạy; dự án
 #     tự nhận diện (không có scripts/check.local.sh) mà thiếu công cụ hay package.json hỏng thì đỏ. PATH chỉ có các lệnh
@@ -1986,7 +1996,7 @@ case "$rc:$out" in
 esac
 vs_edit 'd["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 5'
 vs_red "guard có timeout 5 giây" "timeout của guard-irreversible.sh là 5 giây"
-for spec in "Read(./.env)|.env" "Read(./.env.*)|.env.local" "Read(./**/*.pem)|*.pem" "Read(./**/*.key)|*.key" \
+for spec in "Read(**/.env)|.env" "Read(**/.env.*)|.env.local" "Read(**/*.pem)|*.pem" "Read(**/*.key)|*.key" \
   "Read(./secrets/**)|secrets/"; do
   vs_edit "d['permissions']['deny'].remove('${spec%%|*}')"
   vs_red "thiếu luật deny ${spec%%|*}" "chưa chặn đọc ${spec#*|}"
