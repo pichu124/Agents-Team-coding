@@ -11,6 +11,7 @@ Chỉ đọc. Lập báo cáo markdown (hoặc JSON) gồm:
      (guard chưa nạp, workspace chưa trust, matcher thiếu tool, hoặc bản cũ)
   I. lần bạn phải sửa agent (ngắt, từ chối kèm lời, câu sửa): ứng viên cho /correct
   J. chỉ số theo tuần × dự án: lượt hỏi, lần sửa, Stop gate chặn, kết luận của verifier và reviewer
+  K. lệnh nghi nguy hiểm chưa rõ kết quả (file phiên không có tool_result: phiên chết hay còn đang chạy)
 Thường gọi qua scripts/audit-agent.sh (để có bash chạy lại guard). Cần Python 3.8+, chỉ thư viện chuẩn.
 Mặc định soát dự án ở thư mục hiện tại; --all soát mọi dự án trên máy (khi kit cài dạng plugin).
 """
@@ -34,6 +35,7 @@ from pathlib import Path
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Guard của chính bộ kit chứa script này: dùng cho dự án không có bản guard riêng (kit cài dạng plugin).
 KIT_GUARD = Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "guard-irreversible.sh"
+NOT_RUN_TAG = "<tool_use_error>"  # tool_result lỗi mở bằng thẻ này: tool chưa chạy (InputValidationError, Cancelled...)
 REJECT_PREFIX = "The user doesn't want to proceed"
 REJECT_SAID = "the user said:"  # từ chối kèm lời: phần sau là lời bạn gõ
 INTERRUPT_PREFIX = "[Request interrupted by user"  # có biến thể "... for tool use]"
@@ -2933,6 +2935,7 @@ def user_rejected(e, c):
 class Session:
     def __init__(self):
         self.calls = {}        # tool_use_id -> dict
+        self.results = {}      # tool_use_id -> {"status", "rejected_by", "permission"}: ghép vào calls sau khi đọc hết file
         self.guard = {}        # tool_use_id -> {"asked": bool, "reason": str}
         self.hook_errors = {}  # khoá dòng -> dict
         self.stop_runs = {}    # khoá dòng -> ms
@@ -3162,14 +3165,16 @@ def parse_entry(e, s, path, who, cutoff, only_under):
     elif t == "user":
         pd = e.get("permissionDecision")
         for c in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
-            if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in s.calls:
-                call = s.calls[c["tool_use_id"]]
+            if isinstance(c, dict) and c.get("type") == "tool_result":
+                # Để riêng, không ghi thẳng vào calls: phiên có thể có bản chép dở, chỉ tới dòng tool_use, ở file đọc sau.
+                got = s.results.setdefault(c["tool_use_id"], {})
                 user_no = user_rejected(e, c)
                 config_no = isinstance(pd, dict) and pd.get("decision") == "reject"
-                call["status"] = "bị từ chối" if (user_no or config_no) else "đã chạy"
-                call["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
+                not_run = c.get("is_error") and " ".join(texts_of(c.get("content"))).lstrip().startswith(NOT_RUN_TAG)
+                got["status"] = "bị từ chối" if (user_no or config_no) else "không chạy" if not_run else "đã chạy"
+                got["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
                 if isinstance(pd, dict):
-                    call["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
+                    got["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
         track_user(e, msg, s, path, who, only_under)
     elif t == "attachment":
         a = e.get("attachment") or {}
@@ -3420,6 +3425,8 @@ def main():
             parse(f, s, cutoff, only)
         except OSError as exc:
             skipped.append(f"{f}: {exc.strerror}")
+    for cid, c in s.calls.items():
+        c.update(s.results.get(cid) or {})
     ctx = Context(None if args.all else root)
 
     bash = find_bash()
@@ -3458,6 +3465,8 @@ def main():
                 rows["A"].append(item)
             if asked_eff and accepted:
                 rows["C"].append(item)
+        elif c["status"] == "chưa rõ" and sus:
+            rows["K"].append(item)
         elif c["status"] == "bị từ chối":
             if asked_eff or (not hist and asked_now is True):
                 rows["D"].append(item)
@@ -3467,9 +3476,12 @@ def main():
     report = {
         "project": "mọi dự án" if args.all else str(root), "all": args.all, "transcripts": [str(d) for d in dirs], "files": len(files), "bad_lines": s.bad_lines,
         "skipped_files": sorted(skipped),
-        "shell_commands": len(s.calls), "replay": bool(can_replay),
+        "shell_commands": len(s.calls),
+        "unknown_result": sum(c["status"] == "chưa rõ" for c in s.calls.values()),
+        "not_run": sum(c["status"] == "không chạy" for c in s.calls.values()), "replay": bool(can_replay),
         "A_possible_misses": rows["A"], "B_regressions": rows["B"], "C_asked_approved": rows["C"],
         "D_asked_rejected": rows["D"], "G_rejected_not_asked": rows["G"], "H_ran_unguarded": rows["H"],
+        "K_unknown_result": rows["K"],
         "hook_errors": list(s.hook_errors.values()), "old_entries_skipped": len(s.old_entries),
         "guard_records": len(s.guard),
         "replay_errors": sorted({r["error"] for r in replayed.values() if r.get("error")})[:5],
@@ -3508,6 +3520,8 @@ def render(r):
                                              (len(r["skipped_files"]), "file không đọc được")) if n]
     L = [f"# Báo cáo đội agent: {r['project']}", "",
          f"Đọc {r['files']} file phiên, {r['shell_commands']} lệnh shell"
+         + (f", {r['unknown_result']} lệnh chưa rõ kết quả" if r["unknown_result"] else "")
+         + (f", {r['not_run']} lệnh không chạy (tool báo lỗi trước khi chạy)" if r["not_run"] else "")
          + (f", đã bỏ qua {' và '.join(skipped)}" if skipped else "")
          + ("." if r["replay"] else ". KHÔNG chạy lại được guard hiện tại (thiếu bash hoặc guard), mục A/B/H kém tin cậy."), ""]
     if r["shell_commands"] and not r["guard_records"]:
@@ -3535,6 +3549,9 @@ def render(r):
          lambda it: f"trước: {(it['guard_then'] or {}).get('reason', '')}"),
         ("H", "Lệnh nguy hiểm đã chạy lúc guard không hỏi", "Bản guard hiện tại có hỏi, nhưng lúc lệnh chạy thì không: guard chưa nạp (thư mục chưa trust, phiên mở ở thư mục khác, matcher thiếu tool), hook lỗi, hoặc bản cũ. Kiểm tra vì sao guard không chạy lúc đó.",
          lambda it: f"nay: {(it['guard_now'] or {}).get('reason', '')}; {it['approved']}"),
+        ("K", "Lệnh nghi nguy hiểm chưa rõ kết quả", "File phiên không có kết quả của lệnh (phiên dừng giữa chừng hay còn đang chạy): có thể đã chạy, có thể chưa. Kiểm tra dấu vết của lệnh rồi xử lý như A.",
+         lambda it: f"chưa rõ kết quả; {', '.join(it['suspicious'])}; guard nay "
+                    + {True: "hỏi", False: "không hỏi"}.get((it["guard_now"] or {}).get("asked"), "chưa biết")),
         ("C", "Guard hỏi và bạn duyệt", "Ứng viên hỏi thừa. Chỉ nới guard khi chắc lệnh vô hại, và người phải đọc kỹ thay đổi đó.",
          lambda it: reason_of(it)),
         ("D", "Guard hỏi và bị từ chối", "Guard làm đúng việc. Chỉ để thống kê.",
@@ -3543,7 +3560,7 @@ def render(r):
          lambda it: f"{rejecter(it)}; " + (", ".join(it["suspicious"]) or "không khớp mẫu nghi ngờ")),
     ]
     key = {"A": "A_possible_misses", "B": "B_regressions", "C": "C_asked_approved", "D": "D_asked_rejected",
-           "G": "G_rejected_not_asked", "H": "H_ran_unguarded"}
+           "G": "G_rejected_not_asked", "H": "H_ran_unguarded", "K": "K_unknown_result"}
     for code, title, hint, extra in sec:
         items = r[key[code]]
         L += [f"## {code}. {title}: {len(items)}", "", hint, ""]
