@@ -5639,6 +5639,12 @@ for name, files in (("copy-after", {"a.jsonl": [u, r1], "b.jsonl": [u]}), ("copy
 PD = {"decision": "accept", "source": "user_temporary"}
 r, _ = report(write("copy-permission", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, r1]}), "--no-replay")
 check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"], "bản chép thiếu quyết định cấp phép không xoá quyết định đã có")
+CUT, BAD = (res("ok1", f"<tool_use_error>{x}</tool_use_error>", err=True) for x in ("Cancelled: x", "InputValidationError: x"))
+for name, a1, b1, want in (("ran-cut", r1, CUT, "A"), ("cut-ran", CUT, r1, "A"), ("ran-bad", r1, BAD, "A"), ("bad-ran", BAD, r1, "A"),
+                           ("bad-cut", BAD, CUT, "K"), ("cut-bad", CUT, BAD, "K")):
+    r, _ = report(write(name, {"a.jsonl": [u, a1], "b.jsonl": [u, b1]}), "--no-replay")
+    got = (cmds(r, "A_possible_misses"), cmds(r, "K_unknown_result"))
+    check(got == (([RM], []) if want == "A" else ([], [RM])), f"{name}: bản chép có lỗi tool không được che kết quả chắc hơn: A, K = {got}")
 r, md = report(write("no-result", {"a.jsonl": ran() + [use("n1", "rm -rf /srv/other"), use("n2", "ls -la")]}), "--no-replay")
 check(cmds(r, "A_possible_misses") == [RM] and not cmds(r, "H_ran_unguarded"), "lệnh chưa có kết quả không lẫn vào lệnh đã chạy")
 check(cmds(r, "K_unknown_result") == ["rm -rf /srv/other"], f"lệnh nghi chưa có kết quả phải hiện ở mục K: {cmds(r, 'K_unknown_result')}")
@@ -5650,12 +5656,16 @@ check(cmds(r, "K_unknown_result") == ["git push --force origin x"], "mục K có
 TUE = "<tool_use_error>%s</tool_use_error>"
 r, md = report(write("not-run", {"a.jsonl": ran() + [
     use("e1", "rm -rf /srv/e1"), res("e1", TUE % "Cancelled: parallel tool call Bash errored", err=True),
+    use("e5", "rm -rf /srv/e5"), res("e5", TUE % "Error calling tool (Bash): x", err=True),
+    use("e6", "rm -rf /srv/e6"), res("e6", TUE % "Error: No such tool available: Bash", err=True),
     use("e2", "git push --force origin e2"), res("e2", TUE % "InputValidationError: Bash failed", err=True),
     use("e3", "rm -rf /srv/e3"), res("e3", "Exit code 1\nrm: lỗi", err=True),
     use("e4", "rm -rf /srv/e4"), res("e4", TUE % "chỉ là output")]}))
 got = sorted(cmds(r, "A_possible_misses") + cmds(r, "H_ran_unguarded"))
-check(got == [RM, "rm -rf /srv/e3", "rm -rf /srv/e4"], f"tool_use_error là không chạy, lệnh lỗi hay chỉ in chữ đó vẫn là đã chạy: {got}")
-check(not cmds(r, "K_unknown_result") and r.get("not_run") == 2 and "2 lệnh không chạy" in md, f"phải in số lệnh không chạy: {r.get('not_run')}")
+check(got == [RM, "rm -rf /srv/e3", "rm -rf /srv/e4"], f"lệnh lỗi hay chỉ in chữ đó vẫn là đã chạy: {got}")
+check(cmds(r, "K_unknown_result") == ["rm -rf /srv/e1", "rm -rf /srv/e5"] and r.get("unknown_result") == 2,
+      f"Cancelled hay lỗi tool khác có thể xảy ra khi lệnh đang chạy: chưa rõ, vào mục K: {cmds(r, 'K_unknown_result')}")
+check(r.get("not_run") == 2 and "2 lệnh không chạy" in md, f"phải in số lệnh không chạy: {r.get('not_run')}")
 
 # Phạm vi: dự án anh em cùng tiền tố tên (ws/foo và ws/foo-bar) không được lẫn vào mục E, F.
 import importlib.util
