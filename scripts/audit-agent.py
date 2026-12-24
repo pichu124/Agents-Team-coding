@@ -40,6 +40,11 @@ REJECT_PREFIX = "The user doesn't want to proceed"
 REJECT_SAID = "the user said:"  # từ chối kèm lời: phần sau là lời bạn gõ
 INTERRUPT_PREFIX = "[Request interrupted by user"  # có biến thể "... for tool use]"
 COMMAND_TAG = re.compile(r"<command-(message|name)>")  # slash command: chữ dò lấy từ <command-args>
+COMMAND_NAME = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+# Lệnh có sẵn của Claude Code chỉ đổi giao diện hay cấu hình: không gửi gì cho agent nên không phải lượt hỏi (mục J).
+LOCAL_COMMANDS = {"add-dir", "agents", "clear", "compact", "config", "context", "cost", "doctor", "effort", "exit", "export", "fast", "help",
+                  "hooks", "ide", "login", "logout", "mcp", "memory", "model", "permissions", "plugin", "quit", "release-notes",
+                  "rename", "resume", "rewind", "status", "statusline", "theme", "usage", "vim"}
 # Ngữ cảnh máy chèn TRƯỚC lời bạn trong cùng tin (file đang mở trong IDE, system-reminder): bỏ đi, giữ phần sau.
 CONTEXT_PREFIX = re.compile(r"^(?:\s*<(ide_[\w-]+|system-reminder)>.*?</\1>)*\s*", re.DOTALL)
 # Tin mở bằng các thẻ này là máy ghi (lệnh ! và output, lệnh /local, báo task xong); mở bằng < khác là bạn dán vào.
@@ -3205,13 +3210,18 @@ def track_user(e, msg, s, path, who, only_under):
         return
     if text.startswith(MACHINE_TAGS):
         return
+    local = False
     if COMMAND_TAG.match(text):
+        m = COMMAND_NAME.search(text)
+        local = bool(m) and m.group(1) in LOCAL_COMMANDS
         m = re.search(r"<command-args>(.*?)</command-args>", text, re.DOTALL)
         text = m.group(1) if m else ""
     if who != "phiên chính":
         return  # tin "user" trong file subagent là lead gửi, không phải bạn gõ
     one = " ".join(text.split())
     st["after_reject"] = False  # lượt hỏi mới khép lần từ chối trước: Esc sau đó là ngắt thật
+    if local:
+        return
     add_event(s, e, path, "prompt", text=clip(one))  # chữ để khử trùng dòng không có uuid
     if st["assistant"] and CORRECTION_RE.search(one):
         add_event(s, e, path, "correction", text=clip(one))
@@ -3646,14 +3656,14 @@ def render(r):
               + "; ".join(f"`{x[:200]}`" for x in r["replay_errors"]), ""]
 
     def cmd_lines(items, extra):
-        seen = set()
+        key_of = lambda it: (it["tool"], it["command"], it["cwd"] if r.get("all") else "")
+        times = collections.Counter(map(key_of, items))
         for it in items:
-            k = (it["tool"], it["command"], it["cwd"] if r.get("all") else "")
-            if k in seen:
+            n = times.pop(key_of(it), 0)  # một dòng cho mỗi lệnh, ở lần gặp đầu
+            if not n:
                 continue
-            seen.add(k)
             where = f" @ {it['cwd']}" if r.get("all") else ""
-            L.append(f"- `{short(it['command'])}`{where}  ({it['tool']}, {it['who']}, {extra(it)})")
+            L.append(f"- `{short(it['command'])}`{where}{f' ×{n}' if n > 1 else ''}  ({it['tool']}, {it['who']}, {extra(it)})")
 
     sec = [
         ("A", "Có thể guard bỏ sót", "Lệnh nghi nguy hiểm đã chạy mà guard hiện tại không hỏi. Xem từng dòng: nếu là thật thì thêm ca test 'phải hỏi' rồi sửa guard.",
@@ -3681,7 +3691,8 @@ def render(r):
         L.append("")
     sg = r["stop_gate"]
     L += ["## E. Stop gate", "",
-          f"- Số lần chạy: {sg['runs']}" + (f", trung vị {sg['median_s']}s, lâu nhất {sg['max_s']}s" if sg["runs"] else ""),
+          f"- Số lần chạy: {sg['runs']}" + (f", trung vị {sg['median_s']}s, lâu nhất {sg['max_s']}s (kể cả lần thoát sớm vì không có thay đổi: "
+             "file phiên không phân biệt được với lần check xanh, nên trung vị có thể thấp hơn thời gian check thật)" if sg["runs"] else ""),
           f"- Số lần chặn vì check đỏ: {len(sg['blocks'])}" + (f" ({', '.join(sg['blocks'][:10])})" if sg["blocks"] else ""),
           f"- Số lần nhả sau khi chặn tối đa (agent dừng khi check còn đỏ): {sg['released_after_max']}", ""]
     errs = r["hook_errors"]
