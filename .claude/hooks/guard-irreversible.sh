@@ -131,15 +131,18 @@ QW='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"'\\]|\\.)'
 OA='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'][^[:space:]]*|([^-[:space:]"'"'"'\\]|\\.)([^[:space:]\\]|\\.)*\\?)'
 OQ='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'\\]|\\.)'"$QW"'*\\?'
 O='([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:space:]]+('"$OA|$OQ"'))?)*'
-# Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`). Sau đó có thể có tiền tố (BP): phép gán (`CI=1 npm run
-# deploy`), từ khoá hay lệnh chạy lệnh khác kèm option, giá trị option, số (`sudo -u root rm`, `timeout -k 5 1m rm`,
-# `! rm`, `command rm`), rồi đường dẫn tới lệnh (`/bin/rm`).
+# Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`). B dùng cho các luật quét cả lệnh nên phải rẻ: grep của BSD tốn
+# thời gian theo độ dài dòng nhân số trạng thái của mẫu, và một lần grep quá timeout của hook thì Claude Code cho lệnh chạy.
+B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*((sudo|doas|wsl)[[:space:]]+)?'
+# BX: B có thêm tiền tố (BP): phép gán (`CI=1 npm run deploy`), từ khoá hay lệnh chạy lệnh khác kèm option, giá trị option, số
+# (`sudo -u root rm`, `timeout -k 5 1m rm`, `! rm`, `command rm`), rồi đường dẫn tới lệnh (`/bin/rm`). Mẫu này đắt: chỉ so trên
+# các đoạn đã lọc theo từ khoá (seg), không so trên cả lệnh.
 BA='[A-Za-z_][A-Za-z0-9_]*=([^[:space:];&|"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"')*'
 BP='(then|do|else|elif|if|while|until|time|xargs|exec|eval|nohup|env|command|builtin|sudo|doas|wsl|nice|ionice|setsid|stdbuf|timeout|!)'
 B0='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'
 B1='(('"$BA|$BP"'([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][0-9.]*[smhd]?))*)[[:space:]]+)*([^[:space:];&|"'"'"']*/)?'
-B="$B0$B1"
-# BN: như B, nhưng dấu nháy mở chỉ là đầu lệnh khi nó mở chuỗi lệnh của một lệnh khác (`bash -c "…"`, `ssh host "…"`,
+BX="$B0$B1"
+# BN: như BX, nhưng dấu nháy mở chỉ là đầu lệnh khi nó mở chuỗi lệnh của một lệnh khác (`bash -c "…"`, `ssh host "…"`,
 # `cmd /c "…"`). Cho các tên công cụ hay gặp trong chữ thường: `git commit -m "make the deploy…"`, `cat "scripts/deploy.sh"`.
 # BQ: dấu nháy mở của một chuỗi lệnh.
 BQ='[[:space:]](-[a-z]*c[a-z]*|/[ck]|--run)([[:space:]]+-[^[:space:]]*)*[[:space:]]+["'"'"']|(^|[;&|(`[:space:]])(ssh|su|eval|concurrently)[[:space:]][^;&|]*["'"'"']'
@@ -154,12 +157,29 @@ MAIN_BR="((refs/)?heads/)?$MAIN"
 # thứ tự trên dòng đó (cmd gồm nhiều dạng của lệnh, 24 lần quét cả cmd từng mất vài giây với lệnh dài). LC_ALL=C: mọi mẫu là
 # ASCII, và grep -Ei ở locale UTF-8 chậm bậc hai trên dòng nối rất dài (luật refspec `:` trên 253 KB mất 10 giây).
 rule_e=()
+seg_e=()
 rule_re=()
 rule_why=()
 rule() {
   rule_e+=(-e "$1")
   rule_re+=("$1")
   rule_why+=("$2")
+}
+# srule: luật chỉ so trên các đoạn của seg.
+srule() {
+  seg_e+=(-e "$1")
+  rule_re+=("$1")
+  rule_why+=("$2")
+}
+# seg <chuỗi> <từ khoá>: SG là các đoạn (tách ở xuống dòng và `;`, `&`, `|`) có từ khoá. Các luật so trên SG không vượt qua dấu
+# nối lệnh, nên tách trước không làm mất chỗ khớp.
+# Đoạn có từ khoá mà cộng lại quá SEG_MAX thì hỏi: grep của BSD không kịp so mẫu đắt trên nó.
+SEG_MAX=32768
+seg() {
+  budget
+  SG="$(printf '%s\n' "$1" | LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2")"
+  [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+  [ "${#SG}" -le "$SEG_MAX" ] || ask_exit "lệnh quá dài để kiểm kịp"
 }
 
 # shellcheck disable=SC2016  # $HOME ở đây là ký tự cần khớp, không phải biến
@@ -886,13 +906,12 @@ esac
 # Chỉ lấy dòng khớp đầu tiên (-m 1): xét thứ tự luật trên mọi dòng khớp từng chậm gấp đôi main khi mọi dòng chỉ khớp luật
 # cuối. Lý do có thể khác bản cũ ở lệnh nhiều dòng, nhưng vẫn hỏi; không luật nào khớp riêng dòng đó thì vẫn hỏi.
 budget
-# Các công cụ deploy, publish, cơ sở dữ liệu, API khác. Chỉ thêm luật khi lệnh có một chữ khoá của chúng: lệnh thường và lệnh
-# dài khỏi so thêm mẫu (grep của BSD chậm theo số mẫu).
+# Các công cụ deploy, publish, cơ sở dữ liệu, API khác. Chỉ thêm luật khi lệnh có một chữ khoá của chúng.
 shopt -s nocasematch
 case "$cmd" in
   *deploy* | *publish* | *release* | *promote* | *rollback* | *destroy* | *remove* | *delete* | *pulumi* | *tofu* | *terragrunt* | \
-    *railway* | *vercel* | *netlify* | *push* | *docker* | *podman* | *merge* | *' api '* | *prisma* | *artisan* | *manage.py* | *supabase* | \
-    *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *flush* | *gcloud* | *turbo*) more=1 ;;
+    *railway* | *vercel* | *netlify* | *docker* | *podman* | *nerdctl* | *gem* | *merge* | *' api '* | *prisma* | *artisan* | \
+    *manage.py* | *supabase* | *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *gcloud* | *turbo* | *dropdb*) more=1 ;;
   *) more="" ;;
 esac
 shopt -u nocasematch
@@ -906,42 +925,79 @@ if [ -n "$more" ]; then
   API="gh${O}${S}+api${S}[^;&|]*"
   # Chạy script deploy: đường dẫn ở đầu lệnh (`./deploy.sh`, `bin/deploy`) hay sau trình thông dịch (trừ `bash -n`). Tên có thêm
   # dấu chấm (`deploy.test.ts`) thì không.
-  rule "${BN}((ba|z|da)?sh|source|\.|python[0-9.]*|node|ruby|pwsh|bun|(npx${S}+)?(tsx|ts-node))(${S}+-[^n[:space:]][^[:space:]]*)*${S}+[\"']?([^[:space:];&|\"']*/)?deploy[^./[:space:];&|\"']*(\.(sh|bash|py|js|cjs|mjs|ts|ps1|rb))?${E}" "chạy script deploy"
-  rule "${BN}(wrangler|firebase(-tools)?|supabase|convex|amplify|eb|kamal|sst|cdk|serverless|sls|sam|copilot)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
-  rule "${BN}${RN}(wrangler|firebase(-tools)?|supabase|convex|amplify|sst|cdk|serverless|sls)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
-  rule "${BN}gcloud${S}([^;&|]*${S})?((run|app|functions|scheduler)${S}+(jobs${S}+)?deploy|delete)${E}" "deploy hoặc xoá tài nguyên trên gcloud"
-  rule "${BN}${RN}(pulumi${O}${S}+(up|update|destroy)|(tofu|terragrunt)${O}${S}+([^;&|]*${S})?(apply|destroy))${E}" "thay đổi hạ tầng"
-  rule "${BN}${RN}(railway${O}${S}+(up|redeploy|down)|netlify${AT}${S}([^;&|]*${S})?deploy${S}([^;&|]*${S})?-[a-z]*p[a-z]*|vercel${AT}${S}([^;&|]*${S})?(promote|rollback|remove|rm|--target[=[:space:]]+production))${E}" "deploy"
-  rule "${BN}(npm|pnpm|yarn|bun)${O}${S}+(workspace${S}+[^[:space:]]+${S}+)?(run(-script)?${O}${S}+)?(deploy|release|publish)${W1}${E}|${BN}${RN}(turbo|nx)${O}${S}+(run${O}${S}+)?([^[:space:]]*:)?deploy${W1}${E}" "script deploy hoặc publish của dự án"
-  rule "${BN}(make|gmake|just|task|rake)${S}+([^;&|]*${S})?(deploy|publish)${W1}${E}" "deploy"
-  rule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish(ToMavenCentral|ToSonatype|Plugins|AllPublications[a-z]*)?)${E}" "publish package"
-  rule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
-  rule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
-  rule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
-  rule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
-  rule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?(\?|${E})|/(auto_)?merges?([?\"']|${S})[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
-  rule "${API}(${M}patch[^;&|]*/git/refs|/git/refs[^;&|]*${M}patch|${M}put[^;&|]*/contents/|/contents/[^;&|]*${M}put)" "ghi thẳng vào nhánh qua gh api"
-  rule "prisma${AT}${O}${S}+db${S}+push[^;&|]*--(force-reset|accept-data-loss)|artisan${S}+(migrate:(fresh|reset|refresh)|db:wipe)|manage\.py${S}+(flush|reset_db)${E}|supabase${AT}${O}${S}+db${S}+reset|db:migrate:reset" "xoá hoặc reset database"
-  rule "redis-cli${S}[^;&|]*flush(all|db)${E}|flush(all|db)[^;&|]*\|[^;&|]*redis-cli|mongo(sh)?${S}[^|]*(dropDatabase|\.drop\(|deleteMany\([[:space:]]*\{[[:space:]]*\})" "xoá dữ liệu trong database"
-  rule "(docker|podman)${O}${S}+volume${S}+(rm|remove|prune)|((docker|podman)${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
-  rule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive|sync${S}[^;&|]*--delete)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
+  srule "${BN}((ba|z|da)?sh|source|\.|python[0-9.]*|node|ruby|pwsh|bun|(npx${S}+)?(tsx|ts-node))(${S}+-[^n[:space:]][^[:space:]]*)*${S}+[\"']?([^[:space:];&|\"']*/)?deploy[^./[:space:];&|\"']*(\.(sh|bash|py|js|cjs|mjs|ts|ps1|rb))?${E}" "chạy script deploy"
+  srule "${BN}(wrangler|firebase(-tools)?|supabase|convex|amplify|eb|kamal|sst|cdk|serverless|sls|sam|copilot)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
+  srule "${BN}${RN}(wrangler|firebase(-tools)?|supabase|convex|amplify|sst|cdk|serverless|sls)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
+  srule "${BN}gcloud${S}([^;&|]*${S})?((run|app|functions|scheduler)${S}+(jobs${S}+)?deploy|delete)${E}" "deploy hoặc xoá tài nguyên trên gcloud"
+  srule "${BN}${RN}(pulumi${O}${S}+(up|update|destroy)|(tofu|terragrunt)${O}${S}+([^;&|]*${S})?(apply|destroy))${E}" "thay đổi hạ tầng"
+  srule "${BN}${RN}(railway${O}${S}+(up|redeploy|down)|netlify${AT}${S}([^;&|]*${S})?deploy${S}([^;&|]*${S})?-[a-z]*p[a-z]*|vercel${AT}${S}([^;&|]*${S})?(promote|rollback|remove|rm|--target[=[:space:]]+production))${E}" "deploy"
+  srule "${BN}(npm|pnpm|yarn|bun)${O}${S}+(workspace${S}+[^[:space:]]+${S}+)?(run(-script)?${O}${S}+)?(deploy|release|publish)${W1}${E}|${BN}${RN}(turbo|nx)${O}${S}+(run${O}${S}+)?([^[:space:]]*:)?deploy${W1}${E}" "script deploy hoặc publish của dự án"
+  srule "${BN}(make|gmake|just|task|rake)${S}+([^;&|]*${S})?(deploy|publish)${W1}${E}" "deploy"
+  srule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish(ToMavenCentral|ToSonatype|Plugins|AllPublications[a-z]*)?)${E}" "publish package"
+  srule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
+  srule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
+  srule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
+  srule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
+  srule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?(\?|${E})|/(auto_)?merges?([?\"']|${S})[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
+  srule "${API}(${M}patch[^;&|]*/git/refs|/git/refs[^;&|]*${M}patch|${M}put[^;&|]*/contents/|/contents/[^;&|]*${M}put)" "ghi thẳng vào nhánh qua gh api"
+  srule "prisma${AT}${O}${S}+db${S}+push[^;&|]*--(force-reset|accept-data-loss)|artisan${S}+(migrate:(fresh|reset|refresh)|db:wipe)|manage\.py${S}+(flush|reset_db)${E}|supabase${AT}${O}${S}+db${S}+reset|db:migrate:reset" "xoá hoặc reset database"
+  srule "redis-cli${S}[^;&|]*flush(all|db)${E}" "xoá dữ liệu trong database"
+  srule "${BX}(dropdb${S}|make${S}+deploy${E})" "xoá database hoặc deploy"
+  srule "(docker|podman)${O}${S}+volume${S}+(rm|remove|prune)|((docker|podman)${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
+  srule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive|sync${S}[^;&|]*--delete)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
 fi
 hits="$(LC_ALL=C text_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
 # Mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp), không phải "không khớp".
 [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
-# Đích rộng của rm -r (RMT2) và find xoá cả cây, trên cmd0. find có bộ lọc tên (`-name '*.pyc' -delete`) thì cho qua.
+if [ -z "$hits" ] && [ -n "$more" ]; then
+  seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
+  if [ -n "$SG" ]; then
+    budget
+    hits="$(LC_ALL=C text_grep "$SG" -Ei -m 1 "${seg_e[@]}")"
+    [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+  fi
+  # Hai dạng đi qua pipe hay nhiều câu lệnh trong một chuỗi: so trên cả lệnh, mẫu ngắn.
+  if [ -z "$hits" ]; then
+    case "$cmd" in
+      *redis-cli* | *mongo*)
+        if LC_ALL=C text_grep "$cmd" -Eiq -- "flush(all|db)[^;&|]*\|[^;&|]*redis-cli|mongo(sh)?${S}[^|]*(dropDatabase|\.drop\(|deleteMany\([[:space:]]*\{[[:space:]]*\})"; then
+          hits=1
+          reason="xoá dữ liệu trong database"
+        fi
+        ;;
+    esac
+  fi
+fi
+# rm -r và Remove-Item sau tiền tố (`sudo -E`, `timeout 60`, `/bin/`) trên cmd; đích rộng thêm (RMT2) và find xoá cả cây trên cmd0
+# (find có bộ lọc tên, `-name '*.pyc' -delete`, thì cho qua).
 if [ -z "$hits" ]; then
-  case "$cmd0" in
-    *[rR][mM]* | *find*)
-      if LC_ALL=C text_grep "$cmd0" -Eiq -- "${B}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT2}${E}"; then
+  RMK='(rm|ri|del|erase|rd|rmdir|remove-item)[[:space:]].*(-[a-z]*r|/s)'
+  shopt -s nocasematch
+  case "$cmd" in
+    *rm* | *ri\ * | *del* | *erase* | *rd* | *remove-item*)
+      seg "$cmd" "$RMK"
+      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -e "${BX}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" \
+        -e "${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
         hits=1
         reason="rm -r trên thư mục rộng"
-      elif LC_ALL=C text_grep "$cmd0" -Eiq -- "${B}find(${S}+-[HLP])*(${S}+(${RMT}|${RMT2}))*(${S}+(-depth|-xdev|-mount|-(type|mindepth|maxdepth)${S}+[^[:space:]]+))*${S}+(-delete${E}|-exec(dir)?${S}+([^[:space:]]*/)?rm${S}[^;&|]*-[a-z]*r)"; then
-        hits=1
-        reason="find xoá cả cây thư mục rộng"
       fi
       ;;
   esac
+  case "$cmd0" in
+    *rm* | *find*)
+      [ -n "$hits" ] || seg "$cmd0" 'rm[[:space:]].*(-[a-z]*r|--recursive)|find.*[[:space:]]-(delete|exec)'
+      if [ -z "$hits" ] && [ -n "$SG" ]; then
+        if LC_ALL=C text_grep "$SG" -Eiq -- "${BX}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT2}${E}"; then
+          hits=1
+          reason="rm -r trên thư mục rộng"
+        elif LC_ALL=C text_grep "$SG" -Eiq -- "${BX}find(${S}+-[HLP])*(${S}+(${RMT}|${RMT2}))*(${S}+(-depth|-xdev|-mount|-(type|mindepth|maxdepth)${S}+[^[:space:]]+))*${S}+(-delete${E}|-exec(dir)?${S}+([^[:space:]]*/)?rm${S}[^;&|]*-[a-z]*r)"; then
+          hits=1
+          reason="find xoá cả cây thư mục rộng"
+        fi
+      fi
+      ;;
+  esac
+  shopt -u nocasematch
 fi
 # Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`). So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của
 # `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
@@ -952,7 +1008,8 @@ if [ -z "$hits" ]; then
       dx1='?'
       lt='<'
       case "$raw" in *"$lt$lt"*) dx1="" ;; esac
-      if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
+      seg "${joined:-$raw}" '/deploy'
+      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
         hits=1
         reason="chạy script deploy"
       fi
@@ -979,7 +1036,8 @@ if [ -z "$hits" ]; then
   case "$cmd" in
     *sql* | *mariadb* | *duckdb* | *clickhouse*)
       if LC_ALL=C text_grep "$cmd" -Eiq -- "$SQD" &&
-        LC_ALL=C text_grep "$cmd" -Eiq -- "${B}${SQC}([[:space:]]|\$)|(docker|podman|kubectl)${S}[^;&|]*(exec|run)${S}[^;&|]*${SQC}([[:space:]]|\$)"; then
+        seg "$cmd" "$SQC" &&
+        LC_ALL=C text_grep "$SG" -Eiq -- "${BX}${SQC}([[:space:]]|\$)|(docker|podman|kubectl)${S}[^;&|]*(exec|run)${S}[^;&|]*${SQC}([[:space:]]|\$)"; then
         hits="$SQD"
         reason="lệnh SQL xoá dữ liệu"
       fi

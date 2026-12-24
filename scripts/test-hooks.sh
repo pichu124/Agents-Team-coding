@@ -2064,7 +2064,7 @@ command rm -rf ~
 nice -n 10 rm -rf ~
 ! rm -rf ~
 if ! rm -rf ~; then echo x; fi
-/bin/rm -rf ~
+true; /bin/rm -rf ~
 sudo /usr/bin/rm -rf /
 rm -rf ../..
 rm -rf ../../*
