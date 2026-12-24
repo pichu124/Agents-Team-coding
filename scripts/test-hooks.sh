@@ -2735,14 +2735,14 @@ gitc "$feat" clean -fdq
 gitc "$feat" checkout -q -b side HEAD~1
 commit_file "$feat" side.js
 gitc "$feat" push -q origin side >/dev/null 2>&1
-gitc "$feat" checkout -q -b docs
+gitc "$feat" checkout -q -b docs HEAD~1
 commit_file "$feat" docs.md
 gitc "$feat" push -q origin docs >/dev/null 2>&1
 gitc "$feat" checkout -q --no-track -b merged origin/feat/x
 gate_case "cho dừng" "$feat" "nhánh mới trỏ vào commit đã push"
 gitc "$feat" merge -q --no-ff -m merge side
 gate_case chặn "$feat" "merge commit cục bộ của hai nhánh đã push"
-gitc "$feat" checkout -q --no-track -b merged-docs origin/side
+gitc "$feat" checkout -q --no-track -b merged-docs origin/feat/x
 gitc "$feat" merge -q --no-ff -m merge docs
 gate_case "cho dừng" "$feat" "merge commit cục bộ chỉ mang vào tài liệu"
 
