@@ -1632,6 +1632,61 @@ cp "$ys/sub/.gitignore" "$tmp/ys-ignore"
 run_install "$ys/sub"
 assert "AY: cài lại không được đổi .gitignore" cmp -s "$tmp/ys-ignore" "$ys/sub/.gitignore"
 
+# AZ. Hook của kit đăng ký bằng câu lệnh viết khác (bash "$CLAUDE_PROJECT_DIR/.claude/hooks/…") vẫn là hook đó: không đăng ký
+#     lần hai (Stop gate chạy check hai lần mỗi lượt). Timeout thấp hơn bản kit thì nâng và báo (guard bị giết trước khi
+#     trả lời thì lệnh chạy mà không hỏi); cao hơn hay không đặt thì giữ. Hook ở thư mục nhà không phải của dự án.
+hook_dump() { # hook_dump <settings.json> <event>: mỗi hook một dòng "timeout matcher lệnh"
+  "$py" -c 'import json, sys
+for g in json.load(open(sys.argv[1], encoding="utf-8"))["hooks"].get(sys.argv[2], []):
+    for h in g["hooks"]:
+        print(h.get("timeout", "-"), g.get("matcher", "-"), h["command"])' "$1" "$2" | tr -d '\r'
+}
+hz="$tmp/other command form"
+new_repo "$hz"
+mkdir -p "$hz/.claude"
+cat > "$hz/.claude/settings.json" <<'EOF'
+{"hooks": {
+  "PreToolUse": [{"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-irreversible.sh\"", "timeout": 5}]}],
+  "PostToolUse": [{"matcher": "Edit|Write", "hooks": [
+    {"type": "command", "command": "bash ${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit-format.sh"},
+    {"type": "command", "command": "./tools/lint.sh", "timeout": 3}]}],
+  "Stop": [{"hooks": [
+    {"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.sh\"", "timeout": 900}]}]
+}}
+EOF
+run_install "$hz"
+rc=$?
+hz_s="$hz/.claude/settings.json"
+assert "AZ: install phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+got="$(hook_dump "$hz_s" PreToolUse)"
+want='10 Bash|PowerShell bash "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-irreversible.sh"'
+assert "AZ: guard phải có một đăng ký, matcher thêm PowerShell, timeout nâng lên 10 → $got" [ "$got" = "$want" ]
+got="$(hook_dump "$hz_s" PostToolUse)"
+want='- Edit|Write bash ${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit-format.sh
+3 Edit|Write ./tools/lint.sh'
+assert "AZ: format phải có một đăng ký, không tự thêm timeout; hook riêng giữ nguyên → $got" [ "$got" = "$want" ]
+got="$(hook_dump "$hz_s" Stop)"
+want='900 - bash "$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.sh"'
+assert "AZ: Stop gate phải có một đăng ký, giữ timeout cao hơn của dự án → $got" [ "$got" = "$want" ]
+assert "AZ: phải báo đã nâng timeout của guard → $(cat "$tmp/out")" \
+  grep -q '^✔ nâng timeout của guard-irreversible\.sh từ 5 lên 10 giây' "$tmp/out"
+assert "AZ: chỉ báo hook có timeout bị nâng → $(cat "$tmp/out")" [ "$(grep -c 'nâng timeout' "$tmp/out")" = 1 ]
+cp "$hz_s" "$tmp/hz-settings"
+run_install "$hz"
+assert "AZ: chạy lại không được đổi settings.json" cmp -s "$tmp/hz-settings" "$hz_s"
+if grep -q 'nâng timeout' "$tmp/out"; then bad "AZ: chạy lại thì không còn gì để nâng → $(cat "$tmp/out")"; else ok; fi
+hh="$tmp/home hook"
+new_repo "$hh"
+mkdir -p "$hh/.claude"
+echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "~/.claude/hooks/stop-gate.sh", "timeout": 5}]}]}}' \
+  > "$hh/.claude/settings.json"
+run_install "$hh"
+got="$(hook_dump "$hh/.claude/settings.json" Stop)"
+want='5 - ~/.claude/hooks/stop-gate.sh
+600 - "$CLAUDE_PROJECT_DIR"/.claude/hooks/stop-gate.sh'
+assert "AZ: hook trùng tên ở thư mục nhà phải giữ nguyên, hook của dự án vẫn được đăng ký → $got" [ "$got" = "$want" ]
+
 if [ "$fails" -gt 0 ]; then
   printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
