@@ -306,8 +306,8 @@ if [ -f "$settings" ] && [ -n "$py" ]; then
   merged="$work/settings.json"
   errf="$work/err"
   # Heredoc không đặt trong $(...): bash 3.2 (macOS) parse sai trường hợp đó.
-  if ! "$py" - "$kit/.claude/settings.json" "$settings" "$merged" 2>"$errf" <<'PYEOF'
-import json, sys
+  if ! "$py" - "$kit/.claude/settings.json" "$settings" "$merged" > "$work/raised" 2>"$errf" <<'PYEOF'
+import json, re, sys
 kit = json.load(open(sys.argv[1], encoding="utf-8"))
 # utf-8-sig: chấp nhận BOM mà Notepad trên Windows hay thêm vào đầu file.
 raw = open(sys.argv[2], "rb").read()
@@ -319,15 +319,27 @@ for key in ("allow", "deny"):
     for rule in kit["permissions"][key]:
         if rule not in rules:
             rules.append(rule)
+# So hook theo tên file, không theo cả câu lệnh: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/x.sh"` cũng là hook x.sh của kit.
+# Bản ở thư mục nhà (~/.claude/hooks/x.sh) là của người dùng, không tính là hook của dự án.
+def hook_name(cmd):
+    cmd = re.sub(r"[\"']", "", cmd or "").replace("\\", "/")
+    m = re.search(r"(?<!\S)(\S*)\.claude/hooks/([\w.-]+)", cmd)
+    return m.group(2) if m and not re.fullmatch(r"(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)/", m.group(1)) else None
 hooks = cur.setdefault("hooks", {})
 for event, groups in kit["hooks"].items():
     existing = hooks.setdefault(event, [])
     for group in groups:
-        kit_cmds = {h.get("command") for h in group["hooks"]}
-        same = [g for g in existing if any(h.get("command") in kit_cmds for h in g.get("hooks", []))]
+        want = {hook_name(h["command"]): h.get("timeout") for h in group["hooks"]}
+        same = [g for g in existing if any(hook_name(h.get("command")) in want for h in g.get("hooks", []))]
         if not same:
             existing.append(group)
             continue
+        # Timeout thấp hơn mức kit cần: nâng, và in "tên cũ mới" (chỉ ASCII) để installer báo. Không đặt thì giữ mặc định.
+        for h in (h for g in same for h in g["hooks"]):
+            name, old = hook_name(h.get("command")), h.get("timeout")
+            if isinstance(old, (int, float)) and old < (want.get(name) or 0):
+                h["timeout"] = want[name]
+                print(name, old, want[name])
         # Đã có hook của kit (bản cũ): thêm vào matcher những tool kit mới cần (vd PowerShell), giữ phần riêng.
         if "matcher" in group:
             for g in same:
@@ -393,6 +405,9 @@ fi
 
 if [ -n "$settings_msg" ]; then
   echo "$settings_msg"
+  [ -f "$work/raised" ] && tr -d '\r' < "$work/raised" | while read -r name old new; do
+    echo "✔ nâng timeout của $name từ $old lên $new giây: thấp hơn thì hook có thể bị giết trước khi trả lời"
+  done
 else
   echo "⚠ không có Python: hãy gộp tay phần permissions + hooks từ $kit/.claude/settings.json" >&2
 fi
