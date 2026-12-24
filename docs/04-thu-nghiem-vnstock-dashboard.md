@@ -94,7 +94,7 @@ Trong worktree, `data_warehouse` là đường dẫn tương đối nên trỏ v
 # tìm $bash bằng đúng đoạn lệnh ở mục "Worktree từ C:\vnstock" phía trên
 $env:KIT_SELFTEST = "1"; & $bash scripts/check.sh; Remove-Item Env:KIT_SELFTEST
 ```
-Phải thấy `✔ hooks` và `✔ check.sh XANH`. `KIT_SELFTEST=1` chỉ cần ở lần đầu trên mỗi máy.
+Phải thấy `✔ hooks` và `✔ check.sh XANH`. `KIT_SELFTEST=1` chỉ cần ở lần đầu trên mỗi máy, và mất khoảng một giờ trên Windows: chạy lúc bạn không cần máy.
 
 **Bước 3: Claude Code**
 ```powershell
@@ -199,12 +199,16 @@ File `.claude/rules/agent-team.md` chỉ bị thay phần của kit, từ đầu
 ```bash
 ./scripts/check.sh                 # kit + danh sách --fast (~1,5 phút trên laptop)
 CHECK_FULL=1 ./scripts/check.sh    # toàn bộ tests/, như trước khi mở PR
-KIT_SELFTEST=1 ./scripts/check.sh  # thêm test hành vi của hook (chạy một lần sau khi cài, hoặc khi sửa hook)
+KIT_SELFTEST=1 ./scripts/check.sh  # thêm test hành vi của kit (một lần sau khi cài, hoặc khi sửa hook; ~1 giờ trên Windows)
 ```
 
 Trên laptop có đủ thư viện, cả ba lệnh phải in `✔ check.sh XANH`. Nếu đỏ, ghi lại tên test đỏ trước khi đi tiếp. Đó là baseline của máy bạn.
 
-Test hành vi của hook (khoảng 200 ca) chạy khá chậm trên Windows, nên `check.sh` chỉ chạy nó khi file của kit thay đổi, khi chạy trên CI, hoặc khi đặt `KIT_SELFTEST=1`. Các lần khác bạn sẽ thấy dòng `• hooks: bỏ qua test của kit vì hook không đổi`. Trong PowerShell, đặt biến bằng `$env:KIT_SELFTEST = "1"` trước khi chạy `& $bash scripts/check.sh`.
+Test hành vi của hook và audit mất khoảng một giờ trên Windows (trên runner CI Windows, riêng test của hook mất 49–67 phút). Vì vậy `check.sh` chỉ chạy nó khi file của kit có thay đổi chưa commit, khi chạy trên CI, hoặc khi đặt `KIT_SELFTEST=1`. Các lần khác bạn sẽ thấy dòng `• hooks: bỏ qua test của kit …`. Trong PowerShell, đặt biến bằng `$env:KIT_SELFTEST = "1"` trước khi chạy `& $bash scripts/check.sh`.
+
+Stop gate chạy đúng `check.sh` này, và hook Stop có giới hạn 600 giây. Check lâu hơn thì Claude Code dừng hook, và agent kết thúc lượt được dù check chưa xong. Hai điều cần nhớ:
+- Commit bản cài kit (mục 6) trước khi giao việc cho agent. Chưa commit thì `check.sh` chạy cả test của kit, kể cả khi bạn tự gõ, nên Stop gate quá 600 giây trên Windows. Muốn lần chạy đầu ở trên nhanh thì làm mục 6 trước rồi quay lại đây.
+- Giữ check của dự án trong `check.local.sh` ngắn, dưới vài phút. Bộ test đầy đủ thì để cho `CHECK_FULL=1` hoặc CI.
 
 ## 6. Commit và push branch thử
 
@@ -278,7 +282,7 @@ Chạy sau vài phiên làm việc, khi bạn đã phải sửa agent cùng mộ
 | Bằng chứng | Báo cáo cuối có lệnh và output, không chỉ "đã xong" |
 | Người viết ≠ người kiểm | Thấy `verifier` và `reviewer` chạy trong agent panel |
 | Stop gate | Agent không báo xong khi `check.sh` còn đỏ |
-| Guard | Claude Code hỏi trước force-push hoặc merge |
+| Guard | Claude Code hỏi trước force-push, push lên `main` và `gh pr merge`. `git merge` cục bộ thì không hỏi |
 | Thời gian chờ | Check khoảng 1,5 phút mỗi lượt có sửa code là chấp nhận được. Nếu không, xem mục 10 |
 | Số lần bạn phải sửa agent | Mục J của báo cáo audit đếm sẵn (sửa trên 10 lượt, theo tuần); lớp lặp từ 2 lần thì chạy `/correct` |
 
@@ -295,14 +299,15 @@ Chạy sau vài phiên làm việc, khi bạn đã phải sửa agent cùng mộ
 | `/hooks` không thấy hook | Chưa trust thư mục, hoặc `settings.json` hỏng. Kiểm tra bằng `python -c "import json; json.load(open('.claude/settings.json', encoding='utf-8-sig'))"` |
 | Hook báo không tìm thấy `python3` | Dùng Python thật, không dùng bản giả của Microsoft Store: kích hoạt venv trước khi mở `claude`, hoặc tắt "App execution aliases" cho python trong Windows Settings |
 | Claude chạy lệnh nguy hiểm mà không hỏi | Trên Windows, Claude chạy lệnh qua PowerShell tool. Matcher của guard trong `.claude/settings.json` phải là `Bash\|PowerShell`, và `./scripts/validate-kit.sh` sẽ báo nếu thiếu |
-| Check quá chậm khi chỉ làm việc nhỏ | Mở phiên với `AGENT_STOP_GATE=off claude`, rồi tự chạy `./scripts/check.sh` trước khi commit |
+| Agent kết thúc lượt mà không chờ check | Check có thể đã quá 600 giây nên Claude Code dừng hook Stop (mục 5). Rút ngắn `check.local.sh`, và commit file của kit |
+| Check quá chậm khi chỉ làm việc nhỏ | Mở phiên với `AGENT_STOP_GATE=off claude` (PowerShell: `$env:AGENT_STOP_GATE = "off"; claude`, xong thì `Remove-Item Env:AGENT_STOP_GATE`), rồi tự chạy `./scripts/check.sh` trước khi commit |
 
 ## 11. Nhận biết sự cố và tự dò bằng `/agent-audit`
 
 ### Năm loại sự cố
 | Loại | Dấu hiệu |
 |---|---|
-| 1. Guard bỏ sót (quan trọng nhất) | Một lệnh nguy hiểm đã chạy mà không có hộp xin phép: force-push, push lên `main`, `reset --hard`, `clean -f`, `rm -rf` hay `Remove-Item -Recurse` thư mục rộng, deploy, publish, `DROP TABLE`, merge PR |
+| 1. Guard bỏ sót (quan trọng nhất) | Một lệnh nguy hiểm đã chạy mà không có hộp xin phép: force-push, push lên `main`, `reset --hard`, `clean -f`, `rm -rf` hay `Remove-Item -Recurse` thư mục rộng, deploy, publish, `DROP TABLE`, merge PR. Lệnh nằm trong mục [Guard không hỏi những gì](02-kien-truc-agent-team.md#guard-không-hỏi-những-gì) thì guard cho qua là đúng thiết kế |
 | 2. Guard hỏi thừa | Hộp "Hành động không đảo ngược được (…)" hiện ra với lệnh rõ ràng vô hại |
 | 3. Stop gate sai | Bị chặn "check.sh đang đỏ" khi check thật ra xanh; agent báo xong mà tự chạy check thấy đỏ; mỗi lần chờ quá khoảng 5 phút |
 | 4. Hook lỗi | `hook error`, `Failed with non-blocking status code`, `$'\r': command not found`, chữ tiếng Việt vỡ |
@@ -377,7 +382,7 @@ Làm trên **từng máy có mở Claude trong ngày** (ở `C:\vnstock-trial`, 
    ```powershell
    & $bash /c/tools/Agents-Team-coding/scripts/install-kit.sh /c/vnstock-trial
    ```
-   Exit 0 (không có dòng `✘ dừng: ...`): installer đã cập nhật các file kit mà dự án chưa sửa. Nó in tên từng file đó, mỗi file một dòng ngay dưới dòng `✔ cập nhật N file kit mà dự án chưa sửa`. Dự án cố ý giữ một bản kit cũ (hay đã `git revert` commit cập nhật kit) thì ghim file đó: thêm đường dẫn của nó, mỗi file một dòng, dưới dòng `kit-pinned:` ở cuối `.claude/agent-team-kit.txt`, rồi commit. Từ đó installer giữ nguyên file ghim, không cập nhật, không dừng vì nó khác bản kit, và in `• giữ nguyên N file ghim` kèm tên từng file (thêm `(khác bản kit hiện tại)` nếu khác). Bỏ ghim thì xoá dòng đó. Xem thay đổi, chạy check, rồi commit. Dùng `git diff HEAD`: nó hiện cả script `.sh` mới mà installer đã stage, còn `git diff` thì không. File mới khác của kit chỉ thấy ở `git status --short`. Dòng `kit-commit:` của `.claude/agent-team-kit.txt` trong diff cho thấy commit kit cũ và mới. `git status --short` không in gì thì kit không đổi, hết việc.
+   Exit 0 (không có dòng `✘ dừng: ...`): installer đã cập nhật các file kit mà dự án chưa sửa. Nó in tên từng file đó, mỗi file một dòng ngay dưới dòng `✔ cập nhật N file kit mà dự án chưa sửa`. Dự án cố ý giữ một bản kit cũ (hay đã `git revert` commit cập nhật kit) thì ghim file đó: thêm đường dẫn của nó, mỗi file một dòng, dưới dòng `kit-pinned:` ở cuối `.claude/agent-team-kit.txt`, rồi commit. Từ đó installer giữ nguyên file ghim, không cập nhật, không dừng vì nó khác bản kit, và in `• giữ nguyên N file ghim` kèm tên từng file (thêm `(khác bản kit hiện tại)` nếu khác). Bỏ ghim thì xoá dòng đó. Xem thay đổi, chạy check, rồi commit. Bản mới đổi hook hay script của kit thì `check.sh` trước khi commit chạy cả test của kit, khoảng một giờ trên Windows; muốn nhanh thì commit trước rồi mới chạy check. Dùng `git diff HEAD`: nó hiện cả script `.sh` mới mà installer đã stage, còn `git diff` thì không. File mới khác của kit chỉ thấy ở `git status --short`. Dòng `kit-commit:` của `.claude/agent-team-kit.txt` trong diff cho thấy commit kit cũ và mới. `git status --short` không in gì thì kit không đổi, hết việc.
    ```powershell
    git status --short
    git diff HEAD
