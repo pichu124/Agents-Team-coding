@@ -325,7 +325,7 @@ for key in ("allow", "deny"):
 def hook_name(cmd, root):
     roots = {p.replace("\\", "/").rstrip("/") for p in (root, os.path.realpath(root))}
     roots |= {"/" + p[0].lower() + p[2:] for p in roots if p[1:2] == ":"}
-    own = [r"\./", r"\$\{?(?:env:)?CLAUDE_PROJECT_DIR(?::?-[^}]*)?\}?/", "%CLAUDE_PROJECT_DIR%/"] + [re.escape(p + "/") for p in roots]
+    own = [r"\./", r"\$\{?(?:env:)?CLAUDE_PROJECT_DIR(?::?-[^}]*)?\}?/", "%CLAUDE_PROJECT_DIR%/", r"\$\(git rev-parse --show-toplevel\)/"] + [re.escape(p + "/") for p in roots]
     cmd = re.sub(r"[\"\x27]", "", cmd or "").replace("\\ ", " ").replace("\\", "/")
     m = re.search(r"(?:^|[\s;&|(])(?:" + "|".join(own) + r")?\.claude/hooks/([\w.-]+)", cmd, re.I if os.name == "nt" else 0)
     return m.group(1) if m else None
