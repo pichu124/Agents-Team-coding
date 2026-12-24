@@ -88,7 +88,7 @@ missing() {
 
 tool() {
   local d
-  for d in .venv/bin .venv/Scripts; do # Scripts: venv trên Windows
+  for d in .venv/bin .venv/Scripts venv/bin venv/Scripts; do # Scripts: venv trên Windows
     [ -x "$d/$1" ] && printf '%s\n' "$d/$1" && return
   done
   command -v "$1"
@@ -105,7 +105,7 @@ node_checks() {
     return
   fi
   if ! command -v node >/dev/null 2>&1; then
-    missing "node: thiếu node (cần để đọc package.json)"
+    missing "node: thiếu node (cần để đọc package.json; dự án chỉ dùng Bun thì tạo scripts/check.local.sh)"
     return
   fi
   if ! node -e 'require("./package.json")' 2>/dev/null; then
@@ -147,7 +147,8 @@ has_py_tests() {
   local d
   compgen -G "test_*.py" >/dev/null && return 0
   for d in tests test; do
-    [ -d "$d" ] && [ -n "$(find "$d" \( -name 'test_*.py' -o -name '*_test.py' \))" ] && return 0
+    [ -d "$d" ] && [ -n "$(find "$d" \( -name node_modules -o -name .venv -o -name venv \) -prune -o \
+      \( -name 'test_*.py' -o -name '*_test.py' \) -print)" ] && return 0
   done
   return 1
 }
