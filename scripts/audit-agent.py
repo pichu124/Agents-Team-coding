@@ -3148,8 +3148,10 @@ def parse_entry(e, s, path, who, cutoff, only_under):
     # thì mỗi dòng một khoá riêng, không gộp theo nội dung: hai lần chạy giống hệt nhau vẫn là hai lần.
     u = e.get("uuid")
     key = u if isinstance(u, str) and u else object()
+    here = in_scope(e.get("cwd"), only_under)  # dự án anh em cùng tiền tố tên (foo, foo-bar) nằm ngoài phạm vi
     if not fresh:
-        s.old_entries.add(key)
+        if here:
+            s.old_entries.add(key)
         return
     if t == "assistant":
         wire = e.get("wireToolInputs") or {}
@@ -3157,8 +3159,7 @@ def parse_entry(e, s, path, who, cutoff, only_under):
             if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") in SHELL_TOOLS:
                 inp = wire.get(c.get("id")) or c.get("input") or {}
                 cmd = inp.get("command") if isinstance(inp, dict) else None
-                cwd_ok = in_scope(e.get("cwd"), only_under)
-                if cmd and cwd_ok:
+                if cmd and here:
                     s.calls[c["id"]] = {"tool": c["name"], "command": cmd, "cwd": e.get("cwd") or "",
                                         "ts": e.get("timestamp") or "", "file": str(path), "who": who,
                                         "status": "chưa rõ", "permission": None}
@@ -3187,6 +3188,8 @@ def parse_entry(e, s, path, who, cutoff, only_under):
             prev = s.guard.get(a["toolUseID"])
             if not (prev and prev["asked"]):
                 s.guard[a["toolUseID"]] = {"asked": '"ask"' in out, "reason": m.group(1) if m else ""}
+        if not here:
+            return
         if at == "hook_system_message" and a.get("hookEvent") == "Stop" and \
                 re.search(r"vẫn đỏ sau \d+ lần chặn", a.get("content") or ""):
             s.stop_releases.add(key)
@@ -3195,7 +3198,7 @@ def parse_entry(e, s, path, who, cutoff, only_under):
             if ".claude/hooks/" in cmd.replace("\\", "/") or "/plugin/run-hook.sh" in cmd.replace("\\", "/"):
                 s.hook_errors[key] = {"hook": str(a.get("hookName") or cmd), "stderr": (a.get("stderr") or "").strip(),
                                       "exit": a.get("exitCode"), "ts": e.get("timestamp") or "", "file": str(path)}
-    elif t == "system" and e.get("subtype") == "stop_hook_summary":
+    elif t == "system" and e.get("subtype") == "stop_hook_summary" and here:
         # Dự án tự cài kit mà máy có plugin: một lần Stop có cả bản dự án lẫn bản plugin (nhường, vài ms). Tính một lần.
         runs = [float(h["durationMs"]) for h in e.get("hookInfos") or []
                 if "stop-gate" in (h.get("command") or "") and isinstance(h.get("durationMs"), (int, float))]
@@ -3208,8 +3211,7 @@ def parse_entry(e, s, path, who, cutoff, only_under):
                 for m in re.finditer(r"check\.sh đang đỏ.*?lần chặn (\d+)/(\d+)", err, re.DOTALL):
                     s.stop_blocks[key, n] = f"{m.group(1)}/{m.group(2)}"
                     n += 1
-                    if in_scope(e.get("cwd"), only_under):
-                        add_event(s, e, path, "stop_block")
+                    add_event(s, e, path, "stop_block")
 
 
 def repo_root(cwd):
@@ -3483,7 +3485,7 @@ def main():
         "D_asked_rejected": rows["D"], "G_rejected_not_asked": rows["G"], "H_ran_unguarded": rows["H"],
         "K_unknown_result": rows["K"],
         "hook_errors": list(s.hook_errors.values()), "old_entries_skipped": len(s.old_entries),
-        "guard_records": len(s.guard),
+        "guard_records": sum(cid in s.calls for cid in s.guard),
         "replay_errors": sorted({r["error"] for r in replayed.values() if r.get("error")})[:5],
         "stop_gate": {"runs": len(s.stop_runs), "blocks": list(s.stop_blocks.values()), "released_after_max": len(s.stop_releases),
                       "median_s": round(statistics.median(s.stop_runs.values()) / 1000, 1) if s.stop_runs else None,
