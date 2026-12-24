@@ -3145,7 +3145,7 @@ if [ -n "$py" ]; then
   # Máy không có jq (Windows): JSON chặn do Python in, phải parse được và giữ đủ lý do.
   new_session
   out="$(stop_input "$repo" | KIT_JSON_TOOL=python AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
-  reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.read()); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
+  reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.buffer.read().decode("utf-8")); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
   case "$reason" in "block|"*"lần chặn 1/9"*) ok ;; *) bad "stop-gate qua Python: JSON chặn phải parse được, có lý do → $out" ;; esac
 
   # Output của check dài hay có ký tự lạ: vẫn phải chặn bằng JSON hợp lệ (UTF-8 chặt), lý do giữ phần cuối của output và
@@ -3385,6 +3385,30 @@ if [ -n "$py" ]; then
   nfake="$(grep -c . "$tmp/pyfake.log")"
   assert "python3 giả: wrapper ghi được → $nfake lần" [ "$nfake" -ge 1 ]
   assert "python3 giả: mỗi khoá một lần gọi → $nfake lần" [ "$nfake" -le 3 ]
+fi
+
+# json.py trong thư mục hiện tại (repo lạ) không được chạy khi hook đọc JSON hay dò Python: `python -c` đưa thư mục hiện tại
+# vào sys.path, -I thì không.
+if [ -n "$py" ]; then
+  mkdir -p "$tmp/pyinj"
+  printf 'open("da-chay", "w").close()\n' > "$tmp/pyinj/json.py"
+  bash_input "git push --force origin feat/x" "$work" > "$tmp/pyinj.json"
+  out="$(cd "$tmp/pyinj" && KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh" < "$tmp/pyinj.json")"
+  case "$out" in
+    *'"ask"'*) ok ;;
+    *) bad "guard phải hỏi force-push khi thư mục hiện tại có json.py → [$out]" ;;
+  esac
+  assert "guard không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
+  rm -f "$tmp/pyinj/da-chay"
+  out="$(cd "$tmp/pyinj" && KIT_JSON_TOOL=python hook_python)"
+  assert "hook_python vẫn tìm được Python khi thư mục hiện tại có json.py → [$out]" [ -n "$out" ]
+  assert "hook_python không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
+  # json.py hỏng ở gốc repo: Stop gate từng in rỗng rồi exit 0, tức im lặng cho qua khi check đỏ (review nhánh audit).
+  make_repo "$tmp/badjson"
+  printf 'raise ImportError("x")\n' > "$tmp/badjson/json.py"
+  new_session
+  out="$(stop_input "$tmp/badjson" | KIT_JSON_TOOL=python "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  assert "stop-gate: repo có json.py hỏng thì check đỏ vẫn phải chặn (exit $code) → $out" blocked
 fi
 
 # Post-edit format: không bao giờ chặn, kể cả khi file không tồn tại.

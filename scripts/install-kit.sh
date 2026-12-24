@@ -40,7 +40,7 @@ fi
 
 py=""
 for c in python3 python py; do
-  if "$c" -c 'import json' >/dev/null 2>&1; then
+  if "$c" -I -c 'import json' >/dev/null 2>&1; then
     py="$c"
     break
   fi
@@ -306,7 +306,7 @@ if [ -f "$settings" ] && [ -n "$py" ]; then
   merged="$work/settings.json"
   errf="$work/err"
   # Heredoc không đặt trong $(...): bash 3.2 (macOS) parse sai trường hợp đó.
-  if ! "$py" - "$kit/.claude/settings.json" "$settings" "$merged" "$target" > "$work/raised" 2>"$errf" <<'PYEOF'
+  if ! "$py" -I - "$kit/.claude/settings.json" "$settings" "$merged" "$target" > "$work/raised" 2>"$errf" <<'PYEOF'
 import json, os, re, sys
 kit = json.load(open(sys.argv[1], encoding="utf-8"))
 # utf-8-sig: chấp nhận BOM mà Notepad trên Windows hay thêm vào đầu file.

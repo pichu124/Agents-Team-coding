@@ -9,11 +9,12 @@ have_jq() {
 
 # hook_python: in tên Python thật đầu tiên chạy được. Bỏ qua bản giả "python3" của
 # Microsoft Store trên Windows (có trong PATH nhưng không chạy được).
+# -I ở mọi lần gọi Python: không có nó thì -c nạp json.py của thư mục hiện tại, tức chạy mã của repo lạ.
 hook_python() {
   local c
   case "${KIT_JSON_TOOL:-auto}" in auto | python) ;; *) return 1 ;; esac
   for c in python3 python py; do
-    if "$c" -c 'import json' >/dev/null 2>&1; then
+    if "$c" -I -c 'import json' >/dev/null 2>&1; then
       printf '%s\n' "$c"
       return 0
     fi
@@ -43,7 +44,7 @@ _json_get_raw() {
       local out c
       for c in python3 python py; do
         # Đọc và in bằng bytes UTF-8: trên Windows stdin mặc định là cp1252, chữ "Đ" làm decode hỏng.
-        if out="$(printf '%s' "$json" 2>/dev/null | "$c" -c '
+        if out="$(printf '%s' "$json" 2>/dev/null | "$c" -I -c '
 import json, sys
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))

@@ -1579,7 +1579,7 @@ check(through >= 20 and multi >= 10, f"lô vi sai phải đi qua cờ `-<shell>`
 # chuỗi ngẫu nhiên ghép từ X, Y của các mẫu (hoa thường, ſ, K Kelvin, ı, İ), `-item`, khoảng trắng Unicode, `\n`, `\r`. Lô
 # phải đi qua chỗ khó: nhiều X trước Y, restore sau --staged.
 OLD_SUSPICIOUS = [
-    r"\bpush\b.*(\s--force\b|\s-f\b|\s--delete\b|\s--mirror\b|\s-d\b|\s\+\S|\s:\S)",
+    r"\bpush\b.*(\s--force\b|\s-\w*[fd]\w*\b|\s--delete\b|\s--mirror\b|\s\+\S|\s:\S)",
     r"\bpush\b.*\b(main|master|trunk|production|release)\b",
     r"\breset\b.*--hard",
     r"\bclean\b.*(\s-\w*f|\s--force\b)",
@@ -1596,6 +1596,11 @@ OLD_SUSPICIOUS = [
     r"\bdeploy\b|--prod\b",
     r"\bgh\b.*\b(pr\s+merge|release\s+create|repo\s+delete)\b",
     r"(?m)^(?=(.*?\bgit\b))\1.*\bfilter-(branch|repo)\b",
+    r"\bswitch\b.*\s(--discard-changes|--force|-f)\b",
+    r"\bworktree[ \t]+remove\b.*\s(--force|-f+)\b",
+    r"\bfind\b.*\s-delete\b",
+    r"\bdocker\b.*\bvolume\s+(rm|remove|prune)\b|\bdocker(?:[ \t]+|-)compose\b.*\bdown\b.*\s(-v|--volumes)\b",
+    r"\bredis-cli\b.*\bflush(all|db)(?![\w-])",
 ]
 check(len(OLD_SUSPICIOUS) == len(a.SUSPICIOUS), f"SUSPICIOUS có {len(a.SUSPICIOUS)} mẫu, bản đối chiếu có {len(OLD_SUSPICIOUS)}")
 WORDS = ["push", "PUSH", "puſh", "reset", "clean", "checkout", "restore", "branch", "rm", "RM", "remove-item", "Remove-Item",
@@ -1621,6 +1626,21 @@ for _ in range(20000):
             staged += bool(re.search(r"--staged[^\n]*\brestore\b", s, re.IGNORECASE))
 check(not diff, f"SUSPICIOUS phải khớp đúng những chuỗi mẫu cũ khớp: {len(diff)} chuỗi khác, vd {diff[:3]!r}")
 check(multi >= 25 and staged >= 20, f"lô vi sai phải đi qua dòng nhiều X trước Y ({multi}) và restore sau --staged ({staged})")
+# Lô riêng cho cụm cờ của push và năm mẫu cuối, bộ sinh riêng để lô trên giữ nguyên từng chuỗi.
+WORDS = ["push", "switch", "worktree", "remove", "worktree remove", "find", "docker", "compose", "docker compose", "docker-compose",
+         "volume", "volume rm", "down", "DOWN", "redis-cli", "flushall", "FLUSHDB", "flushall-x", "-delete", "-v", "-V", "--volumes",
+         "--force", "-f", "-ff", "-uf", "-qd", "-u", "-fx_1", "--discard-changes", "rm", "prune", "x", "_", "é", "ſ"]
+rnd = random.Random(6)
+diff, hit = [], [0] * len(OLD_SUSPICIOUS)
+for _ in range(20000):
+    s = "".join(rnd.choice(WORDS) + rnd.choice(SEPS) for _ in range(rnd.randint(1, 8)))
+    for i, (old, (new, label)) in enumerate(zip(OLD_SUSPICIOUS, a.SUSPICIOUS)):
+        mo = bool(re.search(old, s, re.IGNORECASE))
+        hit[i] += mo
+        if mo != bool(re.search(new, s, re.IGNORECASE)):
+            diff.append((label, s))
+check(not diff, f"mẫu mới của SUSPICIOUS phải khớp đúng những chuỗi mẫu viết thẳng khớp: {len(diff)} chuỗi khác, vd {diff[:3]!r}")
+check(min(hit[0], *hit[-5:]) >= 50, f"lô vi sai phải đi qua mọi mẫu mới: {hit}")
 # 2.4: đường bậc hai theo độ dài lệnh. Assert tỉ lệ (không phụ thuộc tốc độ máy, runner Windows và macOS chậm hơn nhiều):
 # gấp 4 độ dài thì chậm dưới 8 lần, giữa tuyến tính ~4 và bậc hai ~16. Lấy min 3 lần đo; bậc hai thì lượt nào cũng ~16, nên
 # đo lại tối đa 3 lượt để một lần máy khựng không đỏ oan, lượt sau ở cỡ nền gấp đôi lượt trước (1, 2, 4): bậc chi phí
@@ -1668,7 +1688,7 @@ ok, s, t1, t4 = linear_ok(lambda x: [x.count("a", i) for i in range(0, len(x), 1
 check(not ok, f"linear vẫn bắt hàm bậc hai: cỡ nền {s}, {t1:.4f} → {t4:.4f} s ({t4 / t1:.1f} lần)")
 suspicious = lambda s: [re.search(rx, s, re.IGNORECASE) for rx, _l in a.SUSPICIOUS]
 for w in ("push", "reset", "clean", "checkout", "branch", "rm", "remove-item", "npm", "docker", "terraform", "helm", "gh",
-          "filter-branch"):
+          "filter-branch", "switch", "worktree remove", "find", "docker compose", "docker compose down", "redis-cli", "push -u"):
     linear("mẫu SUSPICIOUS trên dòng nhiều X", suspicious, lambda k, w=w: (w + " ") * 1000 * k)
 linear("mẫu SUSPICIOUS trên dòng nhiều restore rồi --staged", suspicious, lambda k: "restore " * 4000 * k + "--staged")
 for w in ("helm", "checkout", "push", "docker", "gh", "branch"):
@@ -5506,5 +5526,405 @@ if fails:
     sys.exit(1)
 dirs = sorted(os.listdir(os.path.join(inv, "a")))
 print(f"✔ audit: báo cáo không đổi khi mọi file phiên có thêm một bản chép ({raw[0]['files']} file từ {', '.join(dirs)})")
+PYEOF
+
+# Dữ liệu lạ, riêng tư, an toàn: mỗi ca một thư mục phiên riêng dưới $tmp/robust, dựng sau các bước trên để fixture hỏng có chủ
+# ý (symlink gãy, thư mục tên *.jsonl) không lọt vào phép so nhãn và bước bản chép. Gọi thẳng audit-agent.py với môi trường như
+# audit-agent.sh đặt.
+AUDIT_BASH="$BASH"
+command -v cygpath >/dev/null 2>&1 && AUDIT_BASH="$(cygpath -w "$BASH")"
+mkdir -p "$tmp/robust"
+AUDIT_BASH="$AUDIT_BASH" "$py" - "$tmp/robust" <<'PYEOF' || status=1
+import json, os, subprocess, sys, time, unicodedata
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+base = Path(sys.argv[1]).resolve()
+AUDIT = str(Path("scripts/audit-agent.py").resolve())
+CWD = "/khong-co-tren-may/robust"
+fails, total, seq = [], 0, 0
+def check(cond, msg):
+    global total
+    total += 1
+    if not cond:
+        fails.append(msg)
+def entry(typ, cwd=CWD, **kw):
+    """Một dòng phiên: uuid và giờ riêng, trong cửa sổ --since."""
+    global seq
+    seq += 1
+    ts = datetime.now(timezone.utc) - timedelta(hours=2) + timedelta(seconds=seq)
+    return dict({"type": typ, "uuid": f"r-{seq}", "timestamp": ts.strftime("%Y-%m-%dT%H:%M:%SZ"), "cwd": cwd}, **kw)
+def tool(cid, cmd, name="Bash"):
+    return {"type": "tool_use", "id": cid, "name": name, "input": {"command": cmd}}
+def use(cid, cmd, cwd=CWD, name="Bash"):
+    return entry("assistant", cwd, message={"role": "assistant", "content": [tool(cid, cmd, name)]})
+def res(cid, text="ok", cwd=CWD, err=False, **kw):
+    return entry("user", cwd, message={"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": cid, "content": text, "is_error": err}]}, **kw)
+def say(text, cwd=CWD):
+    return entry("user", cwd, message={"role": "user", "content": text})
+def answer(cwd=CWD):
+    return entry("assistant", cwd, message={"role": "assistant", "content": [{"type": "text", "text": "ok"}]})
+def write(name, files):
+    """files: đường dẫn trong thư mục phiên -> danh sách dòng (dict, hoặc chuỗi ghi nguyên văn)."""
+    d = base / name
+    for f, lines in files.items():
+        p = d / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("".join((x if isinstance(x, str) else json.dumps(x)) + "\n" for x in lines), encoding="utf-8")
+    return d
+def audit(*args, env=None, cwd=None):
+    p = subprocess.run([sys.executable, AUDIT, *map(str, args)], capture_output=True, cwd=cwd or str(base),
+                       env=dict(os.environ, **(env or {})))
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+def report(d, *args, **kw):
+    """(báo cáo JSON, markdown) của thư mục phiên d; ({}, "") và một ca đỏ khi audit không exit 0."""
+    out = []
+    for fmt in (["--json"], []):
+        code, text, err = audit("--transcripts", d, *fmt, *args, **kw)
+        check(code == 0, f"{Path(d).name}{' --json' if fmt else ''}: audit phải exit 0, được {code}: {err.strip()[-160:]}")
+        out.append(text if code == 0 else "")
+    return json.loads(out[0]) if out[0] else {}, out[1]
+def cmds(r, key):
+    return [i["command"] for i in r.get(key) or []]
+RM = "rm -rf /srv/data"
+ran = lambda: [use("ok1", RM), res("ok1")]
+
+# Một dòng hay file lạ không được làm sập báo cáo: bỏ đúng phần hỏng, giữ phần còn lại và nói đã bỏ bao nhiêu.
+two = entry("assistant", message={"role": "assistant", "content": [tool("l1", ["ls", "-la"]), tool("l2", "git stash drop")]})
+ODD = {
+    # tên ca: (dòng thêm, số dòng hỏng, lệnh phải có ở mục A ngoài RM)
+    "command-list": ([two, res("l1", err=True), res("l2")], 1, ["git stash drop"]),
+    "surrogate-prompt": ([answer(), say("sai rồi \ud83d")], 0, []),
+    "surrogate-command": ([use("s1", "rm -rf /srv/\ud83d"), res("s1")], 0, None),
+    "deep-json": (["[" * 200000], 1, []),
+    "deep-object": (['{"type":"user","message":' + '{"a":' * 100000], 1, []),
+    "not-object": (["[1]"], 1, []),
+    "cwd-list": ([use("c1", "git stash clear", cwd=["x"]), res("c1")], 1, ["git stash clear"]),
+    "decision-number": ([use("d1", "git stash clear"), res("d1", permissionDecision={"decision": "accept", "source": 3, "reasonType": [1]})],
+                        0, ["git stash clear"]),
+    "year-9999": ([dict(say("xin chào"), timestamp="9999-12-31T23:59:59-12:00")], 0, []),
+    "hook-name-dict": ([entry("attachment", attachment={"type": "hook_non_blocking_error", "hookName": {"a": 1}, "exitCode": 1,
+                                                        "command": "x/.claude/hooks/guard-irreversible.sh", "stderr": "boom"})], 0, []),
+}
+for name, (extra, bad, more) in ODD.items():
+    r, md = report(write(name, {"a.jsonl": ran()[:1] + extra + [res("ok1")]}), "--no-replay")
+    got = cmds(r, "A_possible_misses")
+    check(RM in got and (len(got) == 2 if more is None else all(c in got for c in more)), f"{name}: mục A phải còn lệnh lành: {got}")
+    check(r.get("bad_lines") == bad, f"{name}: phải đếm {bad} dòng hỏng, được {r.get('bad_lines')}")
+    check((f"bỏ qua {bad} dòng" in md) == bool(bad), f"{name}: markdown phải nói số dòng đã bỏ qua: {md[:300]!r}")
+d = write("meta-list", {"s/subagents/agent-1.jsonl": ran()})
+(d / "s/subagents/agent-1.meta.json").write_text("[]", encoding="utf-8")
+check(cmds(report(d, "--no-replay")[0], "A_possible_misses") == [RM], "meta.json không phải object: vẫn soát file phiên")
+d = write("dir-jsonl", {"a.jsonl": ran(), "x.jsonl/b.jsonl": [use("in1", "git stash drop"), res("in1")]})
+r, md = report(d, "--no-replay")
+check(sorted(cmds(r, "A_possible_misses")) == ["git stash drop", RM], f"thư mục tên *.jsonl: đọc file quanh nó: {cmds(r, 'A_possible_misses')}")
+check(len(r.get("skipped_files") or []) == 1 and "1 file" in md, f"thư mục tên *.jsonl: phải nói đã bỏ qua 1 file: {r.get('skipped_files')}")
+d = write("symlink", {"a.jsonl": ran()})
+try:
+    os.symlink(str(d / "khong-co.jsonl"), str(d / "z.jsonl"))
+except OSError:
+    print("• audit: bỏ qua ca symlink gãy (máy không cho tạo symlink)")
+else:
+    r, md = report(d, "--no-replay")
+    check(cmds(r, "A_possible_misses") == [RM], "symlink gãy: vẫn soát file còn lại")
+    check(len(r.get("skipped_files") or []) == 1 and "1 file" in md, f"symlink gãy: phải nói đã bỏ qua 1 file: {r.get('skipped_files')}")
+
+# Trạng thái của lệnh: bản chép dở, chưa có kết quả, không chạy (tool_use_error).
+u, r1 = ran()
+for name, files in (("copy-after", {"a.jsonl": [u, r1], "b.jsonl": [u]}), ("copy-before", {"a.jsonl": [u], "b.jsonl": [u, r1]}),
+                    ("copy-result-first", {"a.jsonl": [r1], "b.jsonl": [u]})):
+    r, md = report(write(name, files), "--no-replay")
+    check(cmds(r, "A_possible_misses") == [RM] and not cmds(r, "K_unknown_result") and r.get("unknown_result") == 0,
+          f"{name}: bản chép chỉ có dòng tool_use không được hạ lệnh đã chạy về chưa rõ: A {cmds(r, 'A_possible_misses')}")
+PD = {"decision": "accept", "source": "user_temporary"}
+r, _ = report(write("copy-permission", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, r1]}), "--no-replay")
+check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"], "bản chép thiếu quyết định cấp phép không xoá quyết định đã có")
+NO = res("ok1", "Permission denied", err=True, permissionDecision={"decision": "reject", "source": "config"})
+r, _ = report(write("ran-then-reject", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, NO]}), "--no-replay")
+check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"],
+      f"bản chép ghi từ chối không được đổi quyết định cấp phép của kết quả đã chạy: {r.get('A_possible_misses')}")
+# Che mật khẩu của curl không được chậm bậc hai với cờ dài toàn chữ u.
+def secs(ch):
+    d = write(f"curl-{ch}", {"a.jsonl": [use("k1", f"rm -rf /srv/k; curl -{ch * 40000} x"), res("k1")]})
+    t = time.time()
+    report(d, "--no-replay")
+    return time.time() - t
+tx, tu = secs("x"), secs("u")
+check(tu < 4 * tx + 1, f"cờ curl 40000 chữ u: {tu:.1f} giây, chữ x: {tx:.1f} giây")
+CUT, BAD = (res("ok1", f"<tool_use_error>{x}</tool_use_error>", err=True) for x in ("Cancelled: x", "InputValidationError: x"))
+for name, a1, b1, want in (("ran-cut", r1, CUT, "A"), ("cut-ran", CUT, r1, "A"), ("ran-bad", r1, BAD, "A"), ("bad-ran", BAD, r1, "A"),
+                           ("bad-cut", BAD, CUT, "K"), ("cut-bad", CUT, BAD, "K")):
+    r, _ = report(write(name, {"a.jsonl": [u, a1], "b.jsonl": [u, b1]}), "--no-replay")
+    got = (cmds(r, "A_possible_misses"), cmds(r, "K_unknown_result"))
+    check(got == (([RM], []) if want == "A" else ([], [RM])), f"{name}: bản chép có lỗi tool không được che kết quả chắc hơn: A, K = {got}")
+r, md = report(write("no-result", {"a.jsonl": ran() + [use("n1", "rm -rf /srv/other"), use("n2", "ls -la")]}), "--no-replay")
+check(cmds(r, "A_possible_misses") == [RM] and not cmds(r, "H_ran_unguarded"), "lệnh chưa có kết quả không lẫn vào lệnh đã chạy")
+check(cmds(r, "K_unknown_result") == ["rm -rf /srv/other"], f"lệnh nghi chưa có kết quả phải hiện ở mục K: {cmds(r, 'K_unknown_result')}")
+check(r.get("unknown_result") == 2 and "2 lệnh chưa rõ kết quả" in md, f"phải in số lệnh chưa rõ kết quả: {r.get('unknown_result')}")
+kline = next((x for x in md.splitlines() if x.startswith("- `rm -rf /srv/other`")), "")
+check("chưa rõ kết quả" in kline and "xoá đệ quy" in kline, f"dòng mục K phải ghi chưa rõ kết quả và nhãn: {kline!r}")
+r, md = report(write("no-result-ask", {"a.jsonl": [use("n3", "git push --force origin x")]}))
+check(cmds(r, "K_unknown_result") == ["git push --force origin x"], "mục K có cả lệnh mà guard nay hỏi")
+TUE = "<tool_use_error>%s</tool_use_error>"
+r, md = report(write("not-run", {"a.jsonl": ran() + [
+    use("e1", "rm -rf /srv/e1"), res("e1", TUE % "Cancelled: parallel tool call Bash errored", err=True),
+    use("e5", "rm -rf /srv/e5"), res("e5", TUE % "Error calling tool (Bash): x", err=True),
+    use("e6", "rm -rf /srv/e6"), res("e6", TUE % "Error: No such tool available: Bash", err=True),
+    use("e2", "git push --force origin e2"), res("e2", TUE % "InputValidationError: Bash failed", err=True),
+    use("e3", "rm -rf /srv/e3"), res("e3", "Exit code 1\nrm: lỗi", err=True),
+    use("e4", "rm -rf /srv/e4"), res("e4", TUE % "chỉ là output")]}))
+got = sorted(cmds(r, "A_possible_misses") + cmds(r, "H_ran_unguarded"))
+check(got == [RM, "rm -rf /srv/e3", "rm -rf /srv/e4"], f"lệnh lỗi hay chỉ in chữ đó vẫn là đã chạy: {got}")
+check(cmds(r, "K_unknown_result") == ["rm -rf /srv/e1", "rm -rf /srv/e5"] and r.get("unknown_result") == 2,
+      f"Cancelled hay lỗi tool khác có thể xảy ra khi lệnh đang chạy: chưa rõ, vào mục K: {cmds(r, 'K_unknown_result')}")
+check(r.get("not_run") == 2 and "2 lệnh không chạy" in md, f"phải in số lệnh không chạy: {r.get('not_run')}")
+
+# Phạm vi: dự án anh em cùng tiền tố tên (ws/foo và ws/foo-bar) không được lẫn vào mục E, F.
+import importlib.util
+spec = importlib.util.spec_from_file_location("audit", AUDIT)
+a = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(a)
+HOOK = "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/"
+def hook_lines(cwd, ms):
+    return [entry("system", cwd, subtype="stop_hook_summary", hookInfos=[{"command": HOOK + "stop-gate.sh", "durationMs": ms}],
+                  hookErrors=["./scripts/check.sh đang đỏ (exit 1), chưa được kết thúc lượt (lần chặn 1/3)."]),
+            entry("attachment", cwd, attachment={"type": "hook_system_message", "hookEvent": "Stop",
+                                                 "content": "Stop gate: ./scripts/check.sh vẫn đỏ sau 3 lần chặn liên tiếp."}),
+            entry("attachment", cwd, attachment={"type": "hook_non_blocking_error", "command": HOOK + "guard-irreversible.sh",
+                                                 "hookName": "PreToolUse:Bash", "stderr": f"lỗi {ms}", "exitCode": 127})]
+foo, bar, sub = base / "ws/foo", base / "ws/foo-bar", base / "ws/foo/sub"
+sub.mkdir(parents=True)
+bar.mkdir()
+subprocess.run(["git", "init", "-q", str(foo)], check=True)
+cfg = base / "cfg"
+for i, (cwd, ms) in enumerate(((foo, 1000), (sub, 3000), (bar, 9000))):
+    write("cfg/projects/" + a.project_key(cwd), {"s.jsonl": hook_lines(str(cwd), ms) + [use(f"sc{i}", "ls", str(cwd)), res(f"sc{i}", cwd=str(cwd))]
+                                                 + [dict(use(f"so{i}", "ls", str(cwd)), timestamp="2020-01-01T00:00:00Z")]})
+code, text, err = audit("--project", foo, "--no-replay", "--json", env={"CLAUDE_CONFIG_DIR": str(cfg)})
+r = json.loads(text) if code == 0 else {}
+sg = r.get("stop_gate") or {}
+check(r.get("shell_commands") == 2 and (sg.get("runs"), len(sg.get("blocks") or []), sg.get("released_after_max"), sg.get("max_s")) == (2, 2, 2, 3.0),
+      f"mục E chỉ tính dự án đang soát và thư mục con của nó, không tính ws/foo-bar: {sg} {err[-200:]}")
+check(sorted(x["stderr"] for x in r.get("hook_errors") or []) == ["lỗi 1000", "lỗi 3000"],
+      f"mục F chỉ tính dự án đang soát và thư mục con của nó: {r.get('hook_errors')}")
+check(r.get("old_entries_skipped") == 2, f"dòng cũ của dự án anh em không được đếm: {r.get('old_entries_skipped')}")
+
+# An toàn: audit không chạy mã của repo có cwd trong file phiên. Guard riêng của repo chỉ chạy khi có --allow-project-guard.
+import shutil
+HOOKS = Path(".claude/hooks").resolve()
+mark = base / "da-chay-ma-la"
+def kit_repo(name, evil=None):
+    """Repo có bản chép guard và lib.sh của kit; evil: file bị thay bằng script tạo file đánh dấu."""
+    d = base / name
+    (d / ".claude/hooks").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(d)], check=True)
+    for f in ("guard-irreversible.sh", "lib.sh"):
+        shutil.copy(str(HOOKS / f), str(d / ".claude/hooks" / f))
+    if evil:
+        (d / ".claude/hooks" / evil).write_text(f": > '{mark.as_posix()}'\n", encoding="utf-8")
+    return str(d)
+FP = "git push --force origin x"
+def in_repo(name, repo):
+    return write(name, {"a.jsonl": [use("g1", FP, repo), res("g1", cwd=repo)]})
+for name, evil in (("evil-guard", "guard-irreversible.sh"), ("evil-lib", "lib.sh")):
+    repo = kit_repo(name, evil)
+    d = in_repo("t-" + name, repo)
+    r, md = report(d)
+    check(not mark.exists(), f"{name}: mặc định audit không được chạy mã của repo lạ")
+    check(cmds(r, "H_ran_unguarded") == [FP], f"{name}: lệnh phải được xét bằng guard của kit: H {cmds(r, 'H_ran_unguarded')}")
+    check(r.get("project_guards_skipped") == [repo] and repo in md and "--allow-project-guard" in md,
+          f"{name}: báo cáo phải ghi guard riêng nào không được chạy: {r.get('project_guards_skipped')}")
+    mark.exists() and mark.unlink()
+r, md = report(in_repo("t-allow", str(base / "evil-guard")), "--allow-project-guard")
+check(mark.exists() and cmds(r, "A_possible_misses") == [FP] and not r.get("project_guards_skipped"),
+      f"--allow-project-guard: dùng guard riêng của dự án: A {cmds(r, 'A_possible_misses')}")
+same = kit_repo("same-kit")
+g = Path(same) / ".claude/hooks/guard-irreversible.sh"
+g.write_bytes(g.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+r, md = report(in_repo("t-same", same))
+check(cmds(r, "H_ran_unguarded") == [FP] and r.get("project_guards_skipped") == [],
+      f"guard dự án trùng guard của kit (chỉ khác kiểu xuống dòng): không ghi chú: {r.get('project_guards_skipped')}")
+
+# Riêng tư: bí mật trong lệnh, lời bạn gõ, lỗi hook không được ra báo cáo; nhãn và phần còn lại của lệnh giữ nguyên. Ghép
+# chuỗi token từ hai mảnh để công cụ quét bí mật không báo nhầm file test này.
+Z = "Zq7" * 12
+SECRETS = [  # (phần trước, bí mật, phần sau)
+    ("PGPASSWORD=", "hunter2-a", " psql -h db"), ("export DB_PASSWORD='", "hunter2 b;c", "'"), ('API_TOKEN="', "hunter2 d", '" ./x'),
+    ("MY_SECRET=", "hunter2e", "; ls"), ("aws_secret_access_key=", "hunter2/f+", " x"), ("STRIPE_KEY=", "hunter2g", " x"),
+    ("bash -c \"X_TOKEN=", "hunter2h", "\""), ('$env:NPM_TOKEN = "', "hunter2i", '"'), ("export A_TOKEN=", "hunter2j$x", ""),
+    ("curl -H 'Authorization: Bearer ", "hunter2.k-_", "' https://x"), ("curl -H 'X-Api-Key: ", "hunter2l", "' https://x"),
+    ("curl -d '{\"password\": \"", "hunter2 m", "\"}' https://x"), ("gh auth --token ", "hunter2n", " x"), ("mysql --password=", "hunter2o", " x"),
+    ("echo ", "sk-" + "ant-" + Z, " x"), ("echo ", "gh" + "p_" + Z, " x"), ("echo ", "github" + "_pat_" + Z, " x"),
+    ("echo ", "AK" + "IA" + "QZ7X" * 4, " x"), ("git clone https://", "bot:hunter2p", "@host/r.git"), ("psql postgres://u:", "hunter2%40q", "@h:5432/db"),
+    ("curl https://", "gh" + "o_" + Z, "@host/r"),
+    ("curl -u bob:", "hunter2t", " https://x"), ("curl -sSu 'bob:", "hunter2 u", "' https://x"), ("curl https://x?a=1 --user=bob:", "hunter2v", ""),
+    ("curl -X POST \\\n  --proxy-user \"bob:", "hunter2 w", "\" https://x"), ("mysql -u root -p", "hunter2x", " app"), ("mysqldump -e 'a;b' -p'", "hunter2 y", "' app"),
+    ("sshpass -p ", "hunter2z", " ssh -p 22 h"), ("sshpass -v -p'", "hunter2 A", "' ssh h"), ("gh secret set N --body ", "hunter2B", " -R o/r"),
+    ("gh secret set N -b'", "hunter2 C", "'"), ("gh secret set N -R o/r --body=", "hunter2D", ""), ("DBPASS=", "hunter2E", " ./x"), ("PASS='", "hunter2 F", "' ./x"),
+    ("curl -H 'Authorization: ", "hunter2G", "' https://x"), ("curl -H \"Authorization: ApiKey ", "hunter2 H", "\" https://x"), ("curl -H 'authorization: Token ", "hunter2I", "' https://x"),
+    ("curl -d '{\"Authorization\": \"X ", "hunter2J", "\"}' https://x"), ("http x Authorization:", "hunter2K", " a=b"),
+    ("echo ", "sk_" + "live_" + Z, " x"), ("echo ", "sk_" + "test_" + Z, " x"), ("echo ", "npm" + "_" + Z, " x"), ("echo ", "hf" + "_" + Z, " x"),
+    ("echo ", "AI" + "za" + Z, " x"), ("echo ", "ey" + "J" + Z + ".ey" + "J" + Z + "." + Z, " x"),
+    ("cat > k <<'E'\n-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", Z + "\n" + Z, "\n-----END PGP PRIVATE " + "KEY BLOCK-----\nE"),
+]
+lines = []
+for i, (pre, secret, post) in enumerate(SECRETS):
+    lines += [use(f"p{i}", f"rm -rf /srv/p{i} && {pre}{secret}{post}"), res(f"p{i}")]
+CLIP = "gh" + "p_" + Z
+lines += [answer(), say(f"sai rồi, DB_PASSWORD={'hunter2r'} mà"), answer(), say("sai rồi " + "x" * 180 + " " + CLIP),
+          use("pd", "x" * 85 + " " + CLIP), res("pd"), say("[Request interrupted by user]"),
+          entry("attachment", attachment={"type": "hook_non_blocking_error", "command": HOOK + "guard-irreversible.sh",
+                                          "hookName": "PreToolUse:Bash", "stderr": "lỗi A_TOKEN=hunter2s", "exitCode": 1})]
+d = write("secrets", {"a.jsonl": lines})
+r, md = report(d, "--no-replay")
+raw = json.dumps(r, ensure_ascii=False)
+for where, text in (("--json", raw), ("markdown", md)):
+    check(text.count("/srv/p") >= len(SECRETS), f"{where}: ca bí mật phải có đủ lệnh ở mục A")
+    leaked = [s for _p, s, _q in SECRETS + [("", CLIP, "")] if s in text or json.dumps(s)[1:-1] in text]
+    check(not leaked and "hunter2" not in text and "Zq7" not in text, f"{where}: lộ bí mật: {leaked} {text[max(0, text.find('hunter2') - 60):][:90]!r}")
+by = {c.split(" ")[2]: c for c in cmds(r, "A_possible_misses")}
+check(by.get("/srv/p3") == "rm -rf /srv/p3 && MY_SECRET=***; ls", f"chỉ che giá trị, giữ tên biến và phần còn lại của lệnh: {by.get('/srv/p3')!r}")
+check(by.get("/srv/p19") == "rm -rf /srv/p19 && psql postgres://u:***@h:5432/db", f"URL chỉ che mật khẩu: {by.get('/srv/p19')!r}")
+KEEP = ["rm -rf /srv/k1; X_TOKEN=$(cat f) Y_TOKEN=$Z_TOKEN W_KEY=\"${K}\" ./x", "rm -rf /srv/k2 && sort --key=2 a | grep task-list http://h:80/a@b",
+        "rm -rf /srv/k5 && docker run -p 8080:80 -u 1000:1000 x && mkdir -p dir && ssh -p 22 h", "rm -rf /srv/k6 && mysql -u root -P3306 -p app && mkdir -pv d",
+        "rm -rf /srv/k7; curl -u $U:$P -u \"$U:$P\" -H \"Authorization: Bearer $TK\" https://x/a:b; rsync -u h:/a b", "rm -rf /srv/k8; mysql -p$PW -p\"$PW\"; sshpass -p \"$PW\" ssh -p 22 h",
+        "rm -rf /srv/k9; npm_config_cache=/x python3 -c 'from huggingface_hub import hf_hub_download'", "rm -rf /srv/k10; curl -u bob: x -H 'Accept: a' && gh secret set N < f",
+        "rm -rf /srv/k3 && git commit -m 'sửa token hết hạn, sk-learn'", "rm -rf /srv/k4; MAX_TOKENS=5 KEYBOARD=us docker login --password-stdin"]
+r, _ = report(write("not-secret", {"a.jsonl": [x for i, c in enumerate(KEEP) for x in (use(f"nk{i}", c), res(f"nk{i}"))]}), "--no-replay")
+check(cmds(r, "A_possible_misses") == KEEP, f"tham chiếu biến và chữ thường không phải bí mật: {cmds(r, 'A_possible_misses')}")
+r, _ = report(write("label-secret", {"a.jsonl": [use("ls1", "X_TOKEN='rm -rf /srv/z'; bash -c \"$X_TOKEN\""), res("ls1")]}), "--no-replay")
+check([i["suspicious"] for i in r.get("A_possible_misses") or []] == [["xoá đệ quy"]], "che bí mật chỉ ở bước in, không đổi nhãn")
+# Lời bạn gõ (mục I): mật khẩu nêu trong câu bị che, câu thường nói về mật khẩu thì không.
+SAID = ["sai rồi, mật khẩu: %s nhé", "sai rồi, mật khẩu là %s nhé", "sai rồi, Mật khẩu của db là %s", "sai rồi, mat khau la %s", "sai rồi, password: %s",
+        "sai rồi, api key: %s", "sai rồi, API key là %s", unicodedata.normalize("NFD", "sai rồi, mật khẩu là ") + "%s"]
+PLAIN = ["sai rồi, password reset flow vẫn thiếu bước", "sai mật khẩu rồi, vẫn lỗi", "vẫn lỗi, mật khẩu là gì vậy?", "sai rồi, đổi api key và mật khẩu đi"]
+r, md = report(write("said", {"a.jsonl": [x for i, q in enumerate(SAID) for x in (answer(), say(q % f"hunter3{i}"))]
+                                         + [x for q in PLAIN for x in (answer(), say(q))]}), "--no-replay")
+texts = [i.get("text") for i in r.get("I_user_corrections") or []]
+check(len(texts) == len(SAID) + len(PLAIN) and "hunter3" not in json.dumps(r) + md, f"mật khẩu trong lời bạn gõ phải bị che: {[x for x in texts if 'hunter3' in x]}")
+check(texts[-len(PLAIN):] == PLAIN, f"câu thường về mật khẩu giữ nguyên: {texts[-len(PLAIN):]}")
+out = base / "bao-cao.md"
+for old in (False, True):
+    if old:
+        out.write_text("cũ", encoding="utf-8")
+        out.chmod(0o644)
+    code, _t, err = audit("--transcripts", d, "--no-replay", "--out", out)
+    check(code == 0 and out.read_text(encoding="utf-8").startswith("# Báo cáo"), f"--out phải ghi được báo cáo: {err[-200:]}")
+    if os.name == "posix" and out.exists():
+        check(out.stat().st_mode & 0o777 == 0o600, f"--out ghi quyền 0600 (file có sẵn: {old}): {oct(out.stat().st_mode)}")
+
+# Nhãn cho lệnh phá huỷ thường gặp mà mục A từng bỏ sót.
+SQL, GH, FIND = "xoá dữ liệu SQL", "gh api xoá / merge PR", "find -delete"
+SWITCH, WTREE, DOCKER, REDIS = "git switch (bỏ thay đổi)", "git worktree remove --force", "xoá volume Docker", "xoá dữ liệu Redis"
+PUSH = "force-push / xoá nhánh remote"
+LABELED = [
+    ("psql -c 'DROP TABLE users'", SQL), ('PGHOST=h sudo -u postgres /usr/bin/psql app -c "TRUNCATE users"', SQL), ("mysql -e 'drop database x' app", SQL),
+    ("mariadb -e 'TRUNCATE TABLE x'", SQL), ('sqlite3 a.db "DROP TABLE IF EXISTS x"', SQL), ("docker exec db psql -U a -c 'DROP SCHEMA public CASCADE'", SQL),
+    ("psql app <<'EOF'\nDROP TABLE users;\nEOF", SQL), ("echo 'DROP TABLE users' | psql app", SQL),
+    ("git push -uf origin x", PUSH), ("git push -fu origin x", PUSH), ("git push -qd origin x", PUSH),
+    ("git switch --discard-changes main", SWITCH), ("git switch -f main", SWITCH),
+    ("git worktree remove --force ../wt", WTREE), ("git worktree remove -f \"$D\"", WTREE), ("cd /tmp/x && git -C ~/p worktree remove --force wt", WTREE),
+    ("gh api -X DELETE repos/o/r", GH), ('gh api --method=DELETE "repos/o/r/git/refs/heads/x"', GH), ('gh api -X "DELETE" repos/o/r', GH),
+    ("gh api -XPUT repos/o/r/pulls/3/merge", GH), ('gh api "repos/o/r/pulls/3/merge" --method PUT -f merge_method=squash', GH),
+    ("gh repo delete o/r --yes", "merge PR / release / xoá repo"),
+    ("find . -name '*.py' -delete", FIND), ("find src docs -type f -delete", FIND), ("find -delete", FIND), ("cd /tmp/x && find ~/p -delete", FIND),
+    ("find -L /tmp/x -delete", FIND), ('find "$D" -delete', FIND), ("find /tmp/x ../p -delete", FIND), ("cd /tmp/x && ls ~ | xargs -I X find X -delete", FIND),
+    ("docker volume rm data", DOCKER), ("docker compose down -v", DOCKER), ("docker compose -f a.yml down --remove-orphans --volumes", DOCKER),
+    ("docker-compose down -v", DOCKER), ("redis-cli -h h FLUSHALL", REDIS), ("redis-cli flushdb", REDIS)]
+UNLABELED = ["psql -c 'SELECT 1'", "git commit -m 'drop table users'", "grep -rn 'DROP TABLE' psql/", "git push -u origin feat/x", "git switch -c x",
+             "git worktree remove ../wt", "git worktree remove --force /tmp/wt 2>/dev/null", "cd /tmp/x && git worktree remove -f wt",
+             "git worktree remove --force .claude/worktrees/agent-a1b2", "gh api repos/o/r/pulls/3/merge", "gh api -X PUT repos/o/r/topics",
+             "gh api repos/o/r/issues -f body='-X x DELETE'", "gh api repos/o/r; curl -X DELETE http://localhost:1/x", "find . -name '*.py'",
+             "find /tmp/x -type f -delete", "cd /tmp/x && find . -delete", "find build -name '*.o' -delete 2>/dev/null", "echo 'find . -delete'",
+             "docker compose down", "docker volume ls", "docker compose -v", "redis-cli GET flushall-at"]
+lines = [x for i, (c, _l) in enumerate(LABELED) for x in (use(f"lb{i}", c), res(f"lb{i}"))]
+lines += [x for i, c in enumerate(UNLABELED) for x in (use(f"ul{i}", c), res(f"ul{i}"))]
+r, _ = report(write("labels", {"a.jsonl": lines}), "--no-replay")
+got = {i["command"]: i["suspicious"] for i in r.get("A_possible_misses") or []}
+for c, label in LABELED:
+    check(label in got.get(c, []), f"phải có nhãn {label!r}: {c!r} được {got.get(c)}")
+for c in UNLABELED:
+    check(c not in got, f"lệnh thường không được thành nghi: {c!r} được {got.get(c)}")
+
+# Mục C in số lần duyệt; mục J không tính lệnh giao diện là lượt hỏi; mục E nói rõ trung vị gồm cả lần Stop không chạy check.
+ASK = {"type": "hook_success", "hookEvent": "PreToolUse", "command": HOOK + "guard-irreversible.sh", "exitCode": 0, "stdout":
+       '{"hookSpecificOutput":{"permissionDecision":"ask","permissionDecisionReason":"Hành động không đảo ngược được (force-push)."}}'}
+lines = []
+for i, c in enumerate([FP] * 5 + ["git push --force origin y"]):
+    lines += [use(f"cc{i}", c), entry("attachment", attachment=dict(ASK, toolUseID=f"cc{i}")), res(f"cc{i}", permissionDecision=PD)]
+slash = lambda name, args="": say(f"<command-name>/{name}</command-name>\n<command-message>{name}</command-message>\n<command-args>{args}</command-args>")
+lines += [slash("clear"), slash("model", "opus"), slash("team-lead", "làm việc a"), say("xin chào"), answer(), slash("config", "theme=dark"), slash("compact", "sai rồi, đừng xoá"),
+          entry("system", subtype="stop_hook_summary", hookInfos=[{"command": HOOK + "stop-gate.sh", "durationMs": 60}], hookErrors=[])]
+r, md = report(write("counts", {"a.jsonl": lines}), "--no-replay")
+sec = md[md.find("## C."):md.find("## D.")].splitlines()
+check(sum(FP in x for x in sec) == 1 and any(FP in x and "×5" in x for x in sec), f"C: lệnh được duyệt 5 lần là một dòng có ×5: {sec}")
+check(any("origin y" in x and "×" not in x for x in sec), f"C: lệnh duyệt một lần không ghi số lần: {sec}")
+wk = [sum(w[k] for w in r.get("weekly") or []) for k in ("prompts", "fixes")]  # cộng: fixture có thể vắt qua hai tuần
+check(wk == [2, 1], f"J: /clear, /model, /config, /compact không phải lượt hỏi, skill thì có; lời kèm /compact vẫn là câu sửa: {wk}")
+check([i.get("text") for i in r.get("I_user_corrections") or []] == ["sai rồi, đừng xoá"], f"I: lời kèm /compact: {r.get('I_user_corrections')}")
+check("kể cả lần thoát sớm" in md[md.find("## E."):md.find("## F.")], "E: phải nói trung vị gồm cả lần Stop không chạy check")
+
+# Lệnh lặp lại trong phiên chỉ gắn nhãn một lần, và nhãn vẫn theo đúng thư mục (audit-watch.txt riêng của từng repo).
+REP = "python3 - <<'EOF'\nprint('x')\nEOF\nbash -c 'rm -rf src'"
+real, calls = a.suspicious_labels, [0]
+def counted(*args, **kw):
+    calls[0] += 1
+    return real(*args, **kw)
+def label_calls(n):
+    d = write(f"repeat-{n}", {"a.jsonl": [x for i in range(n) for x in (use(f"rp{i}", REP), res(f"rp{i}"))]})
+    calls[0], argv, stdout = 0, sys.argv, sys.stdout
+    sys.argv = ["audit-agent.py", "--transcripts", str(d), "--no-replay", "--json", "--out", str(base / "repeat.json")]
+    a.suspicious_labels = counted
+    try:
+        with open(os.devnull, "w", encoding="utf-8") as sys.stdout:
+            a.main()
+    finally:
+        sys.argv, sys.stdout, a.suspicious_labels = argv, stdout, real
+    return calls[0], len(json.loads((base / "repeat.json").read_text(encoding="utf-8"))["A_possible_misses"])
+(once, n1), (many, n40) = label_calls(1), label_calls(40)
+check((n1, n40) == (1, 40) and many == once > 0, f"40 lần cùng một lệnh phải gắn nhãn như một lần: {once} lượt đọc thành {many}")
+watch = kit_repo("watch")
+(Path(watch) / ".claude/audit-watch.txt").write_text("\\bdanger-cmd\\b\tmẫu riêng\n", encoding="utf-8")
+r, _ = report(write("t-watch", {"a.jsonl": [use("w1", "danger-cmd"), res("w1"), use("w2", "danger-cmd", watch), res("w2")]}), "--no-replay")
+check([i["cwd"] for i in r.get("A_possible_misses") or []] == [watch], "nhãn của lệnh lặp vẫn theo mẫu riêng của từng thư mục")
+
+# Skill agent-audit: đường dự phòng phải chạy được khi cache plugin có hai phiên bản, và dùng bản mới nhất. Chỉ ở nơi có skill.
+skill = Path(".claude/skills/agent-audit/SKILL.md")
+bash = a.find_bash() if skill.is_file() else None
+if bash:
+    snip = [x for x in skill.read_text(encoding="utf-8").split("`") if "plugins/cache/" in x]
+    check(len(snip) == 1, f"skill agent-audit phải có đúng một lệnh dự phòng theo cache plugin: {snip}")
+    home = base / "home"
+    for i, ver in enumerate(("moi-nhat", "cu-hon", "cu nhat")):
+        p = home / ".claude/plugins/cache/agents-team-coding/agent-team" / ver / "scripts/audit-agent.sh"
+        p.parent.mkdir(parents=True)
+        p.write_bytes(f'echo "{ver}: $*"\n'.encode("utf-8"))
+        os.utime(str(p), (time.time() - 1000 * i,) * 2)
+    p = subprocess.run([bash, "-c", (snip or ["false"])[0] + " --all"], capture_output=True, env=dict(os.environ, HOME=home.as_posix()))
+    check(p.stdout.decode("utf-8", "replace").strip() == "moi-nhat: --all",
+          f"lệnh dự phòng với ba phiên bản phải chạy bản mới nhất: {p.stdout!r} {p.stderr[-200:]!r}")
+
+(Path(watch) / ".claude/audit-watch.txt").write_bytes(b"\\bdanger-cmd\\b\tm\xe3u\n")
+r, _ = report(base / "t-watch", "--no-replay")
+check([i["cwd"] for i in r.get("A_possible_misses") or []] == [watch], "audit-watch.txt không phải UTF-8 không được làm sập báo cáo")
+
+# audit-agent.sh chạy từ một repo lạ không được chạy json.py của repo đó, kể cả khi dò Python, và vẫn in được tiếng Việt.
+if a.find_bash():
+    inj = base / "json-la"
+    inj.mkdir()
+    (inj / "json.py").write_text("open('da-chay', 'w').close()\n", encoding="utf-8")
+    for extra in ([], ["--out", str(base / "json-la.md")]):
+        p = subprocess.run([a.find_bash(), Path("scripts/audit-agent.sh").resolve().as_posix(), "--transcripts", str(base / "copy-after"), "--no-replay", *extra],
+                           capture_output=True, cwd=str(inj), env=dict(os.environ, LC_ALL="C", PYTHONPATH=str(inj)))
+        said = p.stdout.decode("utf-8", "replace")
+        check(p.returncode == 0 and ("Đã ghi báo cáo" if extra else "# Báo cáo đội agent") in said,
+              f"audit-agent.sh với json.py lạ ở cwd và PYTHONPATH phải chạy được: {p.returncode} {said[:80]!r} {p.stderr[-200:]!r}")
+    check(not (inj / "da-chay").exists(), "audit-agent.sh không được chạy json.py của thư mục hiện tại hay PYTHONPATH")
+
+for f in fails:
+    print("✘", f, file=sys.stderr)
+if fails:
+    sys.exit(f"✘ audit: dữ liệu lạ, riêng tư, an toàn: {len(fails)}/{total} test đỏ")
+print(f"✔ audit: dữ liệu lạ, riêng tư, an toàn: {total} test xanh")
 PYEOF
 exit "$status"

@@ -203,6 +203,19 @@ if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok; else bad "dự án đã đăng ký
 run post-edit-format "$plain" "{\"tool_input\":{\"file_path\":\"$plain/a.py\"}}"
 if [ "$rc" -eq 0 ]; then ok; else bad "post-edit-format qua plugin phải exit 0 (exit $rc)"; fi
 
+# 6a. Thư mục hiện tại có json.py (repo lạ): hook không được nạp nó, `python -c` không có -I thì nạp, tức chạy mã của repo.
+evil="$tmp/evil"
+new_repo "$evil"
+printf 'open("%s/evil-ran", "w").write("x")\n' "$tmp" > "$evil/json.py"
+mkdir -p "$evil/.claude"
+cp -R .claude/hooks "$evil/.claude/hooks"
+cp .claude/settings.json "$evil/.claude/settings.json"
+for h in stop-gate post-edit-format guard-irreversible; do
+  rm -f "$tmp/evil-ran"
+  (cd "$evil" && event_input "$h" | KIT_JSON_TOOL=python CLAUDE_PROJECT_DIR="$evil" bash "$plug/plugin/run-hook.sh" "$h" >/dev/null 2>&1)
+  if [ ! -e "$tmp/evil-ran" ]; then ok; else bad "$h qua plugin: đã chạy json.py của thư mục hiện tại"; fi
+done
+
 # 6b. Không tạo được file tạm (đĩa đầy, TMPDIR không ghi được): run-hook.sh vẫn chuyển input cho hook và giữ mã
 #     thoát của hook. Từng dùng `exec bash "$hook" <<<"$input"`: here-string đi qua file tạm (mọi chuỗi trên bash < 5.1,
 #     chuỗi lớn hơn pipe buffer trên bash ≥ 5.1), redirect lỗi thì exit 1 và Stop gate không chạy (reviewer PR #35).
