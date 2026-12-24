@@ -1278,6 +1278,9 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # với set -u báo lỗi khi mở rộng mảng rỗng).
   dl=("$base")
   unknown="$shc_unknown"
+  # Byte UTF-8 hỏng (chỉ có khi đọc JSON bằng sed): grep, regex của từng hệ đọc qua nó một kiểu, thư mục đọc ra không tin
+  # được. Hỏi. `.` của regex không khớp byte hỏng ở locale nhiều byte; chỉ xét khi có ký tự ngoài ASCII.
+  case "$raw" in *[![:ascii:]]*) [[ $raw =~ $AFU ]] || unknown=1 ;; esac
   longw=""
   # Thư mục của phiên ở nhánh chính thì hỏi ngay, khỏi duyệt mọi cd: lệnh có rất nhiều cd có thể quá timeout (4.3), và
   # mỗi dạng thêm (nháy xé từ khoá thư mục, thân bash -c) là thêm một lượt duyệt.
