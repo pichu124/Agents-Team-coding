@@ -3552,10 +3552,14 @@ def main():
             replayed[key] = r
 
     rows = collections.defaultdict(list)
+    labels = {}  # như replayed: lệnh lặp lại chỉ gắn nhãn một lần
     for cid, c in s.calls.items():
         hist = s.guard.get(cid)
-        now = replayed.get((c["tool"], c["cwd"], c["command"]))
-        sus = suspicious_labels(c["command"], ctx.of(c["cwd"])[1], c["tool"])
+        key = (c["tool"], c["cwd"], c["command"])
+        now = replayed.get(key)
+        if key not in labels:
+            labels[key] = suspicious_labels(c["command"], ctx.of(c["cwd"])[1], c["tool"])
+        sus = labels[key]
         item = dict(c, id=cid, suspicious=sus, guard_then=hist, guard_now=now, approved=who_approved(c["permission"]))
         asked_then = bool(hist and hist["asked"])
         asked_now = now["asked"] if now else None
