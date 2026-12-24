@@ -24,7 +24,8 @@ hook_python() {
 # json_get <json> <khoá.lồng.nhau>: in giá trị chuỗi, số hoặc bool; in rỗng nếu không có.
 json_get() {
   # Bỏ \r: jq/Python trên Windows có thể in xuống dòng kiểu CRLF, làm đường dẫn sai.
-  _json_get_raw "$@" | tr -d '\r'
+  # LC_ALL=C: tr của macOS dừng ở byte UTF-8 hỏng, cắt cụt lệnh và guard không thấy phần sau (CI macOS PR #184).
+  _json_get_raw "$@" | LC_ALL=C tr -d '\r'
 }
 
 _json_get_raw() {
