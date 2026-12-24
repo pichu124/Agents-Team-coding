@@ -21,7 +21,7 @@ fi
 cd "$dir" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$root" || exit 0
-[ -x scripts/check.sh ] || exit 0
+[ -f scripts/check.sh ] || exit 0
 
 # Chống đệ quy: repo đang được stop gate chạy check thì không chạy lồng thêm lần nữa
 # (check.sh chạy test của hook, test lại gọi stop gate).
@@ -78,7 +78,10 @@ if ! text_grep "$changed" -Eqv '^$|\.(md|mdx|txt|rst)$' \
 fi
 
 # KIT_CHECK_ONLY / KIT_CHECK_SKIP (chạy một phần, chỉ cho job CI tách đôi) không được tới đây: gate luôn chạy đủ.
-out="$(unset KIT_CHECK_ONLY KIT_CHECK_SKIP; ./scripts/check.sh 2>&1)"
+# Mất bit chạy thì chạy qua bash, không bỏ qua im lặng.
+run=(./scripts/check.sh)
+[ -x scripts/check.sh ] || run=(bash ./scripts/check.sh)
+out="$(unset KIT_CHECK_ONLY KIT_CHECK_SKIP; "${run[@]}" 2>&1)"
 status=$?
 [ "$status" -eq 0 ] && settle
 
