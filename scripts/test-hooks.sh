@@ -2835,7 +2835,7 @@ fmt_case() {
 }
 fmt="$tmp/fmt proj"
 # prettier đọc .prettierignore, biome tìm biome.json theo cwd.
-prettier_skip='grep -qsxF "${f##*/}" .prettierignore'
+prettier_skip='grep -qsxF "${f##*/}" .prettierignore .gitignore'
 fake_fmt "$fmt/node_modules/.bin/prettier" "$prettier_skip"
 fmt_case 0 "$fmt" "$fmt/src/a.ts" "không có cấu hình prettier thì không được gọi prettier"
 echo '{}' > "$fmt/.prettierrc"
@@ -2847,6 +2847,19 @@ mkdir -p "$fmt/pkg"
 echo '{}' > "$fmt/pkg/.prettierrc"
 fmt_case 0 "$fmt" "$fmt/pkg/src/gen.ts" ".prettierignore ở gốc, .prettierrc ở gói con"
 fmt_case 1 "$fmt" "$fmt/pkg/src/a.ts" "gói con có .prettierrc riêng"
+# .prettierignore ở gói con không được che .prettierignore, .gitignore ở gốc dự án (prettier 3 đọc cả .gitignore).
+: > "$fmt/pkg/.prettierignore"
+fmt_case 0 "$fmt" "$fmt/pkg/src/gen.ts" ".prettierignore ở cả gốc và gói con"
+echo built.ts > "$fmt/.gitignore"
+echo x > "$fmt/pkg/src/built.ts"
+fmt_case 0 "$fmt" "$fmt/pkg/src/built.ts" ".gitignore ở gốc, cấu hình ở gói con"
+# Worktree của chính repo nằm ngoài thư mục dự án thì vẫn format, bằng công cụ của worktree đó; repo khác thì không.
+make_repo "$tmp/fmtwt"
+gitc "$tmp/fmtwt" worktree add -q "$tmp/fmtwt-ngoài" -b fmtwt >/dev/null 2>&1
+fake_fmt "$tmp/fmtwt-ngoài/node_modules/.bin/prettier" "$prettier_skip"
+echo '{}' > "$tmp/fmtwt-ngoài/.prettierrc"
+echo x > "$tmp/fmtwt-ngoài/a.ts"
+fmt_case 1 "$tmp/fmtwt" "$tmp/fmtwt-ngoài/a.ts" "worktree của repo nằm ngoài thư mục dự án"
 # File ngoài dự án (tên thư mục có tên dự án làm tiền tố): không chạy công cụ trong node_modules của repo đó.
 fake_fmt "$fmt 2/node_modules/.bin/prettier" "$prettier_skip"
 echo '{}' > "$fmt 2/.prettierrc"
