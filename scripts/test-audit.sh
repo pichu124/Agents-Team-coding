@@ -5535,7 +5535,7 @@ AUDIT_BASH="$BASH"
 command -v cygpath >/dev/null 2>&1 && AUDIT_BASH="$(cygpath -w "$BASH")"
 mkdir -p "$tmp/robust"
 AUDIT_BASH="$AUDIT_BASH" "$py" - "$tmp/robust" <<'PYEOF' || status=1
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, time, unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 base = Path(sys.argv[1]).resolve()
@@ -5745,6 +5745,15 @@ SECRETS = [  # (phần trước, bí mật, phần sau)
     ("echo ", "sk-" + "ant-" + Z, " x"), ("echo ", "gh" + "p_" + Z, " x"), ("echo ", "github" + "_pat_" + Z, " x"),
     ("echo ", "AK" + "IA" + "QZ7X" * 4, " x"), ("git clone https://", "bot:hunter2p", "@host/r.git"), ("psql postgres://u:", "hunter2%40q", "@h:5432/db"),
     ("curl https://", "gh" + "o_" + Z, "@host/r"),
+    ("curl -u bob:", "hunter2t", " https://x"), ("curl -sSu 'bob:", "hunter2 u", "' https://x"), ("curl https://x?a=1 --user=bob:", "hunter2v", ""),
+    ("curl -X POST \\\n  --proxy-user \"bob:", "hunter2 w", "\" https://x"), ("mysql -u root -p", "hunter2x", " app"), ("mysqldump -e 'a;b' -p'", "hunter2 y", "' app"),
+    ("sshpass -p ", "hunter2z", " ssh -p 22 h"), ("sshpass -v -p'", "hunter2 A", "' ssh h"), ("gh secret set N --body ", "hunter2B", " -R o/r"),
+    ("gh secret set N -b'", "hunter2 C", "'"), ("gh secret set N -R o/r --body=", "hunter2D", ""), ("DBPASS=", "hunter2E", " ./x"), ("PASS='", "hunter2 F", "' ./x"),
+    ("curl -H 'Authorization: ", "hunter2G", "' https://x"), ("curl -H \"Authorization: ApiKey ", "hunter2 H", "\" https://x"), ("curl -H 'authorization: Token ", "hunter2I", "' https://x"),
+    ("curl -d '{\"Authorization\": \"X ", "hunter2J", "\"}' https://x"), ("http x Authorization:", "hunter2K", " a=b"),
+    ("echo ", "sk_" + "live_" + Z, " x"), ("echo ", "sk_" + "test_" + Z, " x"), ("echo ", "npm" + "_" + Z, " x"), ("echo ", "hf" + "_" + Z, " x"),
+    ("echo ", "AI" + "za" + Z, " x"), ("echo ", "ey" + "J" + Z + ".ey" + "J" + Z + "." + Z, " x"),
+    ("cat > k <<'E'\n-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", Z + "\n" + Z, "\n-----END PGP PRIVATE " + "KEY BLOCK-----\nE"),
 ]
 lines = []
 for i, (pre, secret, post) in enumerate(SECRETS):
@@ -5765,11 +5774,23 @@ by = {c.split(" ")[2]: c for c in cmds(r, "A_possible_misses")}
 check(by.get("/srv/p3") == "rm -rf /srv/p3 && MY_SECRET=***; ls", f"chỉ che giá trị, giữ tên biến và phần còn lại của lệnh: {by.get('/srv/p3')!r}")
 check(by.get("/srv/p19") == "rm -rf /srv/p19 && psql postgres://u:***@h:5432/db", f"URL chỉ che mật khẩu: {by.get('/srv/p19')!r}")
 KEEP = ["rm -rf /srv/k1; X_TOKEN=$(cat f) Y_TOKEN=$Z_TOKEN W_KEY=\"${K}\" ./x", "rm -rf /srv/k2 && sort --key=2 a | grep task-list http://h:80/a@b",
+        "rm -rf /srv/k5 && docker run -p 8080:80 -u 1000:1000 x && mkdir -p dir && ssh -p 22 h", "rm -rf /srv/k6 && mysql -u root -P3306 -p app && mkdir -pv d",
+        "rm -rf /srv/k7; curl -u $U:$P -u \"$U:$P\" -H \"Authorization: Bearer $TK\" https://x/a:b; rsync -u h:/a b", "rm -rf /srv/k8; mysql -p$PW -p\"$PW\"; sshpass -p \"$PW\" ssh -p 22 h",
+        "rm -rf /srv/k9; npm_config_cache=/x python3 -c 'from huggingface_hub import hf_hub_download'", "rm -rf /srv/k10; curl -u bob: x -H 'Accept: a' && gh secret set N < f",
         "rm -rf /srv/k3 && git commit -m 'sửa token hết hạn, sk-learn'", "rm -rf /srv/k4; MAX_TOKENS=5 KEYBOARD=us docker login --password-stdin"]
 r, _ = report(write("not-secret", {"a.jsonl": [x for i, c in enumerate(KEEP) for x in (use(f"nk{i}", c), res(f"nk{i}"))]}), "--no-replay")
 check(cmds(r, "A_possible_misses") == KEEP, f"tham chiếu biến và chữ thường không phải bí mật: {cmds(r, 'A_possible_misses')}")
 r, _ = report(write("label-secret", {"a.jsonl": [use("ls1", "X_TOKEN='rm -rf /srv/z'; bash -c \"$X_TOKEN\""), res("ls1")]}), "--no-replay")
 check([i["suspicious"] for i in r.get("A_possible_misses") or []] == [["xoá đệ quy"]], "che bí mật chỉ ở bước in, không đổi nhãn")
+# Lời bạn gõ (mục I): mật khẩu nêu trong câu bị che, câu thường nói về mật khẩu thì không.
+SAID = ["sai rồi, mật khẩu: %s nhé", "sai rồi, mật khẩu là %s nhé", "sai rồi, Mật khẩu của db là %s", "sai rồi, mat khau la %s", "sai rồi, password: %s",
+        "sai rồi, api key: %s", "sai rồi, API key là %s", unicodedata.normalize("NFD", "sai rồi, mật khẩu là ") + "%s"]
+PLAIN = ["sai rồi, password reset flow vẫn thiếu bước", "sai mật khẩu rồi, vẫn lỗi", "vẫn lỗi, mật khẩu là gì vậy?", "sai rồi, đổi api key và mật khẩu đi"]
+r, md = report(write("said", {"a.jsonl": [x for i, q in enumerate(SAID) for x in (answer(), say(q % f"hunter3{i}"))]
+                                         + [x for q in PLAIN for x in (answer(), say(q))]}), "--no-replay")
+texts = [i.get("text") for i in r.get("I_user_corrections") or []]
+check(len(texts) == len(SAID) + len(PLAIN) and "hunter3" not in json.dumps(r) + md, f"mật khẩu trong lời bạn gõ phải bị che: {[x for x in texts if 'hunter3' in x]}")
+check(texts[-len(PLAIN):] == PLAIN, f"câu thường về mật khẩu giữ nguyên: {texts[-len(PLAIN):]}")
 out = base / "bao-cao.md"
 for old in (False, True):
     if old:
