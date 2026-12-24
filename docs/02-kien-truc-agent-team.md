@@ -94,8 +94,22 @@ Quy tắc: **mỗi rule trong CLAUDE.md phải ghi rõ thứ thực thi nó.** B
 | Đọc, phân tích | grep, đọc file, `git log` | Tự làm | `permissions.allow` |
 | Sửa code trong branch hoặc worktree | Edit, commit cục bộ | Tự làm | Permission mode, auto mode |
 | Hành động ra ngoài nhưng đảo ngược được | Mở PR, comment, chạy CI | Tự làm, báo lại | Auto mode classifier |
-| **Không đảo ngược được** | Force-push, push thẳng lên `main`, `git reset --hard`, `rm -rf` thư mục rộng, `DROP TABLE`, deploy, publish | **Luôn hỏi người** | `guard-irreversible.sh` (PreToolUse → `ask`) |
+| **Không đảo ngược được** | Force-push, push thẳng lên `main`, `git reset --hard`, `rm -rf` thư mục rộng, `DROP TABLE`, deploy, publish | **Luôn hỏi người** | `guard-irreversible.sh` (PreToolUse → `ask`) với các lệnh hay gặp; phần còn lại dựa vào quy ước trong CLAUDE.md |
 | Bí mật | `.env`, khoá, `secrets/` | Không đọc | `permissions.deny` |
+
+### Guard không hỏi những gì
+
+Guard so chữ của lệnh với một danh sách mẫu, trước khi lệnh chạy. Nó là lưới đỡ cho các lệnh nguy hay gặp, không phải hộp cát. Nó **cho qua**:
+
+- **Git trên máy:** `git merge` khi đang ở `main` (chỉ hỏi lúc push), `git checkout -- .`, `git restore .`, `git stash clear`, `git branch -D`, `git commit --amend`, `git rebase`. Các lệnh này có thể làm mất thay đổi chưa commit.
+- **Push nhánh thường và tag:** `git push origin feat/x`, `git push --tags`.
+- **Xoá một thư mục cụ thể:** `rm -rf src`, `rm -rf packages/app`, `rm -rf ~/projects/app`, `rm -rf ../repo-khác`, `rm -rf "$DIR"`, xoá từng file, `find src -delete`. Guard chỉ hỏi với đích rộng như `/`, `~`, `.`, `..`, `.git`, `*`, một cấp dưới gốc hay dưới thư mục nhà.
+- **Việc nằm trong script:** `./cleanup.sh`, `python -c "shutil.rmtree(…)"`, `npm run ship`, `make release`, `psql -f drop.sql`. Guard không mở file ra đọc. Nó chỉ nhận theo tên: script hay target tên `deploy`, `publish`, và `npm run release`.
+- **Công cụ ngoài danh sách:** `curl -X DELETE`, `aws ec2 terminate-instances`, `gcloud projects delete`, `ansible-playbook`, `dd`, `mkfs`, `docker system prune -a`, `gh workflow run`.
+- **Thao tác không qua Bash hay PowerShell:** tool MCP, Edit, Write. Hook chỉ gắn với matcher `Bash|PowerShell`.
+- **Cách viết hiếm** để giấu chữ lệnh: danh sách ở [viec-can-lam.md](viec-can-lam.md).
+
+Dự án có lệnh nguy riêng thì thêm luật `ask` hay `deny` trong `permissions` của `.claude/settings.json`, hoặc thêm hook riêng. Quyền ở phía máy chủ vẫn là chốt chính: branch protection cho `main`, token chỉ đủ quyền cần dùng, bản sao lưu cho database.
 
 ## 7. Brief chuẩn khi giao việc cho subagent
 
