@@ -92,10 +92,15 @@ if [ "$count" -gt "$max" ]; then
   printf '{"systemMessage":"Stop gate: ./scripts/check.sh vẫn đỏ sau %s lần chặn liên tiếp. Agent được dừng để bạn xem xét."}\n' "$max"
   exit 0
 fi
-# Đọc lại để biết đã ghi được: không đếm được thì chặn là chặn mãi, nên nhả và nói rõ.
+# Đọc lại để biết đã ghi được. Không đếm được thì dựa vào stop_hook_active (true khi lượt này chạy tiếp vì Stop hook đã
+# chặn): chặn một lần, lần sau nhả và nói rõ, để khỏi lặp vô hạn.
 { echo "$count" > "$state"; } 2>/dev/null
 if [ "$(cat "$state" 2>/dev/null)" != "$count" ]; then
-  printf '{"systemMessage":"Stop gate: ./scripts/check.sh đang đỏ (exit %s) nhưng không ghi được bộ đếm lần chặn trong TMPDIR (mặc định /tmp): thư mục hỏng, hết quyền hay đĩa đầy. Agent được dừng, không chặn, để khỏi lặp vô hạn."}\n' "$status"
+  count=1
+  max=1
+fi
+if [ "$max" = 1 ] && [ "$(cat "$state" 2>/dev/null)" != 1 ] && [ "$(json_get "$input" stop_hook_active)" = true ]; then
+  printf '{"systemMessage":"Stop gate: ./scripts/check.sh đang đỏ (exit %s) nhưng không ghi được bộ đếm lần chặn trong TMPDIR (mặc định /tmp): thư mục hỏng, hết quyền hay đĩa đầy. Agent được dừng sau một lần chặn, để khỏi lặp vô hạn."}\n' "$status"
   exit 0
 fi
 
