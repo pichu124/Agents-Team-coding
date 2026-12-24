@@ -5844,6 +5844,22 @@ watch = kit_repo("watch")
 r, _ = report(write("t-watch", {"a.jsonl": [use("w1", "danger-cmd"), res("w1"), use("w2", "danger-cmd", watch), res("w2")]}), "--no-replay")
 check([i["cwd"] for i in r.get("A_possible_misses") or []] == [watch], "nhãn của lệnh lặp vẫn theo mẫu riêng của từng thư mục")
 
+# Skill agent-audit: đường dự phòng phải chạy được khi cache plugin có hai phiên bản, và dùng bản mới nhất. Chỉ ở nơi có skill.
+skill = Path(".claude/skills/agent-audit/SKILL.md")
+bash = a.find_bash() if skill.is_file() else None
+if bash:
+    snip = [x for x in skill.read_text(encoding="utf-8").split("`") if "plugins/cache/" in x]
+    check(len(snip) == 1, f"skill agent-audit phải có đúng một lệnh dự phòng theo cache plugin: {snip}")
+    home = base / "home"
+    for i, ver in enumerate(("moi-nhat", "cu-hon", "cu nhat")):
+        p = home / ".claude/plugins/cache/agents-team-coding/agent-team" / ver / "scripts/audit-agent.sh"
+        p.parent.mkdir(parents=True)
+        p.write_bytes(f'echo "{ver}: $*"\n'.encode("utf-8"))
+        os.utime(str(p), (time.time() - 1000 * i,) * 2)
+    p = subprocess.run([bash, "-c", (snip or ["false"])[0] + " --all"], capture_output=True, env=dict(os.environ, HOME=home.as_posix()))
+    check(p.stdout.decode("utf-8", "replace").strip() == "moi-nhat: --all",
+          f"lệnh dự phòng với ba phiên bản phải chạy bản mới nhất: {p.stdout!r} {p.stderr[-200:]!r}")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
