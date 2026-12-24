@@ -1391,6 +1391,8 @@ EOF
   # `../ffm"` (repo ở nhánh chính) và hỏi; đường tắt đọc đúng đoạn nháy như bash rồi cho qua. Bộ đọc JSON bằng sed giữ byte
   # thô. Đường tắt phải đọc như last_arg ở đó (giữ: bản mới không cho qua thứ main hỏi).
   [ -d "$tmp/ffm/.git" ] || new_repo "$tmp/ffm" main
+  # Chữ Việt, emoji hợp lệ thì không phải byte hỏng (Git Bash dùng wchar 16 bit, emoji thành hai nửa).
+  expect_guard allow "echo 'Sửa lỗi 🎉 ệ' && git push origin feat/x"
   # tr của macOS dừng ở byte hỏng khi locale là UTF-8 ("Illegal byte sequence"): json_get từng cắt cụt lệnh ở đó, mất
   # `git push` phía sau và guard cho qua (CI macOS PR #184). mactr là tr giả cư xử như vậy. Bash nào mà regex khớp qua byte
   # hỏng thì đọc đúng cả chuỗi, không cần hỏi: bỏ ca.
@@ -1403,6 +1405,15 @@ EOF
   fi
   # shellcheck disable=SC2016
   if ! LC_ALL=C.UTF-8 bash -c 're="^.*\$"; [[ $1 =~ $re ]]' _ "$(printf 'a\377b')" 2>/dev/null; then
+    # Không dính tới thư mục nào ở nhánh chính: chỉ byte hỏng làm hỏi. grep của macOS có thể bỏ cả dòng có byte hỏng, nên
+    # token bị nháy xé (`b'as'h`) không được dựa vào grep.
+    for c in "echo $(printf '\377'); git push" "echo $(printf '\377'); b'as'h -c 'git push'"; do
+      printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s"}}\n' "$work" "$c" > "$tmp/ff.json"
+      case "$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json" 2>/dev/null)" in
+        *'"ask"'*) ok ;;
+        *) bad "guard phải hỏi lệnh push có byte UTF-8 hỏng: $c" ;;
+      esac
+    done
     for qq in '\"' "'"; do
       printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
       for pa in "$PATH" "$tmp/mactr:$PATH"; do
@@ -2189,12 +2200,60 @@ docker volume prune -f
 docker system prune -a --volumes
 aws s3 rm s3://b --recursive
 aws s3 rb s3://b --force
+git checkout main 2>/dev/null && git push
+git checkout main 2>&1 | tail -1 && git push
+git checkout main 2>&1 | tail -1; git merge feat/x 2>&1 | tail -3; git push 2>&1 | tail -3
+git switch main 2>/dev/null; git push
+git checkout main 1>/dev/null && git push
+bash -c 'git checkout main 2>/dev/null && git push'
+git checkout -t origin/main && git push
+git checkout --track origin/main && git push
+git checkout main -- && git push
+git checkout -bmain && git push
+git switch --create=main && git push
+git checkout main && git checkout -b x && git checkout - && git push
+git push origin HEAD:heads/main
+git push --prune origin
+rm -rf "$HOME"/projects
+bash -x deploy.sh
+bash "scripts/deploy.sh" prod
+source ./deploy.sh
+python -u scripts/deploy.py
+npx tsx scripts/deploy.ts
+./bin/deploy prod
+netlify deploy -dp
+gh api "repos/o/r/pulls/1/merge?x=1&y=2" --method PUT
+npm run -s deploy
+npm run -w web deploy
+yarn workspace web deploy
+npx turbo run deploy
+pnpm wrangler deploy
+npx firebase-tools deploy
+pnpm changeset publish
+./gradlew :app:publish
+docker buildx build --push=true .
+vercel remove x
+npx wrangler delete
+gcloud sql instances delete x
+aws s3 sync . s3://b --delete
+podman volume rm x
+npx prisma@5 migrate reset
+npx prisma --schema x migrate reset
+echo FLUSHALL | redis-cli
 EOF
 # Nhiều dòng: SQL ở heredoc hay chuỗi nhiều dòng; chuyển nhánh ở dòng trước.
 expect_guard ask $'psql prod <<\'SQL\'\nDROP TABLE users;\nSQL'
 expect_guard ask $'psql -c "\nDROP TABLE users;\n"'
 expect_guard ask $'git checkout main\ngit merge feat/x\ngit push'
 expect_guard ask $'git push \\\n  --force-with-lease="$BR" \\\n  origin "$BR"'
+expect_guard ask $'git checkout main 2>&1\ngit merge x\ngit push'
+expect_guard ask $'git checkout main # ghi chú\ngit push'
+expect_guard ask $'gh api graphql -f query=\'\nmutation {\n  mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId }\n}\''
+# Tệp tên giống nhánh thì checkout nó không rời nhánh chính.
+echo x > "$work/Makefile"
+expect_guard ask "git checkout main && git checkout Makefile && git push"
+expect_guard allow $'git add \\\n  scripts/deploy.sh \\\n  README.md'
+expect_guard allow $'files=(\n  src/deploy.ts\n)'
 # Lệnh thường ngày gần giống các dạng trên: không được hỏi.
 while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c"; done <<'EOF'
 git push -u origin feat/x>/dev/null
@@ -2281,6 +2340,27 @@ npm version patch
 poetry build
 mvn -B test
 goreleaser release --snapshot --clean
+git checkout main && git pull && git checkout feat/y 2>/dev/null && git push -u origin feat/y
+git checkout main && git pull && git checkout feat/v1.2 && git push origin feat/v1.2
+git checkout main && git pull && git checkout -qb feat/y origin/main && git push -u origin feat/y
+git checkout main && git pull && git checkout -bfeat/y && git push -u origin feat/y
+git switch main && git switch --create=feat/y && git push -u origin feat/y
+cat "scripts/deploy.sh"
+git add "scripts/deploy.sh"
+git diff -- "src/deploy.ts"
+bash -n "scripts/deploy.sh"
+shellcheck "scripts/deploy.sh"
+npx vitest run "src/deploy.test.ts"
+pytest "tests/deploy_test.py" -q
+netlify dev -p 8888
+npx netlify dev -p 3999
+git commit -m "make the deploy script robust"
+git commit -m "just publish the docs"
+git commit -m "yarn release notes"
+git commit -m "fix(sqlite3): delete from cache when expired"
+echo "make sure to publish"
+gcloud run services describe deploy
+docker compose logs push
 EOF
 # Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
 expect_guard ask "git checkout -b x && git push -u origin x" "$on_main"
