@@ -2636,6 +2636,44 @@ sys.stdout.buffer.write(d["reason"].encode("utf-8"))' 2>/dev/null)"
   long_check "output có nháy, \\, tab, ký tự điều khiển" "printf 'a\"b\\\\c\\td\\033[31me\\001f\\nNo such file & \\\\n\\n'" $'a"b\\c\td\033[31me\001f\nNo such file & \\n'
 fi
 
+# Bộ đếm lần chặn. Không đặt AGENT_STOP_GATE_MAX: chặn 3 lần rồi nhả.
+session="test-$$-$RANDOM"
+for n in 1 2 3; do
+  out="$(stop_input "$repo" | env -u AGENT_STOP_GATE_MAX "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  if blocked && text_grep "$out" -qF "(lần chặn $n/3)"; then ok; else bad "stop-gate: mặc định phải chặn lần $n/3 (exit $code) → $out"; fi
+done
+out="$(stop_input "$repo" | env -u AGENT_STOP_GATE_MAX "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+if [ "$code" -eq 0 ] && text_grep "$out" -q systemMessage; then ok; else bad "stop-gate: mặc định phải nhả sau 3 lần chặn (exit $code) → $out"; fi
+# Không phải số nguyên dương (hay dài quá số của bash): dùng 3. Từng so sánh lỗi rồi chặn mãi, hoặc nhả ngay.
+for v in abc 0 -1 1.5 '2 ' 99999999999999999999; do
+  session="test-$$-$RANDOM"
+  out="$(stop_input "$repo" | AGENT_STOP_GATE_MAX="$v" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  if blocked && text_grep "$out" -qF "(lần chặn 1/3)"; then ok; else bad "stop-gate: AGENT_STOP_GATE_MAX='$v' phải dùng 3 (exit $code) → $out"; fi
+done
+# Không ghi được bộ đếm (TMPDIR hỏng, đĩa đầy): nhả kèm lý do. Từng chặn mãi ở "1/3".
+released_no_state() {
+  if [ "$code" -eq 0 ] && text_grep "$out" -q '^{"systemMessage":".*không ghi được bộ đếm.*"}$'; then ok; else bad "stop-gate: $1 thì phải nhả kèm lý do (exit $code) → $out"; fi
+}
+echo x > "$tmp/notdir"
+session="test-$$-$RANDOM"
+out="$(stop_input "$repo" | TMPDIR="$tmp/notdir" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+released_no_state "TMPDIR không phải thư mục"
+# Git Bash không có ulimit -f (ghi vẫn được) thì bỏ ca này. State đã có số 1: ghi lỗi làm file rỗng, đọc lại thành 0.
+nofile bash -c 'echo x > "$0"' "$tmp/ulimit-probe" 2>/dev/null
+if [ ! -s "$tmp/ulimit-probe" ]; then
+  session="test-$$-$RANDOM"
+  run_stop >/dev/null
+  out="$(stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  released_no_state "đĩa đầy"
+fi
+# Máy nhiều người dùng chung /tmp: thư mục agent-stop-gate của người khác (không ghi được) không làm hỏng bộ đếm.
+mkdir -p "$tmp/shared"
+echo x > "$tmp/shared/agent-stop-gate"
+session="test-$$-$RANDOM"
+stop_input "$repo" | TMPDIR="$tmp/shared" "$hooks/stop-gate.sh" >/dev/null 2>&1
+out="$(stop_input "$repo" | TMPDIR="$tmp/shared" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+if blocked && text_grep "$out" -qF "(lần chặn 2/3)"; then ok; else bad "stop-gate: thư mục state phải riêng theo người dùng (exit $code) → $out"; fi
+
 # Commit cục bộ trên nhánh chưa có upstream vẫn là thay đổi chưa push → phải chạy check.
 remote="$tmp/remote.git"
 git init -q --bare "$remote"
