@@ -9,9 +9,6 @@
       "Bash(git status)",
       "Bash(git status *)",
       "Bash(git diff)",
-      "Bash(git diff *)",
-      "Bash(git log *)",
-      "Bash(git show *)",
       "Bash(git blame *)",
       "Bash(git branch)",
       "Bash(git branch --list *)",
@@ -19,10 +16,10 @@
       "Bash(git rev-parse *)"
     ],
     "deny": [
-      "Read(./.env)",
-      "Read(./.env.*)",
-      "Read(./**/*.pem)",
-      "Read(./**/*.key)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
       "Read(./secrets/**)"
     ]
   },

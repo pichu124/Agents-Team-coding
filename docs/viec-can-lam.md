@@ -20,8 +20,6 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard và audit.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi". Làm sau khi có quyết định 3 và 4.
-- **`.env` ở thư mục con (chưa thử).** Luật `Read(./.env)` trong `.claude/settings.json` có thể chỉ chặn file ở gốc repo. Thử trong một phiên Claude Code thật, rồi sửa luật nếu đúng vậy.
-- **Quyền tự động cho `git diff *`, `git log *`, `git show *`.** Các lệnh này có cờ đọc file ngoài repo hoặc ghi ra file (`git diff --no-index`, `--output=`). Xem có nên thu hẹp không.
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
 - **Đối chiếu feature map của skill `verify-kit` với kit định kỳ** (4.5), bằng `/loop` hay `/schedule`. Map từng lệch với trần độ dài của guard mà không ai biết.
 
@@ -31,6 +29,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 - `git-bash.exe -lc '…'` có chạy thân lệnh không; PowerShell thật và bash 4.x thật cho oracle của audit (2.5). Máy cloud không tải được các bản này.
 - Awk BWK bản 20231127: lệnh gán biến 190 KB từng làm guard chạy quá 400 giây (4.10). macOS trên CI đang dùng bản cũ hơn và không bị. macOS đổi awk thì đo lại.
 - Chạy cả kit trong một phiên Claude Code thật trên macOS.
+- Luật `Read(**/.env)` có chặn `apps/web/.env` trong một phiên Claude Code thật không (viết theo tài liệu permissions, chưa thử tay).
 
 ## 4. Lỗ đã biết của guard
 
