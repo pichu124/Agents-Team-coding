@@ -15,6 +15,8 @@
 # - File của kit mà repo đã có và khác bản kit hiện tại: trùng một bản đã commit trong lịch sử kit (dự án chưa
 #   sửa; chỉ khác dòng kết thúc cũng tính là trùng) thì cập nhật luôn. Không trùng bản nào (dự án đã sửa, hoặc
 #   file riêng trùng tên) thì dừng, không chép gì (trừ khi --force).
+# - Đích không ghi được (symlink gãy, thư mục, không có quyền) thì dừng trước khi đụng repo. Lỗi ghi giữa chừng (đĩa
+#   đầy) thì ✘, exit 1, file đang có còn nguyên: ghi ra file tạm cùng thư mục rồi mới thay.
 # Chạy lại nhiều lần vẫn cho cùng kết quả.
 set -uo pipefail
 
@@ -42,6 +44,82 @@ for c in python3 python py; do
     break
   fi
 done
+
+work="$(mktemp -d)" || { echo "✘ không tạo được thư mục tạm" >&2; exit 1; }
+st_tmp=() # file tạm nằm cạnh đích, chờ thay vào st_dst
+st_dst=()
+cleanup() {
+  [ "${#st_tmp[@]}" -gt 0 ] && rm -f "${st_tmp[@]}"
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# resolve <đường>: đặt $real là đích thật khi đi theo symlink (thay file bằng mv thì phải thay đích, không thay symlink).
+resolve() {
+  local l n=0
+  real="$1"
+  while [ -L "$real" ] && [ "$n" -lt 40 ]; do
+    l="$(readlink "$real")"
+    case "$l" in /* | [A-Za-z]:*) real="$l" ;; *) real="${real%/*}/$l" ;; esac
+    n=$((n + 1))
+  done
+}
+# blocked <đường trong repo đích>: không ghi được thì in ✘ kèm lý do, trả về 0. Chỉ xem, không đụng gì. Nhiều file cùng
+# vướng một thư mục thì chỉ in file đầu.
+said=""
+blocked() {
+  local p="$target/$1" d="" why=""
+  if [ -L "$p" ] && [ ! -e "$p" ]; then why="là symlink gãy"
+  elif [ -d "$p" ]; then why="là thư mục"
+  elif [ -e "$p" ] && [ ! -f "$p" ]; then why="không phải file thường"
+  elif [ -e "$p" ] && [ ! -w "$p" ]; then why="không có quyền ghi"
+  else
+    resolve "$p"
+    d="${real%/*}"
+    while [ ! -e "${d:-/}" ] && [ ! -L "$d" ]; do d="${d%/*}"; done
+    d="${d:-/}"
+    if [ -L "$d" ] && [ ! -e "$d" ]; then why="nằm dưới $d là symlink gãy"
+    elif [ ! -d "$d" ]; then why="nằm dưới $d không phải thư mục"
+    elif [ ! -w "$d" ] || [ ! -x "$d" ]; then why="nằm trong $d không có quyền ghi"
+    fi
+  fi
+  [ -n "$why" ] || return 1
+  if [ -n "$d" ]; then
+    [ "$d" != "$said" ] || return 0
+    said="$d"
+  fi
+  echo "✘ không ghi được $1: $why" >&2
+}
+write_failed() { # write_failed <file>: dừng, file đang có của dự án chưa bị đụng tới
+  echo "✘ không ghi được $1 (lỗi ở trên): đã dừng, file này giữ bản cũ. Sửa lỗi rồi chạy lại installer." >&2
+  exit 1
+}
+# stage <nguồn> <đường trong repo đích>: ghi nội dung nguồn ra file tạm cạnh đích và kiểm lại. File đã có thì file tạm
+# lấy quyền của nó. flush thay mọi đích đang chờ: đĩa đầy ở stage thì chưa đích nào đổi.
+stage() {
+  local t
+  resolve "$target/$2"
+  t="$real.kit-tmp.$$"
+  [ -d "${real%/*}" ] || mkdir -p "${real%/*}" || write_failed "$2"
+  st_tmp+=("$t")
+  st_dst+=("$real")
+  if [ -e "$real" ]; then
+    cp -p "$real" "$t" && cat "$1" > "$t"
+  else
+    cp "$1" "$t"
+  fi && cmp -s "$1" "$t" || write_failed "$2"
+  case "$2" in *.sh) [ -x "$t" ] || chmod +x "$t" || write_failed "$2" ;; esac
+}
+flush() {
+  local i=0
+  while [ "$i" -lt "${#st_tmp[@]}" ]; do
+    mv -f "${st_tmp[$i]}" "${st_dst[$i]}" || write_failed "${st_dst[$i]#"$target/"}"
+    i=$((i + 1))
+  done
+  st_tmp=()
+  st_dst=()
+}
+put() { stage "$1" "$2" && flush; }
 
 files=()
 while IFS= read -r f; do
@@ -109,6 +187,29 @@ for f in "${files[@]}"; do
   listed "$f" "$pinned" && [ -e "$target/$f" ] && pin_kept="$pin_kept$f$nl"
 done
 
+settings="$target/.claude/settings.json"
+rules="$target/.claude/rules/agent-team.md"
+attrs="$target/.gitattributes"
+new_attrs=""
+LC_ALL=C grep -qsxF '*.sh text eol=lf' "$attrs" || new_attrs=1
+
+# Mọi đích sắp ghi, kiểm trước khi đụng repo.
+nblocked=0
+for f in "${files[@]}"; do
+  listed "$f" "$pin_kept" && continue
+  blocked "$f" && nblocked=$((nblocked + 1))
+done
+for f in .claude/settings.json .claude/rules/agent-team.md .claude/agent-team-kit.txt; do
+  blocked "$f" && nblocked=$((nblocked + 1))
+done
+[ ! -f "$target/CLAUDE.md" ] && blocked CLAUDE.md && nblocked=$((nblocked + 1))
+[ -n "$new_attrs" ] && blocked .gitattributes && nblocked=$((nblocked + 1))
+blocked .gitignore && nblocked=$((nblocked + 1))
+if [ "$nblocked" -gt 0 ]; then
+  echo "✘ dừng: $nblocked file không ghi được. Sửa các đường dẫn trên rồi chạy lại (chưa đổi gì trong repo)." >&2
+  exit 1
+fi
+
 conflicts=0
 updated=()
 for f in "${files[@]}"; do
@@ -129,20 +230,11 @@ if [ "$conflicts" -gt 0 ]; then
   exit 1
 fi
 
-# CLAUDE.md là symlink gãy thì không tạo được CLAUDE.md ở dưới: dừng ngay, trước khi đụng repo đích (như file trùng và
-# settings.json hỏng).
-if [ -L "$target/CLAUDE.md" ] && [ ! -e "$target/CLAUDE.md" ]; then
-  echo "✘ CLAUDE.md là symlink gãy: xoá hoặc sửa nó rồi chạy lại (chưa đổi gì trong repo)" >&2
-  exit 1
-fi
-
 # Gộp settings.json TRƯỚC khi chép file: JSON hỏng thì dừng mà repo đích chưa bị đụng tới.
-settings="$target/.claude/settings.json"
 merged=""
 if [ -f "$settings" ] && [ -n "$py" ]; then
-  merged="$(mktemp)"
-  errf="$(mktemp)"
-  trap 'rm -f "$merged" "$errf"' EXIT
+  merged="$work/settings.json"
+  errf="$work/err"
   # Heredoc không đặt trong $(...): bash 3.2 (macOS) parse sai trường hợp đó.
   if ! "$py" - "$kit/.claude/settings.json" "$settings" "$merged" 2>"$errf" <<'PYEOF'
 import json, sys
@@ -196,11 +288,18 @@ ncopied=0
 for f in "${files[@]}"; do
   listed "$f" "$pin_kept" && continue
   listed "$f" "$pinned" && echo "⚠ $f có trong kit-pinned nhưng chưa có trong repo: đã chép bản của kit" >&2
-  mkdir -p "$target/$(dirname "$f")"
-  cp "$kit/$f" "$target/$f"
-  case "$f" in *.sh) chmod +x "$target/$f" ;; esac
+  stage "$kit/$f" "$f"
   ncopied=$((ncopied + 1))
 done
+settings_msg=""
+if [ ! -f "$settings" ]; then
+  stage "$kit/.claude/settings.json" .claude/settings.json
+  settings_msg="✔ tạo .claude/settings.json"
+elif [ -n "$merged" ]; then
+  stage "$merged" .claude/settings.json
+  settings_msg="✔ gộp permissions + hooks vào .claude/settings.json"
+fi
+flush
 echo "✔ đã chép $ncopied file của kit"
 if [ -n "$pin_kept" ]; then
   echo "• giữ nguyên $(printf '%s' "$pin_kept" | grep -c .) file ghim trong kit-pinned: của .claude/agent-team-kit.txt"
@@ -222,12 +321,8 @@ if [ "${#updated[@]}" -gt 0 ]; then
   printf '  %s\n' "${updated[@]}"
 fi
 
-if [ ! -f "$settings" ]; then
-  cp "$kit/.claude/settings.json" "$settings"
-  echo "✔ tạo .claude/settings.json"
-elif [ -n "$merged" ]; then
-  cp "$merged" "$settings"
-  echo "✔ gộp permissions + hooks vào .claude/settings.json"
+if [ -n "$settings_msg" ]; then
+  echo "$settings_msg"
 else
   echo "⚠ không có Python: hãy gộp tay phần permissions + hooks từ $kit/.claude/settings.json" >&2
 fi
@@ -274,18 +369,13 @@ own_part() {
 
 kept="CLAUDE.md đã có nên giữ nguyên; "
 if [ ! -f "$target/CLAUDE.md" ]; then
-  if ! cp "$kit/templates/project-CLAUDE.md" "$target/CLAUDE.md"; then
-    echo "✘ không tạo được CLAUDE.md (symlink gãy thì xoá hoặc sửa nó rồi chạy lại)" >&2
-    exit 1
-  fi
+  put "$kit/templates/project-CLAUDE.md" CLAUDE.md
   echo "✔ tạo CLAUDE.md (điền các mục TODO)"
   kept=""
 fi
 
-rules="$target/.claude/rules/agent-team.md"
-mkdir -p "$target/.claude/rules"
 if [ ! -f "$rules" ]; then
-  cp "$rules_tpl" "$rules"
+  put "$rules_tpl" .claude/rules/agent-team.md
   echo "✔ ${kept}quy ước đội ở .claude/rules/agent-team.md"
 else
   has_mark=0
@@ -296,8 +386,8 @@ else
     exit 1
   fi
   own="${own%x}"
-  # Ghi thẳng vào file, không mv từ mktemp: giữ quyền của file.
-  { cat "$rules_tpl"; printf '%s' "$own"; } > "$rules"
+  { cat "$rules_tpl" && printf '%s' "$own"; } > "$work/rules.md" || write_failed .claude/rules/agent-team.md
+  put "$work/rules.md" .claude/rules/agent-team.md
   if [ -n "$own" ]; then
     n=$(($(printf '%s' "$own" | wc -l)))
     echo "✔ ${kept}.claude/rules/agent-team.md: thay phần của kit, giữ $n dòng riêng của dự án"
@@ -360,16 +450,17 @@ if [ -f "$manifest" ]; then
   done < "$manifest"
 fi
 {
-  echo "# Bản Agents-Team-coding cài vào repo này. install-kit.sh ghi file này; chỉ sửa tay mục kit-pinned: (mỗi dòng một file kit giữ nguyên khi cài lại)."
-  echo "# Kit có gì mới: git -C <thư mục kit> log --oneline <kit-commit>..HEAD -- .claude scripts templates"
-  echo "kit-commit: $commit"
-  echo "kit-files:"
-  printf '%s\n' "$kit_list"
-  echo "kit-dropped:"
-  printf '%s' "$dropped"
-  echo "kit-pinned:"
-  printf '%s' "$pinned"
-} > "$manifest"
+  echo "# Bản Agents-Team-coding cài vào repo này. install-kit.sh ghi file này; chỉ sửa tay mục kit-pinned: (mỗi dòng một file kit giữ nguyên khi cài lại)." &&
+    echo "# Kit có gì mới: git -C <thư mục kit> log --oneline <kit-commit>..HEAD -- .claude scripts templates" &&
+    echo "kit-commit: $commit" &&
+    echo "kit-files:" &&
+    printf '%s\n' "$kit_list" &&
+    echo "kit-dropped:" &&
+    printf '%s' "$dropped" &&
+    echo "kit-pinned:" &&
+    printf '%s' "$pinned"
+} > "$work/manifest" || write_failed .claude/agent-team-kit.txt
+put "$work/manifest" .claude/agent-team-kit.txt
 short() { case "$1" in *-dirty) printf '%s-dirty' "${1:0:7}" ;; *) printf '%s' "${1:0:7}" ;; esac; }
 # Bản đã cài mới hơn kit đang dùng (kit-commit không phải tổ tiên của HEAD của kit): file trùng bản mới hơn sẽ được
 # "cập nhật" về bản cũ. Commit lạ với kit (đã xoá, kit khác) hay kit clone nông (lịch sử bị cắt, merge-base không
@@ -390,10 +481,12 @@ if [ "$ndropped" -gt 0 ]; then
   printf '%s' "$dropwarn" | sed 's/^/  /' >&2
 fi
 
-attrs="$target/.gitattributes"
-if ! LC_ALL=C grep -qsxF '*.sh text eol=lf' "$attrs"; then
-  [ -s "$attrs" ] && [ -n "$(tail -c 1 "$attrs")" ] && echo >> "$attrs"
-  echo '*.sh text eol=lf' >> "$attrs"
+if [ -n "$new_attrs" ]; then
+  eol=""
+  [ -s "$attrs" ] && [ -n "$(tail -c 1 "$attrs")" ] && eol="$nl"
+  { [ ! -f "$attrs" ] || cat "$attrs"; } > "$work/attrs" && printf '%s*.sh text eol=lf\n' "$eol" >> "$work/attrs" ||
+    write_failed .gitattributes
+  put "$work/attrs" .gitattributes
   echo "✔ .gitattributes: giữ LF cho *.sh (Windows)"
 fi
 
@@ -416,7 +509,7 @@ if [ "${#ignored[@]}" -gt 0 ]; then
         *) printf '!%s/\n' "${p%%/*}" ;;
       esac
     done
-  } >> "$target/.gitignore"
+  } >> "$target/.gitignore" || write_failed .gitignore
   still=()
   for p in "${ignored[@]}"; do
     git -C "$target" check-ignore -q "$p" && still+=("$p")
@@ -435,7 +528,7 @@ if ! git -C "$target" check-ignore -q artifacts/verify/probe.txt; then
     echo
     echo "# Bằng chứng của verifier (Agents-Team-coding)"
     echo "artifacts/"
-  } >> "$target/.gitignore"
+  } >> "$target/.gitignore" || write_failed .gitignore
   echo "✔ .gitignore: bỏ qua artifacts/ (bằng chứng của verifier)"
 fi
 
