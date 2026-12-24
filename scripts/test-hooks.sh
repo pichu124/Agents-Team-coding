@@ -21,6 +21,11 @@ assert() {
   shift
   if "$@"; then ok; else bad "$msg"; fi
 }
+# in_range <số> <thấp> <cao>: cho assert một điều kiện duy nhất. `assert "…" [ a ] && [ b ]` chỉ đưa `[ a ]` cho assert,
+# `[ b ]` chạy ngoài nên sai cũng không báo (cận trên của các ca đếm việc từng không được kiểm).
+in_range() {
+  [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]
+}
 
 # bash_input <lệnh> [cwd]: JSON PreToolUse cho tool $TOOL (mặc định Bash). Không có jq/Python thì tự escape.
 bash_input() {
@@ -452,6 +457,19 @@ EOF
   for i in $(seq 2 15); do vc="${vc}cd \"../gói-số-$i\" && npm test; "; done
   for i in $(seq 15); do vc="${vc}git -C \"../gói-số-$i/src\" add -A; "; done
   expect_guard allow "${vc}git push origin HEAD" "$vnr"
+  # Cho qua mà nặng (sau #183): ~0,45 giây trên Linux ở main, runner Windows chậm ~10 lần (ngân sách 6 giây; quá thì hỏi
+  # "không kiểm kịp", ca này đỏ). 16 thư mục cd × 15 `git -C` là 240 lần ghép mỗi lượt, mỗi lần resolve_dir quét lại đường
+  # dài (480 lần gọi); vòng đọc nhánh cd -P rồi `cd -P .` rồi về chỗ cũ, cả với -L: 6 lần cd mỗi đường (~1500 cho 256 đường).
+  # Đếm bằng xtrace (không phụ thuộc locale: đường tắt đọc từ có dấu chỉ ở UTF-8).
+  if [ -z "$win" ]; then
+    bash_input "${vc}git push origin HEAD" "$vnr" > "$tmp/vn15.json"
+    guard_trace "$tmp/vn15.json" "${LC_ALL-}"
+    n4="$(gt_count '^\+ resolve_dir ')"
+    n3="$(gt_count '^\+\+ cd ')"
+    assert "monorepo tiếng Việt: cho qua [$mode] → [$gt_out]" [ -z "$gt_out" ]
+    assert "monorepo tiếng Việt: vòng -C khỏi resolve_dir [$mode] → $n4 lần gọi" [ "$n4" -le 16 ]
+    assert "monorepo tiếng Việt: đọc nhánh ít cd hơn [$mode] → $n3 lần cd" in_range "$n3" 256 1100
+  fi
   # Lý do khi vượt ngân sách đếm thành phần trên các đường đã bỏ trùng, như bước kiểm PART_MAX sau vòng lặp (reviewer
   # PR #84): monorepo 62 cd rồi 62 `git -C` tới cùng các đường tuyệt đối ~100 ký tự không có đường nối dồn nào, mà
   # đếm cả bản trùng (dl, cl, RD) thì lý do thành "hơn 60000 thành phần". Đường đệm tới ~100 ký tự để ngân sách
@@ -471,6 +489,17 @@ EOF
   fi
   # Dưới trần thì vẫn đọc như trước (GCX_MAX đếm mỗi -C ở mỗi cách đọc: hỏi từ ~1501 -C không nháy, ~751 có nháy).
   expect_guard allow "$(printf "git -C 'q' status; %.0s" $(seq 300))git push origin HEAD"
+  # Từ cuối là một đoạn nháy đơn giản (`'q'`, `"a b"`): đường tắt đọc thẳng, khỏi last_arg, expand_dir (1200 lần gọi,
+  # ~0,5 giây trên Linux ở main; ca cho qua, chậm thì hỏi thừa). Đếm bằng xtrace.
+  if [ -z "$win" ]; then
+    bash_input "$(printf "git -C 'q' status; %.0s" $(seq 300))git push origin HEAD" "$work" > "$tmp/gitcq.json"
+    guard_trace "$tmp/gitcq.json" "${LC_ALL-}"
+    n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
+    n5="$(gt_count '^\+ ngx=[0-9]+$')"
+    assert "300 git -C 'q': cho qua [$mode] → [$gt_out]" [ -z "$gt_out" ]
+    assert "300 git -C 'q': vết xtrace có đủ lần đọc -C [$mode] → $n5" [ "$n5" -ge 300 ]
+    assert "300 git -C 'q': khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -le 16 ]
+  fi
   # `\\` trong nháy đơn là hai ký tự thường (reviewer PR #79): thay mọi `\\` bằng \003 thì `"` sau nó không còn bị che,
   # ghép với nháy kép phía sau và tách đôi giá trị. Dạng dq2 cũ vẫn bắt được, nên dạng mới phải thêm, không thay.
   expect_guard ask "git -c u='x\\\\\"'\"y z\" \"push\" -f origin feat/x"
@@ -899,6 +928,15 @@ EOF
   # Trần CD_MAX (300) cd mỗi cách đọc (4.3): dưới trần vẫn đọc đúng thư mục, quá trần thì hỏi.
   cds="$(printf 'cd "a b"; %.0s' $(seq 299))"
   expect_guard allow "${cds}cd \"$work\" && git push origin HEAD"
+  if [ -z "$win" ]; then
+    bash_input "${cds}cd \"$work\" && git push origin HEAD" "$work" > "$tmp/cdab.json"
+    guard_trace "$tmp/cdab.json" "${LC_ALL-}"
+    n1="$(gt_count '^\+ ncd=[0-9]+$')"
+    n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
+    assert "299 cd \"a b\": cho qua [$mode] → [$gt_out]" [ -z "$gt_out" ]
+    assert "299 cd \"a b\": vết xtrace có đủ vòng cd [$mode] → $n1" [ "$n1" -ge 299 ]
+    assert "299 cd \"a b\": khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -le 16 ]
+  fi
   expect_guard ask "${cds}cd \"$on_main\" && git push origin HEAD"
   expect_guard ask "${cds}cd x; cd \"$work\" && git push origin HEAD"
   # Trần GC_MAX (git -C × thư mục cd) và SUB_MAX (subshell đọc nhánh): lệnh thường ngày dưới trần vẫn đọc đúng.
@@ -923,7 +961,7 @@ EOF
   nrev="$(grep -cE 'rev-parse --abbrev-ref|symbolic-ref' "$tmp/gitlog.txt")"
   depth="$(cd "$work" && pwd -P | awk -F/ '{ print NF }')"
   assert "guard chỉ được đọc nhánh mỗi thư mục thật một lần [$mode]: 299 cd .. rồi cd nhánh chính → $nrev lần (sâu $depth)" \
-    [ "$nrev" -ge 1 ] && [ "$nrev" -le $((depth + 2)) ]
+    in_range "$nrev" 1 $((depth + 2))
   case "$out" in
     *'nhánh main'*) ok ;;
     *) bad "guard phải hỏi vì nhánh main [$mode], không vì trần số thư mục: 299 cd .. rồi cd nhánh chính → $out" ;;
@@ -944,7 +982,7 @@ EOF
   # Guard phải đọc tới nhánh (lý do nhánh main) và wrapper phải ghi được: không thì 0 lần awk cũng qua mà không kiểm gì.
   case "$out" in
     *'nhánh main'*) assert "xét trần sớm chỉ một lần [$mode]: 299 cd .. rồi cd nhánh chính → $nak lần awk bỏ trùng" \
-      [ "$nak" -ge 1 ] && [ "$nak" -le 4 ] ;;
+      in_range "$nak" 1 4 ;;
     *) bad "guard phải hỏi vì nhánh main (có bọc awk) [$mode]: 299 cd .. rồi cd nhánh chính → $out" ;;
   esac
   # Lượt trùng, đọc lại từng cd và vòng đọc nhánh (bước 2 của PR #182): ca này từng ~0,9 giây trên Linux (gấp ~10 lần trên
@@ -962,9 +1000,9 @@ EOF
         n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
         n3="$(gt_count '^\+\+ cd -[PL] -- ')"
         # Cận dưới: vết rỗng hay khác dạng (BASH_XTRACEFD, PS4 trong môi trường) thì số đếm là 0, test không kiểm gì.
-        assert "299 cd ..: lượt trùng không đọc lại [$mode] → $n1 vòng cd" [ "$n1" -ge 299 ] && [ "$n1" -le 610 ]
-        assert "299 cd ..: cd .. khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -ge 1 ] && [ "$n2" -le 16 ]
-        assert "299 cd ..: <cwd>/..×k khỏi cd khi đọc nhánh [$mode] → $n3 lần cd" [ "$n3" -ge 1 ] && [ "$n3" -le 24 ] ;;
+        assert "299 cd ..: lượt trùng không đọc lại [$mode] → $n1 vòng cd" in_range "$n1" 299 610
+        assert "299 cd ..: cd .. khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -le 16 ]
+        assert "299 cd ..: <cwd>/..×k khỏi cd khi đọc nhánh [$mode] → $n3 lần cd" in_range "$n3" 1 24 ;;
       *) bad "guard phải hỏi vì nhánh main (xtrace) [$mode]: 299 cd .. rồi cd nhánh chính → $gt_out" ;;
     esac
   fi
@@ -1153,7 +1191,8 @@ EOF
       *'hơn 512 đường'*)
         n2="$(gt_count '^\+ (last_arg|expand_dir) ')"
         n5="$(gt_count '^\+ ncd=[0-9]+$')"
-        assert "600 git -C xN/..: khỏi last_arg, expand_dir [$mode] → $n2 lần gọi, $n5 vòng cd" [ "$n5" -ge 1 ] && [ "$n2" -le 16 ] ;;
+        assert "600 git -C xN/..: vết xtrace có vòng cd [$mode] → $n5" [ "$n5" -ge 1 ]
+        assert "600 git -C xN/..: khỏi last_arg, expand_dir [$mode] → $n2 lần gọi" [ "$n2" -le 16 ] ;;
       *) bad "guard phải hỏi vì trần DIR_MAX (xtrace) [$mode]: 600 git -C xN/.. → $gt_out" ;;
     esac
   fi
@@ -1348,6 +1387,44 @@ EOF
   # Ca xấu nhất thật: không nháy nên lệnh không nở, một dạng dài sát 4096 (`cd>` lặp, nặng nhất cho A và A2), và có `$`
   # ở ~2048 (lệnh nở gấp đôi). Chậm quá ngân sách thì guard hỏi và ca đỏ (reviewer).
   HOME="$tmp" expect_guard allow "$(printf 'cd>%.0s' $(seq 1 1350)) .; cd>/dev/null work && git push" "$tmp"
+  # Byte UTF-8 hỏng trong đối số có nháy (reviewer): ở locale UTF-8 regex của last_arg không khớp qua byte đó nên đọc ra
+  # `../ffm"` (repo ở nhánh chính) và hỏi; đường tắt đọc đúng đoạn nháy như bash rồi cho qua. Bộ đọc JSON bằng sed giữ byte
+  # thô. Đường tắt phải đọc như last_arg ở đó (giữ: bản mới không cho qua thứ main hỏi).
+  [ -d "$tmp/ffm/.git" ] || new_repo "$tmp/ffm" main
+  # tr của macOS dừng ở byte hỏng khi locale là UTF-8 ("Illegal byte sequence"): json_get từng cắt cụt lệnh ở đó, mất
+  # `git push` phía sau và guard cho qua (CI macOS PR #184). mactr là tr giả cư xử như vậy. Bash nào mà regex khớp qua byte
+  # hỏng thì đọc đúng cả chuỗi, không cần hỏi: bỏ ca.
+  if [ ! -x "$tmp/mactr/tr" ]; then
+    mkdir -p "$tmp/mactr"
+    # Chỉ giữ phần trước byte hỏng, như tr của macOS.
+    printf '#!/bin/sh\nif [ "$LC_ALL" = C ]; then exec "%s" "$@"; fi\nLC_ALL=C sed "/[^ -~]/{s/[^ -~].*//;q;}" | "%s" "$@"\necho "tr: Illegal byte sequence" >&2\nexit 1\n' \
+      "$(command -v tr)" "$(command -v tr)" > "$tmp/mactr/tr"
+    chmod +x "$tmp/mactr/tr"
+  fi
+  # shellcheck disable=SC2016
+  if ! LC_ALL=C.UTF-8 bash -c 're="^.*\$"; [[ $1 =~ $re ]]' _ "$(printf 'a\377b')" 2>/dev/null; then
+    for qq in '\"' "'"; do
+      printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
+      for pa in "$PATH" "$tmp/mactr:$PATH"; do
+        out="$(PATH="$pa" LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json" 2>/dev/null)"
+        case "$out" in
+          *'"ask"'*) ok ;;
+          *) bad "guard phải hỏi khi lệnh push có byte UTF-8 hỏng [nháy $qq${pa%%":$PATH"}] → [$out]" ;;
+        esac
+      done
+    done
+  fi
+  # Đoạn khớp ~4 KB (`cd>`×1350 rồi ` .`) không có nháy: đối số là từ cuối, khỏi regex `($re)$` của last_arg (bậc hai,
+  # ~0,12 giây mỗi lần, 4 lần trên main). Đếm bằng xtrace.
+  if [ -z "$win" ]; then
+    bash_input "$(printf 'cd>%.0s' $(seq 1 1350)) .; cd>/dev/null work && git push" "$tmp" > "$tmp/cdgt.json"
+    gt_out="$(HOME="$tmp" LC_ALL="${LC_ALL-}" KIT_JSON_TOOL="$mode" bash -x "$hooks/guard-irreversible.sh" < "$tmp/cdgt.json" 2> "$tmp/gtrace.txt")"
+    n2="$(gt_count '^\+ last_arg ')"
+    n1="$(gt_count '^\+ ncd=[0-9]+$')"
+    assert "cd>×1350: cho qua [$mode] → [$gt_out]" [ -z "$gt_out" ]
+    assert "cd>×1350: vết xtrace có vòng cd [$mode] → $n1" [ "$n1" -ge 2 ]
+    assert "cd>×1350: khỏi last_arg trên đoạn dài [$mode] → $n2 lần gọi" [ "$n2" -le 1 ]
+  fi
   HOME="$tmp" expect_guard allow "$(printf 'cd>&%.0s' $(seq 1 495)) .; cd>\$X work && git push" "$tmp"
   # Lượt đổi chỗ đứng (D) là lượt riêng: P giữ dạng N và tiền tố không có `$`, nên cd không đổi thư mục của shell (trong
   # `( … )`, chữ trong chuỗi) hay lần khớp giả sớm hơn (`">$x cd "`) không làm P bỏ sót cd thật sau nó (reviewer).
@@ -1898,6 +1975,38 @@ for mode in $modes; do
     *) ok ;;
   esac
 done
+# Ca trên phải cho qua, mà runner Windows chậm từng chạm ngân sách 6 giây nên hỏi (CI PR #184): lex_awk đọc từng ký tự, ~8
+# lượt trên cả 70 KB. Từ thường nằm giữa hai từ thường không đổi trạng thái nháy và không thể là từ xé, nên lex_awk không
+# cần đọc chúng. awk bọc đếm byte lex_awk nhận. Bỏ qua trên Git Bash như các test đếm việc khác.
+if [ -z "$win" ]; then
+  mkdir -p "$tmp/lexawk"
+  printf '#!/bin/sh\ncase "$*" in *"hh <= nh"*) echo x >> "%s/lexawk.n"; tee -a "%s/lexawk.log" | "%s" "$@"; exit ;; esac\nexec "%s" "$@"\n' \
+    "$tmp" "$tmp" "$realawk" "$realawk" > "$tmp/lexawk/awk"
+  chmod +x "$tmp/lexawk/awk"
+  for mode in $modes; do
+    : > "$tmp/lexawk.log"
+    : > "$tmp/lexawk.n"
+    out="$(PATH="$tmp/lexawk:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/dmnoask.json" 2>/dev/null)"
+    n1="$(($(wc -c < "$tmp/lexawk.log")))"
+    n2="$(($(wc -l < "$tmp/lexawk.n")))"
+    assert "lệnh 70 KB chữ thường: cho qua khi đếm việc [$mode] → [$out]" [ -z "$out" ]
+    assert "lệnh 70 KB chữ thường: lex_awk có chạy [$mode] → $n2 lượt" [ "$n2" -ge 1 ]
+    assert "lệnh 70 KB chữ thường: lex_awk không đọc lại chữ thường [$mode] → $n1 byte, $n2 lượt" [ "$n1" -le 8192 ]
+  done
+fi
+# Bỏ chữ thường trước lex_awk không được làm lọt từ xé, tên lệnh do mở rộng sinh ra, here-doc, nháy hay comment nằm giữa
+# hai đoạn chữ dài (trên 4 KB).
+lw="$(printf 'chữ thường x %.0s' $(seq 400))"
+for mode in $modes; do
+  expect_guard ask "echo $lw; c\$()d '$on_main' && echo $lw && git push origin HEAD"
+  expect_guard ask "echo $lw '\`'; c\`:\`d '$on_main' && git push origin HEAD; echo $lw"
+  expect_guard ask "echo \"$lw \\\" cd q\"; cd '$on_main' && git push origin HEAD; echo $lw"
+  expect_guard ask "echo $lw; if true; then \$X '$on_main'; fi; git push origin HEAD; echo $lw"
+  expect_guard ask "cat << E${nl}$lw don't \` $lw${nl}E${nl}c\`\`d '$on_main' && git push origin HEAD"
+  expect_guard ask "echo a # $lw ' \` $lw${nl}c\$X''d '$on_main' && git push origin HEAD"
+  expect_guard ask "echo $lw c\\${nl}d; \$'\\x63'd '$on_main' && git push origin HEAD; echo $lw"
+  expect_guard allow "echo $lw '\$y' \"\$x\" $lw; git push origin HEAD"
+done
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).
 {
@@ -1953,7 +2062,7 @@ for mode in $modes; do
   out="$(PATH="$tmp/fkcnt:$PATH" LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-qwordu.json")"
   nfk="$(grep -c . "$tmp/fkcnt.log")"
   case "$out" in
-    *'push trong lệnh quá dài'*) assert "PUSH_CMD_MAX hỏi trước khi dựng các dạng [$mode] → $nfk lần grep/sed/awk/tr" [ "$nfk" -ge 1 ] && [ "$nfk" -le 10 ] ;;
+    *'push trong lệnh quá dài'*) assert "PUSH_CMD_MAX hỏi trước khi dựng các dạng [$mode] → $nfk lần grep/sed/awk/tr" in_range "$nfk" 1 10 ;;
     *) bad "guard phải hỏi vì PUSH_CMD_MAX (có bọc grep/sed/awk/tr) [$mode] → [$out]" ;;
   esac
   out="$(KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh" < "$tmp/long-dotparts.json" 2>&1)"
@@ -2011,7 +2120,7 @@ for mode in $modes; do
       *'hơn 2000000 byte'*)
         n1="$(gt_count '^\+ ncd=[0-9]+$')"
         n4="$(gt_count '^\+ resolve_dir ')"
-        assert "dotchain4: chạm BYTE_MAX sau một lượt [$mode] → $n1 vòng cd" [ "$n1" -ge 200 ] && [ "$n1" -le 300 ]
+        assert "dotchain4: chạm BYTE_MAX sau một lượt [$mode] → $n1 vòng cd" in_range "$n1" 200 300
         assert "dotchain4: cd .. khỏi resolve_dir [$mode] → $n4 lần gọi" [ "$n4" -le 8 ] ;;
       *) bad "guard phải đếm BYTE_MAX theo byte (xtrace) [$mode] → [$gt_out]" ;;
     esac
