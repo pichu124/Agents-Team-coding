@@ -12,6 +12,7 @@
 - `dropped` file mà lần cài trước có, kit nay đã bỏ, repo vẫn còn: báo ⚠, không xoá, báo lại tới khi người dùng xoá.
 - `update` kit đổi một file mà dự án chưa sửa: cài lại không `--force` thì exit 0, file được cập nhật. Dự án đã sửa file mà kit đổi thì dừng như `conflict`.
 - `conflict` file của kit bị sửa riêng thì installer dừng, exit 1, không đụng gì.
+- `blocked` đích không ghi được (symlink gãy, không có quyền), hay `.gitignore` bỏ qua cả thư mục `.claude/`: installer dừng với ✘, exit 1, không đụng gì.
 
 ## How to get to it (user POV)
 

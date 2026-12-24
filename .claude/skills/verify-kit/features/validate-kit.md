@@ -6,7 +6,7 @@
 
 - `frontmatter` agent và skill của kit có `name` đúng tên thư mục, có `description`, không có `<` `>`.
 - `links` link nội bộ trong file markdown của kit (và các file truyền làm đối số) không gãy.
-- `hooks` 3 hook của kit được đăng ký, tồn tại, có quyền chạy; matcher của guard khớp cả Bash và PowerShell.
+- `hooks` 3 hook của kit được đăng ký, tồn tại, có quyền chạy; matcher của guard khớp cả Bash và PowerShell; mỗi hook ở đúng sự kiện, timeout của guard từ 10 giây trở lên, `permissions.deny` chặn đủ file bí mật.
 - `pipe-quiet-grep` lint: file shell của kit có `| grep -q` (hoặc `-Eiq`, `--quiet`, `--silent`) thì đỏ, nêu `file:dòng` và cách sửa (`text_grep` của `lib.sh`, hoặc `[ -n "$(...)" ]`).
 - `kit-only` ở repo đã cài, file trùng tên với file chỉ repo kit mới có (`scripts/test-install.sh`, `scripts/install-kit.sh`, `scripts/test-plugin.sh`, `plugin/run-hook.sh`) là của dự án, nên không bị kiểm.
 - `kit-repo` ở repo kit, nó kiểm thêm skill `verify-kit` (frontmatter, link) và manifest plugin chỉ phát 4 skill của kit.
