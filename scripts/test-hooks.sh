@@ -2743,6 +2743,15 @@ sys.stdout.buffer.write(d["reason"].encode("utf-8"))' 2>/dev/null)"
   }
   long_check "output một dòng 200.000 ký tự" "printf '%0200000d loi-cuoi\\n' 0" "000 loi-cuoi"
   long_check "output 45 dòng × 3.500 ký tự" "for i in {1..45}; do printf '%03500d dong-%s\\n' 0 \"\$i\"; done" "0 dong-45"
+  # tail -c của coreutils viết bằng Rust (Ubuntu 25.10 trở lên) có lúc in thừa khi pipe ghi ngắt quãng, lý do vượt 10.000 ký
+  # tự (CI PR #188). tail giả: -c in cả input.
+  mkdir -p "$tmp/uutail"
+  printf '#!/bin/sh\ncase "$1" in -c*) exec cat ;; esac\nexec "%s" "$@"\n' "$(command -v tail)" > "$tmp/uutail/tail"
+  chmod +x "$tmp/uutail/tail"
+  real_path="$PATH"
+  PATH="$tmp/uutail:$PATH"
+  long_check "output 45 dòng × 3.500 ký tự, tail -c in thừa" "for i in {1..45}; do printf '%03500d dong-%s\\n' 0 \"\$i\"; done" "0 dong-45"
+  PATH="$real_path"
   # Ba độ dài đuôi: chỗ cắt theo byte rơi vào từng vị trí trong ký tự 3 byte.
   for t in x xx xxx; do
     long_check "chỗ cắt nằm giữa ký tự UTF-8 (đuôi $t)" "printf 'ệ%.0s' {1..9000}; echo $t" "ệệệ$t"
