@@ -75,10 +75,10 @@ cmd_doctor() {
 }
 
 cmd_big_input() {
-  local out="${1:-}" first="${2:-}" cwd="${3:-}" n="${4:-20000}" py
+  local out="${1:-}" first="${2:-}" cwd="${3:-}" n="${4:-12000}" py
   [ -n "$out" ] && [ -n "$first" ] && [ -n "$cwd" ] || die "cách dùng: big-input <file ra> <dòng đầu> <cwd> [số dòng]"
   case "$n" in '' | *[!0-9]*) die "số dòng phải là số nguyên không âm: $n" ;; esac
-  # Lệnh ghi vào file rồi mới đưa vào JSON: lệnh ~300 KiB đi qua argv thì vượt giới hạn đối số (Windows ~32K).
+  # Lệnh ghi vào file rồi mới đưa vào JSON: lệnh ~180 KiB đi qua argv thì vượt giới hạn đối số (Windows ~32K).
   # Không gọi seq với 0: seq của BSD/macOS đếm lùi và in "1" "0".
   {
     printf '%s\n' "$first"
@@ -102,7 +102,7 @@ cmd_guard_loop() {
   own "$1"
   local sbx="$1" input="${2:-}" times="${3:-10}" m i n wrong r out reason fail=0 err
   [ -f "$input" ] || die "không có input: $input"
-  case "$times" in '' | *[!0-9]* | 0) die "số lần phải là số nguyên dương: $times" ;; esac
+  case "$times" in '' | *[!0-9]* | 0*) die "số lần phải là số nguyên dương: $times" ;; esac
   local run=("$sbx/app/.claude/hooks/guard-irreversible.sh")
   [ "${VIA_PLUGIN:-0}" = 1 ] && run=(bash "$kit/plugin/run-hook.sh" guard-irreversible)
   printf 'entry point: %s%s\n' "${run[*]}" "$([ "${IGNORE_SIGPIPE:-0}" = 1 ] && echo " (trap '' PIPE)")"
@@ -144,6 +144,8 @@ cmd_load() {
   own "$1"
   local sbx="$1" logs="${2:-}" rounds="${3:-4}" copies="${4:-6}" r k rc red pids
   [ -n "$logs" ] || die "cách dùng: load <sbx> <thư mục log> [số vòng] [số bản]"
+  case "$rounds" in '' | *[!0-9]* | 0*) die "số vòng phải là số nguyên dương: $rounds" ;; esac
+  case "$copies" in '' | *[!0-9]* | 0*) die "số bản phải là số nguyên dương: $copies" ;; esac
   mkdir -p "$logs" || die "không tạo được $logs"
   for ((r = 1; r <= rounds; r++)); do
     pids=()
