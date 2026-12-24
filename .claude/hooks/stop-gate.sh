@@ -73,7 +73,7 @@ changed="$(
 )"
 # Tài liệu thì bỏ qua, trừ .txt là đầu vào của công cụ (pip, CMake).
 if ! text_grep "$changed" -Eqv '^$|\.(md|mdx|txt|rst)$' \
-  && ! text_grep "$changed" -Eq '(^|/)((requirements|constraints)[^/]*|CMakeLists)\.txt$'; then
+  && ! text_grep "$changed" -Eq '(^|/)((requirements|constraints)/?[^/]*|CMakeLists)\.txt$'; then
   settle
 fi
 

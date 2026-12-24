@@ -2741,8 +2741,8 @@ gitc "$feat" add new.js
 gate_case chặn "$feat" "file mới chỉ git add"
 gitc "$feat" rm -q -f new.js
 # .txt là file cấu hình của công cụ thì không phải tài liệu.
-for f in requirements.txt sub/requirements-dev.txt constraints.txt CMakeLists.txt; do
-  mkdir -p "$feat/sub"
+for f in requirements.txt sub/requirements-dev.txt requirements/base.txt constraints.txt CMakeLists.txt; do
+  mkdir -p "$(dirname "$feat/$f")"
   echo x > "$feat/$f"
   gate_case chặn "$feat" "chỉ đổi $f"
   gitc "$feat" clean -fdq
