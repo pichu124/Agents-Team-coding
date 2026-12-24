@@ -244,6 +244,52 @@ for sh in "${shell_files[@]}"; do
     err "$sh:$n: \$? đứng sau \$(...) trong cùng lệnh là mã thoát của \$(...), không phải của lệnh trước; lưu rc=\$? ngay sau lệnh rồi dùng \"\$rc\""
   done < <(grep -nE -- '\$\([^;&|]*\$\?' "$sh" | grep -Ev '^[0-9]+:[[:space:]]*#')
 done
+# `assert "…" [ a ] && [ b ]`: bash chỉ đưa `[ a ]` cho assert, `[ b ]` chạy ngoài nên sai cũng không báo test đỏ (cận trên
+# của các ca đếm việc trong test-hooks từng không được kiểm, #184). awk nối các dòng của một lệnh (`\`, `&&` hay `||` cuối
+# dòng, trừ `\` nằm trong comment), thay phần trong nháy và $(...) bằng _, bỏ comment, rồi tìm assert ở vị trí lệnh có && hay || nối sang một phép kiểm
+# ([, [[, test, in_range, grep). In số dòng đầu của lệnh. split(s, a, "") như lex_awk của guard: chạy trên BWK, mawk, gawk.
+assert_chain='
+  function mask(s,   ch, n, i, c, st, d, o) {
+    n = split(s, ch, ""); d = 0; o = ""; cut = 0
+    for (i = 1; i <= n; i++) {
+      c = ch[i]
+      if (st[d] == "q") { if (c == "\047") d--; o = o "_"; continue }
+      if (c == "\\") { i++; o = o "__"; continue }
+      if (st[d] == "d") {
+        if (c == "\"") d--
+        else if (c == "$" && ch[i + 1] == "(") { st[++d] = "c"; i++; o = o "_" }
+        o = o "_"; continue
+      }
+      if (c == "\"") { st[++d] = "d"; o = o "_"; continue }
+      if (c == "\047") { st[++d] = "q"; o = o "_"; continue }
+      if (c == "$" && ch[i + 1] == "(") { st[++d] = "c"; i++; o = o "__"; continue }
+      if (d) {
+        if (c == "(") st[++d] = "c"
+        else if (c == ")") d--
+        o = o "_"; continue
+      }
+      if (c == "#" && (i == 1 || ch[i - 1] ~ /[ \t;&|()]/)) { cut = 1; break }
+      o = o c
+    }
+    return o
+  }
+  function check(m) {
+    if (m ~ /(^|[;&|(){]|(^|[ \t;])(then|do|else))[ \t]*assert[ \t]([^;&|]|>&)*(&&|\|\|)[ \t]*(![ \t]+)?(\[|(test|in_range|grep)[ \t])/) print first
+  }
+  { sub(/\r$/, "") }
+  cmd == "" { first = FNR }
+  { cmd = cmd $0 }
+  /\\$/ { mask(cmd); if (!cut) { sub(/\\$/, " ", cmd); next } }
+  cmd !~ /assert/ { cmd = ""; next }
+  { m = mask(cmd) }
+  m ~ /(&&|\|\|)[ \t]*$/ { cmd = m " "; next }
+  { check(m); cmd = "" }
+  END { if (cmd ~ /assert/) check(mask(cmd)) }'
+for sh in "${shell_files[@]}"; do
+  while read -r n; do
+    err "$sh:$n: assert \"…\" [ a ] && [ b ] chỉ đưa [ a ] cho assert, [ b ] sai cũng không báo. Dùng in_range hay một hàm gộp điều kiện, hoặc tách hai assert"
+  done < <(LC_ALL=C awk "$assert_chain" "$sh" | tr -d '\r')
+done
 # `$tên` dính liền ký tự ngoài ASCII (`$msg…`): bash 3.2 của macOS đọc byte đó vào tên biến, `set -u` giết script.
 hib="$(printf '[\200-\377]')"
 for sh in "${shell_files[@]}"; do

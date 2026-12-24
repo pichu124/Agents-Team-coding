@@ -2005,6 +2005,13 @@ for mode in $modes; do
   expect_guard ask "cat << E${nl}$lw don't \` $lw${nl}E${nl}c\`\`d '$on_main' && git push origin HEAD"
   expect_guard ask "echo a # $lw ' \` $lw${nl}c\$X''d '$on_main' && git push origin HEAD"
   expect_guard ask "echo $lw c\\${nl}d; \$'\\x63'd '$on_main' && git push origin HEAD; echo $lw"
+  # Từ thường sát một từ không thường phải được giữ (reviewer PR #184): `command` trước $X, dấu phân cách sau `<<` ở cuối
+  # dòng, dấu phân cách rồi `-`; bỏ nhầm thì $X nằm trong thân here-doc hay không còn ở vị trí lệnh.
+  expect_guard ask "echo $lw; A=1 command \$X '$on_main' && git push origin HEAD"
+  expect_guard ask "cat << E${nl}$lw don't $lw${nl}E${nl}\$X '$on_main' && git push origin HEAD"
+  expect_guard ask "cat << E - $lw${nl}$lw don't $lw${nl}E${nl}\$X '$on_main' && git push origin HEAD"
+  # Đường tắt của dạng che `\"`: bản đã bỏ chữ thường vẫn phải thấy `\"` trong nháy kép.
+  expect_guard ask "echo $lw \"x\\\" cd q\"; cd \"$tmp/a b\"/../main\\ repo && git push origin HEAD"
   expect_guard allow "echo $lw '\$y' \"\$x\" $lw; git push origin HEAD"
 done
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
