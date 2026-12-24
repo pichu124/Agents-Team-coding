@@ -2677,6 +2677,15 @@ if [ ! -s "$tmp/ulimit-probe" ]; then
   out="$(STOP_ACTIVE=true stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   released_no_state "đĩa đầy"
 fi
+# File đếm còn số cũ mà không ghi được nữa (ổ thành chỉ đọc): từng đọc ra số 1 cũ, tưởng ghi được và chặn mãi. Thư mục ở
+# chỗ của file đếm thì echo > lỗi với mọi người dùng (root bỏ qua chmod); cat giả in số cũ.
+mkdir -p "$tmp/oldcount" "$tmp/oldstate"
+new_session
+mkdir -p "$tmp/oldstate/agent-stop-gate-$UID/$session.count"
+printf '#!/bin/sh\ncase "$*" in *.count) echo 1 ;; *) exec "%s" "$@" ;; esac\n' "$(command -v cat)" > "$tmp/oldcount/cat"
+chmod +x "$tmp/oldcount/cat"
+out="$(STOP_ACTIVE=true stop_input "$repo" | PATH="$tmp/oldcount:$PATH" TMPDIR="$tmp/oldstate" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+released_no_state "file đếm còn số cũ, không ghi được"
 # Máy nhiều người dùng chung /tmp: thư mục agent-stop-gate của người khác (không ghi được) không làm hỏng bộ đếm.
 mkdir -p "$tmp/shared"
 echo x > "$tmp/shared/agent-stop-gate"
