@@ -2201,6 +2201,10 @@ rm -rf /tmp/x
 rm -rf /tmp/*
 rm -rf ../old-build
 rm -rf "$TMPDIR/x"
+rm -rf "${OUT:?}/x"
+rm -rf "${BUILD_DIR}/dist"
+rm -rf "$(mktemp -d)/x"
+find "${OUT}/x" -delete
 rm -rf ~/.cache/pip/http
 rm -rf /home/user/app/dist
 rm -f .git/index.lock
@@ -3006,15 +3010,18 @@ out="$(run_stop "$feat")"; code=$?
 assert "stop-gate: đã push hết thì cho dừng (exit $code)" [ "$code" -eq 0 ]
 
 # Sàn số ca "phải hỏi": được thêm, không được bớt. Bớt ca để guard dễ dãi hơn phải là quyết định
-# của người, sửa scripts/guard-ask-floor trong cùng thay đổi để người review thấy.
+# của người, sửa scripts/guard-ask-floor trong cùng thay đổi để người review thấy. Sàn sát số ca của máy có ít ca nhất
+# (Windows bỏ ~12 ca so với Linux); thêm ca thì nâng sàn theo, không thì xoá cả một danh sách ca vẫn xanh.
 floor_file="$root/scripts/guard-ask-floor"
 if [ -f "$floor_file" ]; then
   floor="$(tr -dc '0-9' < "$floor_file")"
-  if [ "$ask_count" -lt "${floor:-0}" ]; then
+  if [ -z "$floor" ]; then
+    bad "scripts/guard-ask-floor không có số: sàn số ca 'phải hỏi' không còn canh gì"
+  elif [ "$ask_count" -lt "$floor" ]; then
     bad "số ca 'phải hỏi' giảm còn $ask_count, dưới sàn ${floor} trong scripts/guard-ask-floor"
   else
     ok
-    [ "$ask_count" -gt "${floor:-0}" ] && printf '• guard: %s ca phải hỏi, có thể nâng scripts/guard-ask-floor lên %s\n' "$ask_count" "$ask_count"
+    [ "$ask_count" -gt "$((floor + 20))" ] && printf '• guard: %s ca phải hỏi, nên nâng scripts/guard-ask-floor lên %s\n' "$ask_count" "$((ask_count - 16))"
   fi
 fi
 
