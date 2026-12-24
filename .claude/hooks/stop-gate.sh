@@ -45,7 +45,7 @@ settle() {
 
 # Thay đổi = chưa commit + commit chưa có trên remote (có upstream thì so với upstream,
 # không có thì lấy commit chưa nằm trên remote nào). Repo không có remote thì lấy commit sau commit đã xét; phiên chưa
-# xét lần nào thì từ chỗ rẽ khỏi nhánh chính cục bộ, hoặc từ HEAD hiện tại (không biết commit đầu phiên).
+# xét lần nào thì từ lúc phiên bắt đầu (timestamp đầu trong transcript), không biết thì từ chỗ rẽ khỏi nhánh chính cục bộ.
 # -m --first-parent: git log mặc định không in file của merge commit. quotePath=false để tên file có dấu
 # không bị in thành "\303\272..." rồi lọt qua bộ lọc đuôi .md.
 changed="$(
@@ -58,11 +58,16 @@ changed="$(
     elif [ -n "$(git remote)" ]; then
       git -c core.quotePath=false log -m --first-parent --name-only --format= HEAD --not --remotes
     else
-      base="$(git rev-parse -q --verify "$(cat "$seen")^{commit}")" || {
-        base="$(git merge-base HEAD refs/heads/main || git merge-base HEAD refs/heads/master || git rev-parse -q --verify HEAD)"
-        echo "$base" > "$seen"
-      }
-      git -c core.quotePath=false log -m --first-parent --name-only --format= "$base..HEAD"
+      since="$(head -n 50 "$(json_get "$input" transcript_path)" | grep -o '"timestamp":"[0-9T:-]*' | head -n 1 | cut -d '"' -f 4)"
+      if base="$(git rev-parse -q --verify "$(cat "$seen")^{commit}")"; then
+        set -- "$base..HEAD"
+      elif [ -n "$since" ]; then
+        set -- --since="$since +0000" HEAD
+      else
+        base="$(git merge-base HEAD refs/heads/main || git merge-base HEAD refs/heads/master)"
+        set -- "${base:-HEAD}..HEAD"
+      fi
+      git -c core.quotePath=false log -m --first-parent --name-only --format= "$@"
     fi
   } 2>/dev/null
 )"
