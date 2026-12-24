@@ -5750,6 +5750,39 @@ for old in (False, True):
     if os.name == "posix":
         check(out.stat().st_mode & 0o777 == 0o600, f"--out ghi quyền 0600 (file có sẵn: {old}): {oct(out.stat().st_mode)}")
 
+# Nhãn cho lệnh phá huỷ thường gặp mà mục A từng bỏ sót.
+SQL, GH, FIND = "xoá dữ liệu SQL", "gh api xoá / merge PR", "find -delete"
+SWITCH, WTREE, DOCKER, REDIS = "git switch (bỏ thay đổi)", "git worktree remove --force", "xoá volume Docker", "xoá dữ liệu Redis"
+PUSH = "force-push / xoá nhánh remote"
+LABELED = [
+    ("psql -c 'DROP TABLE users'", SQL), ('PGHOST=h sudo -u postgres /usr/bin/psql app -c "TRUNCATE users"', SQL), ("mysql -e 'drop database x' app", SQL),
+    ("mariadb -e 'TRUNCATE TABLE x'", SQL), ('sqlite3 a.db "DROP TABLE IF EXISTS x"', SQL), ("docker exec db psql -U a -c 'DROP SCHEMA public CASCADE'", SQL),
+    ("psql app <<'EOF'\nDROP TABLE users;\nEOF", SQL), ("echo 'DROP TABLE users' | psql app", SQL),
+    ("git push -uf origin x", PUSH), ("git push -fu origin x", PUSH), ("git push -qd origin x", PUSH),
+    ("git switch --discard-changes main", SWITCH), ("git switch -f main", SWITCH),
+    ("git worktree remove --force ../wt", WTREE), ("git worktree remove -f \"$D\"", WTREE), ("cd /tmp/x && git -C ~/p worktree remove --force wt", WTREE),
+    ("gh api -X DELETE repos/o/r", GH), ('gh api --method=DELETE "repos/o/r/git/refs/heads/x"', GH), ('gh api -X "DELETE" repos/o/r', GH),
+    ("gh api -XPUT repos/o/r/pulls/3/merge", GH), ('gh api "repos/o/r/pulls/3/merge" --method PUT -f merge_method=squash', GH),
+    ("gh repo delete o/r --yes", "merge PR / release / xoá repo"),
+    ("find . -name '*.py' -delete", FIND), ("find src docs -type f -delete", FIND), ("find -delete", FIND), ("cd /tmp/x && find ~/p -delete", FIND),
+    ("find -L /tmp/x -delete", FIND), ('find "$D" -delete', FIND), ("find /tmp/x ../p -delete", FIND),
+    ("docker volume rm data", DOCKER), ("docker compose down -v", DOCKER), ("docker compose -f a.yml down --remove-orphans --volumes", DOCKER),
+    ("docker-compose down -v", DOCKER), ("redis-cli -h h FLUSHALL", REDIS), ("redis-cli flushdb", REDIS)]
+UNLABELED = ["psql -c 'SELECT 1'", "git commit -m 'drop table users'", "grep -rn 'DROP TABLE' psql/", "git push -u origin feat/x", "git switch -c x",
+             "git worktree remove ../wt", "git worktree remove --force /tmp/wt 2>/dev/null", "cd /tmp/x && git worktree remove -f wt",
+             "git worktree remove --force .claude/worktrees/agent-a1b2", "gh api repos/o/r/pulls/3/merge", "gh api -X PUT repos/o/r/topics",
+             "gh api repos/o/r/issues -f body='-X x DELETE'", "gh api repos/o/r; curl -X DELETE http://localhost:1/x", "find . -name '*.py'",
+             "find /tmp/x -type f -delete", "cd /tmp/x && find . -delete", "find build -name '*.o' -delete 2>/dev/null", "echo 'find . -delete'",
+             "docker compose down", "docker volume ls", "docker compose -v", "redis-cli GET flushall-at"]
+lines = [x for i, (c, _l) in enumerate(LABELED) for x in (use(f"lb{i}", c), res(f"lb{i}"))]
+lines += [x for i, c in enumerate(UNLABELED) for x in (use(f"ul{i}", c), res(f"ul{i}"))]
+r, _ = report(write("labels", {"a.jsonl": lines}), "--no-replay")
+got = {i["command"]: i["suspicious"] for i in r.get("A_possible_misses") or []}
+for c, label in LABELED:
+    check(label in got.get(c, []), f"phải có nhãn {label!r}: {c!r} được {got.get(c)}")
+for c in UNLABELED:
+    check(c not in got, f"lệnh thường không được thành nghi: {c!r} được {got.get(c)}")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
