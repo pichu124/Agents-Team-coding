@@ -2719,7 +2719,7 @@ if [ -n "$py" ]; then
   # Máy không có jq (Windows): JSON chặn do Python in, phải parse được và giữ đủ lý do.
   new_session
   out="$(stop_input "$repo" | KIT_JSON_TOOL=python AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
-  reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.read()); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
+  reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.buffer.read().decode("utf-8")); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
   case "$reason" in "block|"*"lần chặn 1/9"*) ok ;; *) bad "stop-gate qua Python: JSON chặn phải parse được, có lý do → $out" ;; esac
 
   # Output của check dài hay có ký tự lạ: vẫn phải chặn bằng JSON hợp lệ (UTF-8 chặt), lý do giữ phần cuối của output và

@@ -97,7 +97,9 @@ if [ "$count" -gt "$max" ]; then
 fi
 # Đọc lại để biết đã ghi được. Không đếm được thì dựa vào stop_hook_active (true khi lượt này chạy tiếp vì Stop hook đã
 # chặn): chặn một lần, lần sau nhả và nói rõ, để khỏi lặp vô hạn.
-{ echo "$count" > "$state"; } 2>/dev/null
+# Ghi trong subshell: đĩa đầy thì echo của bash 3.2 (macOS) giữ lại chữ chưa ghi được và in nó ra stdout ở lần in sau, làm
+# hỏng JSON của hook.
+(echo "$count" > "$state") 2>/dev/null
 if [ "$(cat "$state" 2>/dev/null)" != "$count" ]; then
   count=1
   max=1
