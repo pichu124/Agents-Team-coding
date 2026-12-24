@@ -948,7 +948,8 @@ if [ -z "$hits" ]; then
     */deploy*)
       # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
       dx1='?'
-      case "$raw" in *'<<'*) dx1="" ;; esac
+      lt='<'
+      case "$raw" in *"$lt$lt"*) dx1="" ;; esac
       if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{]|(^|[[:space:]])(ssh|su|eval)[[:space:]][^;&|]*[\"'])[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
         hits=1
         reason="chạy script deploy"
