@@ -2505,8 +2505,14 @@ make_repo() {
 }
 repo="$tmp/stop"
 make_repo "$repo"
-session="test-$$-$RANDOM"
-stop_input() { printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","stop_hook_active":false}' "$session" "$1"; }
+# Đếm, không dùng $RANDOM: vài chục phiên trong 32768 số thì có lúc trùng, bộ đếm lần chặn cộng dồn.
+sessions=0
+new_session() {
+  sessions=$((sessions + 1))
+  session="test-$$-$sessions"
+}
+new_session
+stop_input() { printf '{"hook_event_name":"Stop","session_id":"%s","cwd":"%s","transcript_path":"%s","stop_hook_active":false}' "$session" "$1" "${TRANSCRIPT:-}"; }
 run_stop() { stop_input "${1:-$repo}" | AGENT_STOP_GATE_MAX=2 "$hooks/stop-gate.sh" 2>/dev/null; }
 # Chặn = JSON {"decision":"block"} với exit 0, hoặc exit 2 khi không có jq/Python.
 blocked() {
@@ -2580,7 +2586,7 @@ code=$?
 assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới check.sh (exit $code) → $out" [ "$code" -eq 0 ]
 assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới check.sh → $out" [ -z "$out" ]
 
-session="test-$$-$RANDOM"
+new_session
 out="$(stop_input "$repo" | KIT_JSON_TOOL=sed AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
 # Không chặn bằng exit 2 ở đây: stderr mang output của check, có "No such file" thì Claude Code có thể coi là hook lỗi
 # (không chặn).
@@ -2592,7 +2598,7 @@ chmod +x "$tmp/bad awk/awk"
 err2="$tmp/err2 repo"
 make_repo "$err2"
 printf '#!/usr/bin/env bash\necho "cat: x: No such file or directory"\nexit 1\n' > "$err2/scripts/check.sh"
-session="test-$$-$RANDOM"
+new_session
 out="$(stop_input "$err2" | KIT_JSON_TOOL=sed PATH="$tmp/bad awk:$PATH" CLAUDE_PROJECT_DIR="$err2" "$hooks/stop-gate.sh" 2>"$tmp/stop.err")"; code=$?
 assert "stop-gate: không dựng được JSON thì vẫn chặn bằng exit 2 (exit $code) → $out" [ "$code" -eq 2 ]
 case "$(cat "$tmp/stop.err")" in
@@ -2602,7 +2608,7 @@ esac
 
 if [ -n "$py" ]; then
   # Máy không có jq (Windows): JSON chặn do Python in, phải parse được và giữ đủ lý do.
-  session="test-$$-$RANDOM"
+  new_session
   out="$(stop_input "$repo" | KIT_JSON_TOOL=python AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.read()); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
   case "$reason" in "block|"*"lần chặn 1/9"*) ok ;; *) bad "stop-gate qua Python: JSON chặn phải parse được, có lý do → $out" ;; esac
@@ -2616,7 +2622,7 @@ if [ -n "$py" ]; then
     local m
     printf '#!/usr/bin/env bash\n%s\nexit 1\n' "$2" > "$longr/scripts/check.sh"
     for m in $modes; do
-      session="test-$$-$RANDOM"
+      new_session
       out="$(stop_input "$longr" | KIT_JSON_TOOL="$m" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
       reason="$(printf '%s' "$out" | "$py" -c '
 import json, sys
@@ -2637,7 +2643,7 @@ sys.stdout.buffer.write(d["reason"].encode("utf-8"))' 2>/dev/null)"
 fi
 
 # Bộ đếm lần chặn. Không đặt AGENT_STOP_GATE_MAX: chặn 3 lần rồi nhả.
-session="test-$$-$RANDOM"
+new_session
 for n in 1 2 3; do
   out="$(stop_input "$repo" | env -u AGENT_STOP_GATE_MAX "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   if blocked && text_grep "$out" -qF "(lần chặn $n/3)"; then ok; else bad "stop-gate: mặc định phải chặn lần $n/3 (exit $code) → $out"; fi
@@ -2646,7 +2652,7 @@ out="$(stop_input "$repo" | env -u AGENT_STOP_GATE_MAX "$hooks/stop-gate.sh" 2>/
 if [ "$code" -eq 0 ] && text_grep "$out" -q systemMessage; then ok; else bad "stop-gate: mặc định phải nhả sau 3 lần chặn (exit $code) → $out"; fi
 # Không phải số nguyên dương (hay dài quá số của bash): dùng 3. Từng so sánh lỗi rồi chặn mãi, hoặc nhả ngay.
 for v in abc 0 -1 1.5 '2 ' 99999999999999999999; do
-  session="test-$$-$RANDOM"
+  new_session
   out="$(stop_input "$repo" | AGENT_STOP_GATE_MAX="$v" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   if blocked && text_grep "$out" -qF "(lần chặn 1/3)"; then ok; else bad "stop-gate: AGENT_STOP_GATE_MAX='$v' phải dùng 3 (exit $code) → $out"; fi
 done
@@ -2655,13 +2661,13 @@ released_no_state() {
   if [ "$code" -eq 0 ] && text_grep "$out" -q '^{"systemMessage":".*không ghi được bộ đếm.*"}$'; then ok; else bad "stop-gate: $1 thì phải nhả kèm lý do (exit $code) → $out"; fi
 }
 echo x > "$tmp/notdir"
-session="test-$$-$RANDOM"
+new_session
 out="$(stop_input "$repo" | TMPDIR="$tmp/notdir" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
 released_no_state "TMPDIR không phải thư mục"
 # Git Bash không có ulimit -f (ghi vẫn được) thì bỏ ca này. State đã có số 1: ghi lỗi làm file rỗng, đọc lại thành 0.
 nofile bash -c 'echo x > "$0"' "$tmp/ulimit-probe" 2>/dev/null
 if [ ! -s "$tmp/ulimit-probe" ]; then
-  session="test-$$-$RANDOM"
+  new_session
   run_stop >/dev/null
   out="$(stop_input "$repo" | nofile "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   released_no_state "đĩa đầy"
@@ -2669,7 +2675,7 @@ fi
 # Máy nhiều người dùng chung /tmp: thư mục agent-stop-gate của người khác (không ghi được) không làm hỏng bộ đếm.
 mkdir -p "$tmp/shared"
 echo x > "$tmp/shared/agent-stop-gate"
-session="test-$$-$RANDOM"
+new_session
 stop_input "$repo" | TMPDIR="$tmp/shared" "$hooks/stop-gate.sh" >/dev/null 2>&1
 out="$(stop_input "$repo" | TMPDIR="$tmp/shared" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
 if blocked && text_grep "$out" -qF "(lần chặn 2/3)"; then ok; else bad "stop-gate: thư mục state phải riêng theo người dùng (exit $code) → $out"; fi
@@ -2685,17 +2691,17 @@ gitc "$feat" checkout -q -b feat/x
 echo "x" > "$feat/app.js"
 gitc "$feat" add app.js
 gitc "$feat" commit -q -m "feat: app"
-session="test-$$-$RANDOM"
+new_session
 out="$(run_stop "$feat")"; code=$?
 assert "stop-gate: commit chưa push trên nhánh không có upstream phải bị chặn khi check đỏ (exit $code)" blocked
 gitc "$feat" push -q -u origin feat/x >/dev/null 2>&1
-session="test-$$-$RANDOM"
+new_session
 out="$(run_stop "$feat")"; code=$?
 assert "stop-gate: đã push hết thì cho dừng (exit $code)" [ "$code" -eq 0 ]
 
 # gate_case <chặn|cho dừng> <repo> <tên ca>: một lần Stop ở phiên mới (KEEP=1: giữ phiên).
 gate_case() {
-  [ -n "${KEEP:-}" ] || session="test-$$-$RANDOM"
+  [ -n "${KEEP:-}" ] || new_session
   out="$(stop_input "$2" | "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   if [ "$1" = chặn ]; then
     assert "stop-gate: $3 thì phải chặn khi check đỏ (exit $code) → $out" blocked
@@ -2746,23 +2752,29 @@ gitc "$feat" checkout -q --no-track -b merged-docs origin/feat/x
 gitc "$feat" merge -q --no-ff -m merge docs
 gate_case "cho dừng" "$feat" "merge commit cục bộ chỉ mang vào tài liệu"
 
-# Repo không có remote: so với nhánh chính cục bộ, hoặc với HEAD ở lần Stop đầu của phiên. Check đã xanh (hay chưa có gì
-# mới) thì các lượt sau chỉ hỏi đáp không chạy check lại.
+# Repo không có remote: commit từ lúc phiên bắt đầu (dòng đầu có timestamp của transcript), không biết thì so với nhánh
+# chính cục bộ. Check đã xanh (hay chưa có gì mới) thì các lượt sau chỉ hỏi đáp không chạy check lại.
 solo="$tmp/solo"
+export GIT_COMMITTER_DATE='1577836800 +0000' # 2020-01-01: có trước phiên
 new_repo "$solo" main
 make_repo "$solo"
+unset GIT_COMMITTER_DATE
 echo GREEN >> "$solo/.git/info/exclude"
-gate_case "cho dừng" "$solo" "không remote, nhánh chính, chưa có gì mới"
+printf '%s\n' '{"type":"summary"}' '{"type":"user","timestamp":"2021-01-01T00:00:00.123Z"}' '{"type":"user","timestamp":"2099-01-01T00:00:00.123Z"}' > "$tmp/transcript.jsonl"
+gate_case "cho dừng" "$solo" "không remote, nhánh chính, không biết lúc bắt đầu phiên"
+export TRANSCRIPT="$tmp/transcript.jsonl"
+gate_case "cho dừng" "$solo" "không remote, phiên chưa commit gì"
 commit_file "$solo" a.js
-KEEP=1 gate_case chặn "$solo" "không remote, commit mới trên nhánh chính giữa phiên"
+gate_case chặn "$solo" "không remote, commit trên nhánh chính ngay lượt đầu của phiên"
 touch "$solo/GREEN"
 KEEP=1 gate_case "cho dừng" "$solo" "không remote, check xanh"
 rm "$solo/GREEN"
 KEEP=1 gate_case "cho dừng" "$solo" "không remote, lượt hỏi đáp sau khi check đã xanh"
 echo y > "$solo/b.js"
-gate_case chặn "$solo" "không remote, file chưa commit"
+KEEP=1 gate_case chặn "$solo" "không remote, file chưa commit"
 commit_file "$solo" b.js
 KEEP=1 gate_case chặn "$solo" "không remote, commit luôn phần đang bị chặn"
+unset TRANSCRIPT
 gitc "$solo" checkout -q -b feat/y
 gate_case "cho dừng" "$solo" "không remote, nhánh mới bằng nhánh chính"
 commit_file "$solo" c.js
