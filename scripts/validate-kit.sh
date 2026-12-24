@@ -111,7 +111,8 @@ for md in "${md_files[@]}"; do
 done
 
 # In mỗi lỗi một dòng ASCII cho phần bash dịch: "event <hook> <sự kiện>", "timeout <giây>", "deny <file bí mật>". Chỉ xét hook
-# của kit trong chính dự án (hook_name y hệt bản trong install-kit.sh, sửa thì sửa cả hai). Luật deny so theo tác dụng (dạng gitignore) trên một file mẫu, không so chữ: dự án được viết rộng hơn.
+# của kit trong chính dự án (hook_name y hệt bản trong install-kit.sh, sửa thì sửa cả hai). Luật deny so theo tác
+# dụng (dạng gitignore) trên một file mẫu, không so chữ: dự án được viết rộng hơn.
 settings_lint='
 import json, os, re, sys
 def hook_name(cmd, root):
