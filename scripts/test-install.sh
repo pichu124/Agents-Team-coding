@@ -31,6 +31,13 @@ assert() {
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# validate-kit gọi shellcheck trên cùng bộ file của kit ở mọi lần chạy (~12 giây mỗi lần, hơn 40 lần). Mặc định dùng bản giả;
+# ca O chạy bản thật (PATH="$real_path") một lần ở repo đích và một lần ở bản chép repo kit.
+real_path="$PATH"
+mkdir "$tmp/fake shellcheck"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/fake shellcheck/shellcheck"
+chmod +x "$tmp/fake shellcheck/shellcheck"
+PATH="$tmp/fake shellcheck:$PATH"
 new_repo() {
   mkdir -p "$1"
   git -C "$1" init -q
@@ -470,13 +477,13 @@ done
 echo 'if then' >> "$o/plugin/run-hook.sh" # lỗi cú pháp: bash -n cũng không được chạy trên file của dự án
 install "$o"
 assert "O: install phải exit 0 khi dự án có file trùng tên mà kit không chép" [ $? -eq 0 ]
-out="$(cd "$o" && ./scripts/validate-kit.sh 2>&1)"
+out="$(cd "$o" && PATH="$real_path" ./scripts/validate-kit.sh 2>&1)"
 assert "O: validate-kit không được kiểm file shell của dự án → $out" [ $? -eq 0 ]
 p="$tmp/kit copy"
 mkdir -p "$p/.claude"
 cp -R "$kit/.claude/agents" "$kit/.claude/skills" "$kit/.claude/hooks" "$kit/.claude/settings.json" "$p/.claude/"
 cp -R "$kit/.claude-plugin" "$kit/plugin" "$kit/scripts" "$p/"
-(cd "$p" && ./scripts/validate-kit.sh >/dev/null 2>&1)
+(cd "$p" && PATH="$real_path" ./scripts/validate-kit.sh >/dev/null 2>&1)
 assert "O: validate-kit trong bản chép repo kit phải xanh" [ $? -eq 0 ]
 for f in $repo_only; do
   printf 'printf x %s grep -q x\n' "$bar" >> "$p/$f"
@@ -1475,6 +1482,484 @@ awk -v f="$pin_drop" '!(on && $0 == f) { print } $0 == "kit-pinned:" { on = 1 }'
 cp "$tmp/man-unpin" "$pt/$man"
 "$pk/scripts/install-kit.sh" "$pt" > "$tmp/out" 2> "$tmp/err"
 assert "AV: bỏ ghim file kit đã bỏ thì phải lại báo kit đã bỏ → $(cat "$tmp/err")" grep -qxF "  $pin_drop" "$tmp/err"
+
+# AW. Không ghi được thì phải ✘ và exit khác 0. Trước đây lỗi ghi bị bỏ qua, vẫn báo ✔: đĩa đầy để lại guard bị cắt còn
+#     8 KB, cho qua force-push. Đích không ghi được thì dừng trước khi đụng repo; lỗi khi đang chép thì file cũ còn nguyên.
+snap() { # snap <repo>: tên mọi file, file tạm sót lại và nội dung đã đổi so với commit
+  (cd "$1" && find . -path ./.git -prune -o -print | sort && git status --porcelain 2>/dev/null)
+}
+wk="$tmp/write kit"
+new_repo "$wk"
+kit_copy "$wk"
+commit_all "$wk" kit1
+wt="$tmp/disk full"
+new_repo "$wt"
+run_kit "$wk" "$wt"
+commit_all "$wt" "cài kit1"
+for f in "$arch_p" "$guard_p" .claude/hooks/lib.sh; do echo "# dòng kit2" >> "$wk/$f"; done
+commit_all "$wk" kit2
+(trap '' XFSZ; ulimit -f 8; head -c 20000 /dev/zero > "$tmp/fsize-probe") 2>/dev/null
+if [ "$(($(wc -c < "$tmp/fsize-probe")))" -lt 20000 ]; then
+  snap "$wt" > "$tmp/snap-before"
+  (trap '' XFSZ; ulimit -f 8; run_kit "$wk" "$wt")
+  rc=$?
+  assert "AW: đĩa đầy khi cập nhật thì phải exit khác 0 → $(cat "$tmp/out")" [ "$rc" -ne 0 ]
+  assert "AW: đĩa đầy phải báo ✘ kèm tên file → $(cat "$tmp/err")" grep -qF "✘ không ghi được $guard_p" "$tmp/err"
+  if grep -q '^✔ đã chép' "$tmp/out"; then bad "AW: đĩa đầy thì không được báo ✔ đã chép"; else ok; fi
+  assert "AW: đĩa đầy thì mọi file kit phải giữ bản cũ nguyên vẹn, không sót file tạm → $(snap "$wt" | diff "$tmp/snap-before" - | head -n 5)" \
+    [ "$(snap "$wt")" = "$(cat "$tmp/snap-before")" ]
+else
+  printf '⚠ bỏ qua ca AW đĩa đầy: máy này không có ulimit -f\n'
+fi
+run_kit "$wk" "$wt"
+rc=$?
+assert "AW: hết lỗi ghi thì chạy lại phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AW: chạy lại phải cập nhật guard" cmp -s "$wk/$guard_p" "$wt/$guard_p"
+
+n=0
+for spec in "dir:.claude/settings.json" "dir:CLAUDE.md" "dir:.gitattributes" "dir:.gitignore" "dir:$man" \
+  "dir:.claude/hooks/lib.sh" "file:.claude/rules" "file:scripts" "file:.claude" \
+  "link:.claude/settings.json" "link:.claude/hooks/lib.sh" "link:.claude/rules/agent-team.md" "link:scripts"; do
+  n=$((n + 1))
+  wb="$tmp/blocked $n"
+  p="${spec#*:}"
+  new_repo "$wb"
+  case "$p" in */*) mkdir -p "$wb/${p%/*}" ;; esac
+  case "$spec" in
+    dir:*) mkdir "$wb/$p" ;;
+    file:*) echo "file của dự án" > "$wb/$p" ;;
+    link:*) ln -s khong-co/khong-co "$wb/$p" 2>/dev/null; [ -L "$wb/$p" ] || continue ;;
+  esac
+  snap "$wb" > "$tmp/snap-before"
+  run_install "$wb" --force
+  rc=$?
+  assert "AW: $spec chặn đường ghi thì phải exit khác 0 → $(cat "$tmp/out")" [ "$rc" -ne 0 ]
+  assert "AW: $spec: phải báo ✘ kèm đường dẫn → $(cat "$tmp/err")" grep -q "^✘.*$p" "$tmp/err"
+  assert "AW: $spec: phải dừng trước khi đụng repo → $(snap "$wb" | diff "$tmp/snap-before" - | head -n 3)" [ "$(snap "$wb")" = "$(cat "$tmp/snap-before")" ]
+done
+
+# Không có quyền ghi (chạy bằng root hay trên Windows thì chmod không chặn được: bỏ qua).
+wp="$tmp/read only"
+new_repo "$wp"
+run_install "$wp"
+commit_all "$wp" "cài kit"
+chmod 555 "$wp/.claude/hooks"
+if [ ! -w "$wp/.claude/hooks" ]; then
+  run_install "$wp"
+  rc=$?
+  assert "AW: thư mục không có quyền ghi thì phải exit khác 0" [ "$rc" -ne 0 ]
+  assert "AW: thư mục không có quyền ghi thì phải báo ✘ → $(cat "$tmp/err")" grep -q '^✘.*\.claude/hooks' "$tmp/err"
+fi
+chmod 755 "$wp/.claude/hooks"
+
+# Index đang bị khoá (git khác chạy dở): file đã chép đủ nên vẫn exit 0, nhưng phải báo là chưa đặt được bit chạy.
+wx="$tmp/index locked"
+new_repo "$wx"
+: > "$wx/.git/index.lock"
+run_install "$wx"
+rc=$?
+assert "AW: index bị khoá: file vẫn cài đủ thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AW: index bị khoá: phải báo ⚠ chưa đặt được quyền chạy → $(cat "$tmp/err")" grep -q '^⚠ .*quyền chạy' "$tmp/err"
+
+# .claude là symlink: git không theo dõi được file bên trong, nhưng scripts/*.sh vẫn phải được đặt bit chạy.
+wy="$tmp/linked claude"
+new_repo "$wy"
+mkdir "$tmp/shared claude"
+if ln -s "../shared claude" "$wy/.claude" 2>/dev/null && [ -L "$wy/.claude" ]; then
+  run_install "$wy"
+  rc=$?
+  assert "AW: .claude là symlink thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+  mode="$(git -C "$wy" ls-files -s scripts/check.sh)"
+  case "$mode" in 100755*) ok ;; *) bad "AW: .claude là symlink: scripts/check.sh vẫn phải có bit chạy trong index → $mode" ;; esac
+  if grep -q 'quyền chạy' "$tmp/err"; then bad "AW: .claude là symlink: không được báo ⚠ quyền chạy → $(cat "$tmp/err")"; else ok; fi
+fi
+
+# Thay file bằng file tạm không được đổi quyền của file, cũng không được biến symlink còn tốt thành file thường.
+ws="$tmp/shared settings"
+new_repo "$ws"
+mkdir -p "$ws/.claude" "$ws/shared"
+printf '{"enabledPlugins": {}}\n' > "$ws/shared/settings.json"
+chmod 600 "$ws/shared/settings.json"
+perm_before="$(ls -l "$ws/shared/settings.json" | cut -c1-10)"
+if ln -s ../shared/settings.json "$ws/.claude/settings.json" 2>/dev/null && [ -L "$ws/.claude/settings.json" ]; then
+  run_install "$ws"
+  rc=$?
+  assert "AW: settings.json là symlink còn tốt thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+  assert "AW: symlink settings.json phải còn là symlink" [ -L "$ws/.claude/settings.json" ]
+  assert "AW: phải gộp hook vào file mà symlink trỏ tới" json_has "$ws/shared/settings.json" hooks
+  assert "AW: không được đổi quyền của file mà symlink trỏ tới" \
+    [ "$(ls -l "$ws/shared/settings.json" | cut -c1-10)" = "$perm_before" ]
+fi
+
+# AX. Đích là thư mục con của một repo: đặt bit chạy phải đúng file trong thư mục con. Trước đây --cacheinfo tính đường
+#     dẫn từ gốc repo nên đè index của file trùng tên ở gốc (scripts/check.sh của dự án thành bản của kit).
+xs="$tmp/mono repo"
+new_repo "$xs"
+mkdir -p "$xs/scripts" "$xs/pkg/app"
+echo 'echo cua-goc' > "$xs/scripts/check.sh"
+run_install "$xs/pkg/app"
+commit_all "$xs" "cài kit vào thư mục con"
+git -C "$xs" update-index --chmod=-x pkg/app/scripts/check.sh # bản commit từ Windows thiếu bit chạy
+git -C "$xs" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m "thiếu bit chạy"
+root_entry="$(git -C "$xs" ls-files -s scripts/check.sh)"
+run_install "$xs/pkg/app"
+rc=$?
+assert "AX: cài lại vào thư mục con phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AX: không được đụng index của file trùng tên ở gốc repo → $(git -C "$xs" ls-files -s scripts/check.sh)" \
+  [ "$(git -C "$xs" ls-files -s scripts/check.sh)" = "$root_entry" ]
+case "$(git -C "$xs" ls-files -s pkg/app/scripts/check.sh)" in
+  100755*) ok ;;
+  *) bad "AX: script trong thư mục con phải có bit chạy trong index → $(git -C "$xs" ls-files -s pkg/app/scripts/check.sh)" ;;
+esac
+
+# AY. .gitignore có `.claude/` (cả thư mục): ngoại lệ không bật lại được file bên trong. Phải dừng trước khi chép và không
+#     thêm gì vào .gitignore; trước đây chép xong mới dừng, mỗi lần chạy thêm một khối trùng.
+yd="$tmp/ignore whole dir"
+new_repo "$yd"
+printf 'node_modules/\n.claude/\n' > "$yd/.gitignore"
+commit_all "$yd" "gitignore"
+snap "$yd" > "$tmp/snap-before"
+for i in 1 2; do
+  run_install "$yd"
+  rc=$?
+  assert "AY: .claude/ bị ignore cả cụm thì phải exit khác 0 (lần $i)" [ "$rc" -ne 0 ]
+  assert "AY: phải dừng trước khi đụng repo (lần $i) → $(snap "$yd" | diff "$tmp/snap-before" - | head -n 3)" \
+    [ "$(snap "$yd")" = "$(cat "$tmp/snap-before")" ]
+  assert "AY: phải nêu luật đang chặn (lần $i) → $(cat "$tmp/err")" grep -q '^✘.*\.gitignore:2:\.claude/' "$tmp/err"
+done
+printf 'node_modules/\n.claude/*\n' > "$yd/.gitignore"
+run_install "$yd"
+rc=$?
+assert "AY: đổi thành .claude/* thì phải cài được → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+if git -C "$yd" check-ignore -q .claude/agents/architect.md; then bad "AY: agent vẫn bị ignore"; else ok; fi
+# Luật khớp thẳng file (*.md) thì ngoại lệ cho thư mục cũng không bật lại được: như trên. Luật ở .gitignore gốc của repo khi
+# đích là thư mục con, và luật ở .git/info/exclude, cũng phải được tính.
+for spec in "*.md:.gitignore:." ".claude/:.gitignore:sub" ".claude/:.git/info/exclude:."; do
+  rule="${spec%%:*}"
+  where="${spec#*:}"
+  yi="$tmp/ignore rule ${where##*:} $(printf '%s' "$spec" | wc -c | tr -d ' ')"
+  new_repo "$yi"
+  mkdir -p "$yi/${where##*:}" "$yi/.git/info"
+  echo "$rule" >> "$yi/${where%%:*}"
+  snap "$yi" > "$tmp/snap-before"
+  run_install "$yi/${where##*:}"
+  rc=$?
+  assert "AY: luật $spec: phải exit khác 0" [ "$rc" -ne 0 ]
+  assert "AY: luật $spec: phải dừng trước khi đụng repo → $(snap "$yi" | diff "$tmp/snap-before" - | head -n 3)" \
+    [ "$(snap "$yi")" = "$(cat "$tmp/snap-before")" ]
+done
+# Luật **/.claude/* ở .gitignore gốc, đích là thư mục con: ngoại lệ ghi ở .gitignore của thư mục con là đủ. Cài lại không thêm.
+ys="$tmp/ignore parent"
+new_repo "$ys"
+mkdir -p "$ys/sub"
+printf '**/.claude/*\n' > "$ys/.gitignore"
+run_install "$ys/sub"
+rc=$?
+assert "AY: **/.claude/* ở gốc repo, cài vào thư mục con phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+if git -C "$ys/sub" check-ignore -q .claude/agents/architect.md; then bad "AY: agent ở thư mục con vẫn bị ignore"; else ok; fi
+cp "$ys/sub/.gitignore" "$tmp/ys-ignore"
+run_install "$ys/sub"
+assert "AY: cài lại không được đổi .gitignore" cmp -s "$tmp/ys-ignore" "$ys/sub/.gitignore"
+
+# AZ. Hook của kit đăng ký bằng câu lệnh viết khác (bash "$CLAUDE_PROJECT_DIR/.claude/hooks/…") vẫn là hook đó: không đăng ký
+#     lần hai (Stop gate chạy check hai lần mỗi lượt). Timeout thấp hơn bản kit thì nâng và báo (guard bị giết trước khi
+#     trả lời thì lệnh chạy mà không hỏi); cao hơn hay không đặt thì giữ. Hook ở thư mục nhà không phải của dự án.
+hook_dump() { # hook_dump <settings.json> <event>: mỗi hook một dòng "timeout matcher lệnh"
+  "$py" -c 'import json, sys
+for g in json.load(open(sys.argv[1], encoding="utf-8"))["hooks"].get(sys.argv[2], []):
+    for h in g["hooks"]:
+        print(h.get("timeout", "-"), g.get("matcher", "-"), h["command"])' "$1" "$2" | tr -d '\r'
+}
+hz="$tmp/other command form"
+new_repo "$hz"
+mkdir -p "$hz/.claude"
+cat > "$hz/.claude/settings.json" <<'EOF'
+{"hooks": {
+  "PreToolUse": [{"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-irreversible.sh\"", "timeout": 5}]}],
+  "PostToolUse": [{"matcher": "Edit|Write", "hooks": [
+    {"type": "command", "command": "bash ${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit-format.sh"},
+    {"type": "command", "command": "./tools/lint.sh", "timeout": 3}]}],
+  "Stop": [{"hooks": [
+    {"type": "command", "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.sh\"", "timeout": 900}]}]
+}}
+EOF
+run_install "$hz"
+rc=$?
+hz_s="$hz/.claude/settings.json"
+assert "AZ: install phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+got="$(hook_dump "$hz_s" PreToolUse)"
+want='10 Bash|PowerShell bash "$CLAUDE_PROJECT_DIR/.claude/hooks/guard-irreversible.sh"'
+assert "AZ: guard phải có một đăng ký, matcher thêm PowerShell, timeout nâng lên 10 → $got" [ "$got" = "$want" ]
+got="$(hook_dump "$hz_s" PostToolUse)"
+want='- Edit|Write bash ${CLAUDE_PROJECT_DIR}/.claude/hooks/post-edit-format.sh
+3 Edit|Write ./tools/lint.sh'
+assert "AZ: format phải có một đăng ký, không tự thêm timeout; hook riêng giữ nguyên → $got" [ "$got" = "$want" ]
+got="$(hook_dump "$hz_s" Stop)"
+want='900 - bash "$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.sh"'
+assert "AZ: Stop gate phải có một đăng ký, giữ timeout cao hơn của dự án → $got" [ "$got" = "$want" ]
+assert "AZ: phải báo đã nâng timeout của guard → $(cat "$tmp/out")" \
+  grep -q '^✔ nâng timeout của guard-irreversible\.sh từ 5 lên 10 giây' "$tmp/out"
+assert "AZ: chỉ báo hook có timeout bị nâng → $(cat "$tmp/out")" [ "$(grep -c 'nâng timeout' "$tmp/out")" = 1 ]
+cp "$hz_s" "$tmp/hz-settings"
+run_install "$hz"
+assert "AZ: chạy lại không được đổi settings.json" cmp -s "$tmp/hz-settings" "$hz_s"
+if grep -q 'nâng timeout' "$tmp/out"; then bad "AZ: chạy lại thì không còn gì để nâng → $(cat "$tmp/out")"; else ok; fi
+hh="$tmp/home hook"
+new_repo "$hh"
+mkdir -p "$hh/.claude"
+echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "~/.claude/hooks/stop-gate.sh", "timeout": 5}]}]}}' \
+  > "$hh/.claude/settings.json"
+run_install "$hh"
+got="$(hook_dump "$hh/.claude/settings.json" Stop)"
+want='5 - ~/.claude/hooks/stop-gate.sh
+600 - "$CLAUDE_PROJECT_DIR"/.claude/hooks/stop-gate.sh'
+assert "AZ: hook trùng tên ở thư mục nhà phải giữ nguyên, hook của dự án vẫn được đăng ký → $got" [ "$got" = "$want" ]
+# Chỉ các cách viết đường của chính dự án mới là hook của kit; đường tuyệt đối tới chỗ khác thì không, và guard của kit vẫn
+# phải được đăng ký. validate-kit nhận hook theo cùng quy tắc: không đòi timeout ở hook ngoài dự án.
+hp="$tmp/hook path"
+new_repo "$hp"
+mkdir -p "$hp/.claude"
+hp_root="$(cd "$hp" && { pwd -W 2>/dev/null || pwd; })" # -W: dạng C:/... của Git Bash
+g=guard-irreversible.sh
+hp_run() { # hp_run <phần đứng trước .claude/hooks/>: cài với guard viết như vậy, timeout 5; đặt $got, $out, $rc
+  printf '{"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "bash \\"%s\\"", "timeout": 5}]}]}}\n' \
+    "$1.claude/hooks/$g" > "$hp/.claude/settings.json"
+  run_install "$hp"
+  got="$(hook_dump "$hp/.claude/settings.json" PreToolUse)"
+  out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
+  rc=$?
+}
+# shellcheck disable=SC2088  # ~ là chữ của câu lệnh
+for pre_ in '~/' /Users/alice/ /root/ "$hp_root/other/" "$hp_root-2/"; do
+  hp_run "$pre_"
+  want="5 Bash|PowerShell bash \"$pre_.claude/hooks/$g\"
+10 Bash|PowerShell \"\$CLAUDE_PROJECT_DIR\"/.claude/hooks/$g"
+  assert "AZ: hook ở $pre_ không phải của dự án: giữ nguyên, đăng ký thêm guard của kit → $got" [ "$got" = "$want" ]
+  assert "AZ: hook ở $pre_: validate-kit không được đòi timeout của nó → $out" [ "$rc" -eq 0 ]
+done
+# shellcheck disable=SC2016  # $CLAUDE_PROJECT_DIR là chữ của câu lệnh
+for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' "$hp_root/"; do
+  hp_run "$pre_"
+  want="10 Bash|PowerShell bash \"$pre_.claude/hooks/$g\""
+  assert "AZ: hook ở '$pre_' là của dự án: một đăng ký, timeout nâng lên 10 → $got" [ "$got" = "$want" ]
+  assert "AZ: hook ở '$pre_': validate-kit phải xanh → $out" [ "$rc" -eq 0 ]
+  "$py" -c 'import sys; p = sys.argv[1]; s = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(s.replace("\"timeout\": 10", "\"timeout\": 5"))' \
+    "$hp/.claude/settings.json"
+  out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
+  case "$out" in *"timeout của $g là 5 giây"*) ok ;; *) bad "AZ: hook ở '$pre_' timeout 5: validate-kit phải báo → $out" ;; esac
+done
+
+# BA. check.sh không được xanh khi check không chạy. Script của kit mất bit chạy (chmod, giải nén zip) vẫn phải chạy; dự án
+#     tự nhận diện (không có scripts/check.local.sh) mà thiếu công cụ hay package.json hỏng thì đỏ. PATH chỉ có các lệnh
+#     check.sh cần (bọc lệnh thật) nên máy có sẵn pytest cũng không che được ca thiếu; npm, make, pytest, node là lệnh giả.
+ck_bin="$tmp/check bin"
+mkdir -p "$ck_bin"
+fake() { # fake <tên lệnh> <thân script>
+  printf '#!%s\n%s\n' "$BASH" "$2" > "$ck_bin/$1"
+  chmod +x "$ck_bin/$1"
+}
+for t in bash env dirname tr grep find git; do fake "$t" "exec \"$(command -v "$t")\" \"\$@\""; done
+ck_repo() { # ck_repo <thư mục>: repo chỉ có check.sh, đã commit
+  new_repo "$1"
+  mkdir -p "$1/scripts"
+  cp "$kit/scripts/check.sh" "$1/scripts/"
+}
+ck() { # ck <repo> [BIẾN=giá trị...]: chạy check.sh với PATH ở trên, đặt $out và $rc
+  local d="$1"
+  shift
+  out="$(cd "$d" && env -u CI -u KIT_SELFTEST PATH="$ck_bin" "$@" "$BASH" scripts/check.sh 2>&1)"
+  rc=$?
+}
+ck_red() { # ck_red <mô tả> <chuỗi phải có>
+  assert "BA: $1 phải đỏ → $out" [ "$rc" -ne 0 ]
+  case "$out" in *"$2"*) ok ;; *) bad "BA: $1 phải báo '$2' → $out" ;; esac
+}
+ck_green() { # ck_green <mô tả> <chuỗi phải có>
+  assert "BA: $1 phải xanh → $out" [ "$rc" -eq 0 ]
+  case "$out" in *"$2"*) ok ;; *) bad "BA: $1 phải có '$2' → $out" ;; esac
+}
+
+# Script của kit mất bit chạy: vẫn chạy, và đỏ khi nó đỏ. Ở repo kit, test-plugin.sh cũng vậy.
+cx="$tmp/no exec bit"
+ck_repo "$cx"
+mkdir -p "$cx/plugin" "$cx/.claude-plugin"
+echo '{}' > "$cx/.claude-plugin/plugin.json"
+echo ':' > "$cx/plugin/run-hook.sh"
+for t in validate-kit test-hooks test-audit test-plugin; do
+  printf '#!/usr/bin/env bash\necho "đã chạy %s"\nexit 1\n' "$t" > "$cx/scripts/$t.sh"
+  chmod 644 "$cx/scripts/$t.sh"
+done
+ck "$cx" KIT_SELFTEST=1
+for t in validate-kit test-hooks test-audit test-plugin; do
+  ck_red "$t.sh mất bit chạy và đỏ" "đã chạy $t"
+done
+
+# Hook đổi trong commit chưa push thì cây làm việc sạch: câu bỏ qua không được nói "hook không đổi".
+cm="$tmp/committed hook"
+ck_repo "$cm"
+mkdir -p "$cm/.claude/hooks"
+echo ':' > "$cm/.claude/hooks/lib.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$cm/scripts/test-hooks.sh"
+chmod +x "$cm/scripts/test-hooks.sh"
+commit_all "$cm" "sửa hook"
+ck "$cm"
+ck_green "hook đã commit" "bỏ qua test của kit"
+case "$out" in *"hook không đổi"*) bad "BA: hook vừa đổi trong commit cuối mà báo 'hook không đổi' → $out" ;; *) ok ;; esac
+
+# File nào của kit đổi (chưa commit) thì test của kit phải chạy: bớt một đường trong danh sách của check.sh là đỏ.
+for f in .claude/hooks/guard-irreversible.sh .claude/hooks/lib.sh scripts/check.sh scripts/test-hooks.sh \
+  scripts/validate-kit.sh scripts/guard-ask-floor scripts/audit-agent.sh scripts/audit-agent.py scripts/test-audit.sh; do
+  had=""
+  [ -f "$cm/$f" ] && had=1
+  echo '# sửa' >> "$cm/$f"
+  ck "$cm"
+  case "$out" in *"▶ hooks"*) ok ;; *) bad "BA: sửa $f phải kích hoạt test hook → $out" ;; esac
+  if [ -n "$had" ]; then git -C "$cm" checkout -q -- "$f"; else rm -f "$cm/$f"; fi
+done
+
+# Python: có file test mà không có pytest thì báo thiếu, như nhánh Node, Go, Rust. Không có test thì không đòi.
+cp_="$tmp/python project"
+ck_repo "$cp_"
+printf '[project]\nname = "x"\nversion = "0"\n' > "$cp_/pyproject.toml"
+mkdir -p "$cp_/tests"
+echo "dữ liệu mẫu" > "$cp_/tests/data.txt"
+ck "$cp_"
+ck_green "Python chưa có file test, không có pytest" "Chưa nhận diện"
+printf 'def test_a():\n    assert 0\n' > "$cp_/tests/test_a.py"
+ck "$cp_"
+ck_red "Python có test mà thiếu pytest" "python: thiếu pytest"
+fake pytest 'echo "pytest $*"; exit "${PYTEST_RC:-0}"'
+ck "$cp_" PYTEST_RC=1
+ck_red "Python pytest đỏ" "✘ python:pytest"
+ck "$cp_"
+ck_green "Python pytest xanh" "✔ python:pytest"
+rm -f "$ck_bin/pytest"
+mkdir -p "$cp_/.venv/Scripts" # venv trên Windows (Git Bash tự hiểu pytest là pytest.exe)
+printf '#!%s\necho "pytest trong venv"\n' "$BASH" > "$cp_/.venv/Scripts/pytest"
+chmod +x "$cp_/.venv/Scripts/pytest"
+ck "$cp_"
+ck_green "Python có pytest trong .venv/Scripts" "pytest trong venv"
+rm -r "$cp_/.venv"
+for d in venv/bin venv/Scripts; do
+  mkdir -p "$cp_/$d"
+  printf '#!%s\necho "pytest trong %s"\n' "$BASH" "$d" > "$cp_/$d/pytest"
+  chmod +x "$cp_/$d/pytest"
+  ck "$cp_"
+  ck_green "Python có pytest trong $d" "pytest trong $d"
+  rm -r "$cp_/venv"
+done
+rm "$cp_/tests/test_a.py"
+for d in node_modules/x .venv/lib venv/lib; do
+  mkdir -p "$cp_/tests/$d"
+  echo 'pass' > "$cp_/tests/$d/test_lib.py"
+done
+ck "$cp_"
+ck_green "Python chỉ có test của thư viện trong node_modules, .venv, venv" "Chưa nhận diện"
+
+# make check.
+cmk="$tmp/make project"
+ck_repo "$cmk"
+printf 'check:\n\t@true\n' > "$cmk/Makefile"
+fake make 'echo "make $*"; exit "${MAKE_RC:-0}"'
+ck "$cmk" MAKE_RC=1
+ck_red "make check đỏ" "✘ make check"
+ck "$cmk"
+ck_green "make check xanh" "✔ make check"
+
+# Node: npm giả in lệnh nó nhận; NPM_RED là tên script phải đỏ. Cần node thật để đọc package.json.
+cn="$tmp/node project"
+ck_repo "$cn"
+printf '{"scripts": {"lint": "x", "test": "y"}}\n' > "$cn/package.json"
+fake npm 'echo "npm $*"; [ "$2" != "${NPM_RED:-}" ]'
+ck "$cn"
+ck_red "Node không có lệnh node" "node: thiếu node"
+case "$out" in *"scripts/check.local.sh"*) ok ;; *) bad "BA: thiếu node phải chỉ lối ra cho dự án chỉ dùng Bun → $out" ;; esac
+if command -v node >/dev/null 2>&1; then
+  fake node "exec \"$(command -v node)\" \"\$@\""
+  ck "$cn"
+  ck_red "Node chưa cài dependency" "node: chưa cài dependency"
+  mkdir "$cn/node_modules"
+  ck "$cn"
+  ck_green "Node xanh" "✔ node:lint"
+  case "$out" in *"npm run test"*"✔ node:test"*) ok ;; *) bad "BA: Node phải chạy cả script test → $out" ;; esac
+  case "$out" in *typecheck*) bad "BA: Node không được chạy script không khai trong package.json → $out" ;; *) ok ;; esac
+  ck "$cn" NPM_RED=test
+  ck_red "Node test đỏ" "✘ node:test"
+  printf '{"scripts": {"lint": "x", "test": "y"},}\n' > "$cn/package.json"
+  ck "$cn"
+  ck_red "package.json sai cú pháp" "package.json"
+else
+  printf '⚠ bỏ qua phần còn lại của ca BA Node: máy này không có node\n'
+fi
+
+# BB. settings.json: hook của kit phải ở đúng sự kiện, guard có timeout đủ (quá timeout thì Claude Code cho lệnh chạy mà không
+#     hỏi), và có luật deny cho từng loại file bí mật. Ở repo đích, hook riêng, cách viết lệnh khác và luật deny rộng hơn của
+#     dự án là hợp lệ, không được báo.
+vs="$tmp/settings check"
+new_repo "$vs"
+install "$vs"
+vs_s="$vs/.claude/settings.json"
+cp "$vs_s" "$tmp/vs-settings"
+vs_edit() { # vs_edit <câu lệnh Python sửa d>: ghi settings.json từ bản gốc, chạy validate-kit, đặt $out và $rc
+  "$py" -c 'import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+exec(sys.argv[3])
+json.dump(d, open(sys.argv[2], "w", encoding="utf-8"), indent=2)' "$tmp/vs-settings" "$vs_s" "$1"
+  out="$(cd "$vs" && ./scripts/validate-kit.sh 2>&1)"
+  rc=$?
+}
+vs_red() { # vs_red <mô tả> <chuỗi phải có trong báo lỗi>
+  assert "BB: $1 phải đỏ → $out" [ "$rc" -ne 0 ]
+  case "$out" in *"$2"*) ok ;; *) bad "BB: $1 phải báo '$2' → $out" ;; esac
+  assert "BB: $1: chỉ báo đúng một lỗi → $out" [ "$(grep -c '^✘ \.claude' <<<"$out")" = 1 ]
+}
+vs_edit 'd["hooks"]["PostToolUse"] += d["hooks"].pop("Stop")'
+vs_red "Stop gate gắn vào PostToolUse" "stop-gate.sh phải đăng ký ở sự kiện Stop"
+vs_edit 'd["hooks"]["PreToolUse"] += d["hooks"].pop("PostToolUse")'
+vs_red "hook format gắn vào PreToolUse" "post-edit-format.sh phải đăng ký ở sự kiện PostToolUse"
+vs_edit 'd["hooks"]["Stop"] += d["hooks"].pop("PreToolUse")'
+case "$rc:$out" in
+  [1-9]*"guard-irreversible.sh phải đăng ký ở sự kiện PreToolUse"*) ok ;;
+  *) bad "BB: guard gắn vào Stop phải đỏ và nêu sự kiện đúng → $out" ;;
+esac
+vs_edit 'd["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 5'
+vs_red "guard có timeout 5 giây" "timeout của guard-irreversible.sh là 5 giây"
+for spec in "Read(./.env)|.env" "Read(./.env.*)|.env.local" "Read(./**/*.pem)|*.pem" "Read(./**/*.key)|*.key" \
+  "Read(./secrets/**)|secrets/"; do
+  vs_edit "d['permissions']['deny'].remove('${spec%%|*}')"
+  vs_red "thiếu luật deny ${spec%%|*}" "chưa chặn đọc ${spec#*|}"
+done
+vs_edit 'd["permissions"]["deny"] = ["Read(**/.env)", "Read(**/.env.*)", "Read(*.pem)", "Read(/**/*.key)", "Read(secrets/**)", "Bash(rm *)"]
+h = d["hooks"]
+h["PreToolUse"][0]["hooks"][0]["command"] = "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-irreversible.sh\""
+h["PreToolUse"][0]["hooks"][0]["timeout"] = 30
+del h["Stop"][0]["hooks"][0]["timeout"]
+h["PreToolUse"].append({"matcher": "Write", "hooks": [{"type": "command", "command": "./tools/own.sh", "timeout": 1}]})
+h["Stop"].append({"hooks": [{"type": "prompt", "prompt": "x"}]})
+h["SessionStart"] = [{"hooks": [{"type": "command", "command": "python .claude/hooks/hello.py"}]}]'
+assert "BB: hook riêng, cách viết lệnh khác, luật deny rộng hơn của dự án phải xanh → $out" [ "$rc" -eq 0 ]
+vs_edit 'd["permissions"]["deny"] = ["Read"]'
+assert "BB: deny mọi lệnh Read thì đủ → $out" [ "$rc" -eq 0 ]
+
+# check.local.sh của repo kit (và bản mẫu trong examples/) phải qua bash -n; ở repo đích nó là file của dự án, không kiểm.
+echo 'if then' > "$vs/scripts/check.local.sh"
+vs_edit 'pass'
+assert "BB: validate-kit không được kiểm check.local.sh của dự án → $out" [ "$rc" -eq 0 ]
+vl="$tmp/kit copy BB"
+kit_copy "$vl"
+cp -R "$kit/.claude-plugin" "$kit/plugin" "$kit/examples" "$vl/"
+(cd "$vl" && ./scripts/validate-kit.sh >/dev/null 2>&1)
+assert "BB: bản chép repo kit phải xanh trước khi sửa" [ $? -eq 0 ]
+for f in scripts/check.local.sh examples/vnstock-dashboard/check.local.sh; do
+  cp "$vl/$f" "$tmp/check-local.orig"
+  echo 'if then' >> "$vl/$f"
+  out="$(cd "$vl" && ./scripts/validate-kit.sh 2>&1)"
+  rc=$?
+  assert "BB: $f sai cú pháp phải đỏ" [ "$rc" -ne 0 ]
+  case "$out" in *"$f: lỗi cú pháp bash"*) ok ;; *) bad "BB: phải báo $f: lỗi cú pháp bash → $out" ;; esac
+  cp "$tmp/check-local.orig" "$vl/$f"
+done
 
 if [ "$fails" -gt 0 ]; then
   printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
