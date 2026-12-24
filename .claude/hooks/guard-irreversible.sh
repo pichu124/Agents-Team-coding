@@ -172,7 +172,8 @@ srule() {
   rule_why+=("$2")
 }
 # seg <chuỗi> <từ khoá>: SG là các đoạn (tách ở xuống dòng và `;`, `&`, `|`) có từ khoá, bỏ đoạn trùng. Dòng có dấu nối trong
-# nháy thì thêm một bản che chúng bằng `_`: `MSG="a & b" npm run release` là một lệnh, còn `bash -c "cd x && npm run deploy"`
+# nháy thì thêm một bản che cả phần trong nháy bằng `_` (chỉ che dấu nối thì các câu lệnh trong `bash -c` dính thành một và bị
+# hỏi oan): `MSG="a & b" npm run release` là một lệnh, còn `bash -c "cd x && npm run deploy"`
 # phải tách trong nháy. Dòng quá 4 KB chỉ có bản tách (thay từng cặp nháy là bậc hai).
 # Các đoạn cộng lại quá SEG_MAX byte thì hỏi: grep của BSD không kịp so mẫu đắt trên nó.
 SEG_MAX=65536
@@ -184,7 +185,7 @@ seg() {
       length($0) <= 4096 && /[;&|]/ && /["\047]/ {
         l = $0; o = ""
         while (match(l, /"[^"]*"|\047[^\047]*\047/)) {
-          q = substr(l, RSTART, RLENGTH); gsub(/[;&|]/, "_", q)
+          q = substr(l, RSTART, RLENGTH); if (q ~ /[;&|]/) q = substr(q, 1, 1) "_" substr(q, 1, 1)
           o = o substr(l, 1, RSTART - 1) q; l = substr(l, RSTART + RLENGTH) }
         if (o l != $0) print o l }' |
     LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!s[$0]++')"
