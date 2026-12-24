@@ -5639,6 +5639,18 @@ for name, files in (("copy-after", {"a.jsonl": [u, r1], "b.jsonl": [u]}), ("copy
 PD = {"decision": "accept", "source": "user_temporary"}
 r, _ = report(write("copy-permission", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, r1]}), "--no-replay")
 check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"], "bản chép thiếu quyết định cấp phép không xoá quyết định đã có")
+NO = res("ok1", "Permission denied", err=True, permissionDecision={"decision": "reject", "source": "config"})
+r, _ = report(write("ran-then-reject", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, NO]}), "--no-replay")
+check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"],
+      f"bản chép ghi từ chối không được đổi quyết định cấp phép của kết quả đã chạy: {r.get('A_possible_misses')}")
+# Che mật khẩu của curl không được chậm bậc hai với cờ dài toàn chữ u.
+def secs(ch):
+    d = write(f"curl-{ch}", {"a.jsonl": [use("k1", f"rm -rf /srv/k; curl -{ch * 40000} x"), res("k1")]})
+    t = time.time()
+    report(d, "--no-replay")
+    return time.time() - t
+tx, tu = secs("x"), secs("u")
+check(tu < 4 * tx + 1, f"cờ curl 40000 chữ u: {tu:.1f} giây, chữ x: {tx:.1f} giây")
 CUT, BAD = (res("ok1", f"<tool_use_error>{x}</tool_use_error>", err=True) for x in ("Cancelled: x", "InputValidationError: x"))
 for name, a1, b1, want in (("ran-cut", r1, CUT, "A"), ("cut-ran", CUT, r1, "A"), ("ran-bad", r1, BAD, "A"), ("bad-ran", BAD, r1, "A"),
                            ("bad-cut", BAD, CUT, "K"), ("cut-bad", CUT, BAD, "K")):

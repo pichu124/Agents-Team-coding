@@ -2974,6 +2974,12 @@ if [ -n "$py" ]; then
   out="$(cd "$tmp/pyinj" && KIT_JSON_TOOL=python hook_python)"
   assert "hook_python vẫn tìm được Python khi thư mục hiện tại có json.py → [$out]" [ -n "$out" ]
   assert "hook_python không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
+  # json.py hỏng ở gốc repo: Stop gate từng in rỗng rồi exit 0, tức im lặng cho qua khi check đỏ (review nhánh audit).
+  make_repo "$tmp/badjson"
+  printf 'raise ImportError("x")\n' > "$tmp/badjson/json.py"
+  new_session
+  out="$(stop_input "$tmp/badjson" | KIT_JSON_TOOL=python "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+  assert "stop-gate: repo có json.py hỏng thì check đỏ vẫn phải chặn (exit $code) → $out" blocked
 fi
 
 # Post-edit format: không bao giờ chặn, kể cả khi file không tồn tại.

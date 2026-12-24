@@ -3117,7 +3117,7 @@ def _in_command(names, rx):
     return (r"\b(?:" + names + r")\b(?:\\[\s\S]|\"(?:[^\"\\]|\\[\s\S])*\"|'[^']*'|[^\n\\;|&\"'])*", lambda m: flag.sub(r"\1***", m[0]))
 
 
-_CURL_USER = r"(?<!\S)(?:(?-i:-[A-Za-z]*u)[ \t]*|--(?:proxy-)?user[ \t=]+)"
+_CURL_USER = r"(?<!\S)(?:(?-i:-[A-Za-z]{0,8}?u)[ \t]*|--(?:proxy-)?user[ \t=]+)"
 SECRETS = [(re.compile(rx, re.IGNORECASE), to) for rx, to in (
     (r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END|\Z)", r"\1***\2"),
     (r"(\w://[^\s/:@'\"]*:)(?!\$\{?\w+\}?@)[^\s/@'\"]+(?=@)", r"\1***"),
@@ -3294,8 +3294,9 @@ def parse_entry(e, s, path, who, cutoff, only_under):
                 if STATUSES.index(status) >= STATUSES.index(got.get("status", STATUSES[0])):
                     got["status"] = status
                     got["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
-                if isinstance(pd, dict):
-                    got["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
+                    # Quyết định cấp phép đi cùng trạng thái được nhận: bản chép ghi từ chối không đè lên bản đã chạy.
+                    if isinstance(pd, dict):
+                        got["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
         track_user(e, msg, s, path, who, only_under)
     elif t == "attachment":
         a = e.get("attachment") or {}
