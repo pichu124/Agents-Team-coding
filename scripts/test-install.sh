@@ -1561,6 +1561,19 @@ rc=$?
 assert "AW: index bị khoá: file vẫn cài đủ thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
 assert "AW: index bị khoá: phải báo ⚠ chưa đặt được quyền chạy → $(cat "$tmp/err")" grep -q '^⚠ .*quyền chạy' "$tmp/err"
 
+# .claude là symlink: git không theo dõi được file bên trong, nhưng scripts/*.sh vẫn phải được đặt bit chạy.
+wy="$tmp/linked claude"
+new_repo "$wy"
+mkdir "$tmp/shared claude"
+if ln -s "../shared claude" "$wy/.claude" 2>/dev/null && [ -L "$wy/.claude" ]; then
+  run_install "$wy"
+  rc=$?
+  assert "AW: .claude là symlink thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+  mode="$(git -C "$wy" ls-files -s scripts/check.sh)"
+  case "$mode" in 100755*) ok ;; *) bad "AW: .claude là symlink: scripts/check.sh vẫn phải có bit chạy trong index → $mode" ;; esac
+  if grep -q 'quyền chạy' "$tmp/err"; then bad "AW: .claude là symlink: không được báo ⚠ quyền chạy → $(cat "$tmp/err")"; else ok; fi
+fi
+
 # Thay file bằng file tạm không được đổi quyền của file, cũng không được biến symlink còn tốt thành file thường.
 ws="$tmp/shared settings"
 new_repo "$ws"
@@ -1702,6 +1715,40 @@ got="$(hook_dump "$hh/.claude/settings.json" Stop)"
 want='5 - ~/.claude/hooks/stop-gate.sh
 600 - "$CLAUDE_PROJECT_DIR"/.claude/hooks/stop-gate.sh'
 assert "AZ: hook trùng tên ở thư mục nhà phải giữ nguyên, hook của dự án vẫn được đăng ký → $got" [ "$got" = "$want" ]
+# Chỉ các cách viết đường của chính dự án mới là hook của kit; đường tuyệt đối tới chỗ khác thì không, và guard của kit vẫn
+# phải được đăng ký. validate-kit nhận hook theo cùng quy tắc: không đòi timeout ở hook ngoài dự án.
+hp="$tmp/hook path"
+new_repo "$hp"
+mkdir -p "$hp/.claude"
+hp_root="$(cd "$hp" && { pwd -W 2>/dev/null || pwd; })" # -W: dạng C:/... của Git Bash
+g=guard-irreversible.sh
+hp_run() { # hp_run <phần đứng trước .claude/hooks/>: cài với guard viết như vậy, timeout 5; đặt $got, $out, $rc
+  printf '{"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "bash \\"%s\\"", "timeout": 5}]}]}}\n' \
+    "$1.claude/hooks/$g" > "$hp/.claude/settings.json"
+  run_install "$hp"
+  got="$(hook_dump "$hp/.claude/settings.json" PreToolUse)"
+  out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
+  rc=$?
+}
+# shellcheck disable=SC2088  # ~ là chữ của câu lệnh
+for pre_ in '~/' /Users/alice/ /root/ "$hp_root/other/" "$hp_root-2/"; do
+  hp_run "$pre_"
+  want="5 Bash|PowerShell bash \"$pre_.claude/hooks/$g\"
+10 Bash|PowerShell \"\$CLAUDE_PROJECT_DIR\"/.claude/hooks/$g"
+  assert "AZ: hook ở $pre_ không phải của dự án: giữ nguyên, đăng ký thêm guard của kit → $got" [ "$got" = "$want" ]
+  assert "AZ: hook ở $pre_: validate-kit không được đòi timeout của nó → $out" [ "$rc" -eq 0 ]
+done
+# shellcheck disable=SC2016  # $CLAUDE_PROJECT_DIR là chữ của câu lệnh
+for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' "$hp_root/"; do
+  hp_run "$pre_"
+  want="10 Bash|PowerShell bash \"$pre_.claude/hooks/$g\""
+  assert "AZ: hook ở '$pre_' là của dự án: một đăng ký, timeout nâng lên 10 → $got" [ "$got" = "$want" ]
+  assert "AZ: hook ở '$pre_': validate-kit phải xanh → $out" [ "$rc" -eq 0 ]
+  "$py" -c 'import sys; p = sys.argv[1]; s = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(s.replace("\"timeout\": 10", "\"timeout\": 5"))' \
+    "$hp/.claude/settings.json"
+  out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
+  case "$out" in *"timeout của $g là 5 giây"*) ok ;; *) bad "AZ: hook ở '$pre_' timeout 5: validate-kit phải báo → $out" ;; esac
+done
 
 # BA. check.sh không được xanh khi check không chạy. Script của kit mất bit chạy (chmod, giải nén zip) vẫn phải chạy; dự án
 #     tự nhận diện (không có scripts/check.local.sh) mà thiếu công cụ hay package.json hỏng thì đỏ. PATH chỉ có các lệnh
@@ -1793,6 +1840,22 @@ printf '#!%s\necho "pytest trong venv"\n' "$BASH" > "$cp_/.venv/Scripts/pytest"
 chmod +x "$cp_/.venv/Scripts/pytest"
 ck "$cp_"
 ck_green "Python có pytest trong .venv/Scripts" "pytest trong venv"
+rm -r "$cp_/.venv"
+for d in venv/bin venv/Scripts; do
+  mkdir -p "$cp_/$d"
+  printf '#!%s\necho "pytest trong %s"\n' "$BASH" "$d" > "$cp_/$d/pytest"
+  chmod +x "$cp_/$d/pytest"
+  ck "$cp_"
+  ck_green "Python có pytest trong $d" "pytest trong $d"
+  rm -r "$cp_/venv"
+done
+rm "$cp_/tests/test_a.py"
+for d in node_modules/x .venv/lib venv/lib; do
+  mkdir -p "$cp_/tests/$d"
+  echo 'pass' > "$cp_/tests/$d/test_lib.py"
+done
+ck "$cp_"
+ck_green "Python chỉ có test của thư viện trong node_modules, .venv, venv" "Chưa nhận diện"
 
 # make check.
 cmk="$tmp/make project"
@@ -1811,6 +1874,7 @@ printf '{"scripts": {"lint": "x", "test": "y"}}\n' > "$cn/package.json"
 fake npm 'echo "npm $*"; [ "$2" != "${NPM_RED:-}" ]'
 ck "$cn"
 ck_red "Node không có lệnh node" "node: thiếu node"
+case "$out" in *"scripts/check.local.sh"*) ok ;; *) bad "BA: thiếu node phải chỉ lối ra cho dự án chỉ dùng Bun → $out" ;; esac
 if command -v node >/dev/null 2>&1; then
   fake node "exec \"$(command -v node)\" \"\$@\""
   ck "$cn"
