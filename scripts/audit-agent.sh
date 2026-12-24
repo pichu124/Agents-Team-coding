@@ -19,5 +19,5 @@ if command -v cygpath >/dev/null 2>&1; then
   AUDIT_BASH="$(cygpath -w "$BASH")"
   script="$(cygpath -w "$script")"
 fi
-export AUDIT_BASH PYTHONIOENCODING=utf-8 PYTHONDONTWRITEBYTECODE=1
-exec "$py" "$script" "$@"
+export AUDIT_BASH
+exec "$py" -I -B "$script" "$@"
