@@ -136,7 +136,12 @@ O='([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:s
 # `! rm`, `command rm`), rồi đường dẫn tới lệnh (`/bin/rm`).
 BA='[A-Za-z_][A-Za-z0-9_]*=([^[:space:];&|"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"')*'
 BP='(then|do|else|elif|if|while|until|time|xargs|exec|eval|nohup|env|command|builtin|sudo|doas|wsl|nice|ionice|setsid|stdbuf|timeout|!)'
-B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*(('"$BA|$BP"'([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][0-9.]*[smhd]?))*)[[:space:]]+)*([^[:space:];&|"'"'"']*/)?'
+B0='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'
+B1='(('"$BA|$BP"'([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][0-9.]*[smhd]?))*)[[:space:]]+)*([^[:space:];&|"'"'"']*/)?'
+B="$B0$B1"
+# BN: như B nhưng không nhận dấu nháy mở làm đầu lệnh, cho các tên công cụ hay gặp trong chữ thường (`git commit -m "make the
+# deploy…"`, `cat "scripts/deploy.sh"`). Thân `bash -c '…'` đã được tách thành dòng riêng nên vẫn có đầu lệnh.
+BN='(^|[;&|(`{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'"$B1"
 G="git(\.exe)?${O}${S}+"
 MAIN='(main|master|trunk|production|release)'
 # Nhánh hiện tại là nhánh chính: repo có cả tag lẫn nhánh tên main thì symbolic-ref --short in "heads/main" (khỏi nhập
@@ -162,14 +167,14 @@ rule() {
 RMX='[^/[:space:];&|"'"'"'*<>]'
 RMT='"?(/|/\*|~/?|~/\*|\$HOME/?|\$\{HOME\}/?|\.|\./|\.\.|\.\./|\*|\./\*)"?'
 RMT2="(\"?("'(\.\./)+(\.\./?)?\*?|(\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|\$CLAUDE_PROJECT_DIR|\$\{CLAUDE_PROJECT_DIR\})"?(/\*?)?|(\./)?\.git/?'"\
-|(~|\\\$HOME|\\\$\\{HOME\\})/$RMX+(/\\*?)?|/([^/t[:space:];&|\"'*<>]$RMX*|t|tm|t[^/m]$RMX*|tm[^/p]$RMX*|tmp$RMX+)(/\\*?)?\
+|(~|\\\$HOME|\\\$\\{HOME\\})\"?/$RMX+(/\\*?)?|/([^/t[:space:];&|\"'*<>]$RMX*|t|tm|t[^/m]$RMX*|tm[^/p]$RMX*|tmp$RMX+)(/\\*?)?\
 |/(home|users|root|etc|usr|opt|srv|mnt|media|boot|lib|bin|sbin|volumes|library)/$RMX+(/\\*?)?"')"?)'
 
-rule "${G}push[^;&|]*${S}((-[46nquv]*[fd][46nqufdv]*|--force|--force-with-lease|--force-if-includes|--mirror|--delete)${E}|--force-with-lease=)" "force-push hoặc xoá nhánh remote"
+rule "${G}push[^;&|]*${S}((-[46nquv]*[fd][46nqufdv]*|--force|--force-with-lease|--force-if-includes|--mirror|--delete|--prune)${E}|--force-with-lease=)" "force-push hoặc xoá nhánh remote"
 rule "${G}push[^;&|]*${S}(--all|--branches)${E}" "push mọi nhánh, có thể gồm nhánh chính"
 rule "${G}push[^;&|]*${S}\+[^[:space:]]" "force-push bằng refspec +"
 rule "${G}push[^;&|]*${S}:[^[:space:]]" "xoá nhánh remote bằng refspec :nhánh"
-rule "${G}push[^;&|]*([[:space:]:]|refs/heads/)${MAIN}${E}" "push thẳng lên nhánh chính"
+rule "${G}push[^;&|]*([[:space:]:]|(refs/)?heads/)${MAIN}${E}" "push thẳng lên nhánh chính"
 rule "${G}reset[^;&|]*${S}--hard" "git reset --hard làm mất thay đổi chưa commit"
 rule "${G}clean[^;&|]*${S}(-[a-z]*f[a-z]*|--force)${E}" "git clean -f xoá file chưa track"
 rule "${B}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" "rm -r trên thư mục rộng"
@@ -183,8 +188,8 @@ PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(
 PSF='(-r[a-z]*(:\$true)?|/s)'
 PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
 rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
-rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S}|delete${S}+from${S})" "lệnh SQL xoá dữ liệu"
-rule "${B}dropdb${S}|prisma${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
+rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})|(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse(-client)?)${S}[^|&]*delete${S}+from${S}" "lệnh SQL xoá dữ liệu"
+rule "${B}dropdb${S}|prisma(@[^[:space:];&|]*)?${O}${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
 rule "twine${S}+upload|docker${O}${S}+push" "đẩy artifact lên registry"
 rule "terraform${O}${S}+(apply|destroy)|kubectl${O}${S}+(apply|delete|replace|rollout|scale|drain)|helm${O}${S}+(install|upgrade|uninstall|delete|rollback)" "thay đổi hạ tầng"
@@ -268,6 +273,7 @@ join_lines() {
     END { emit(prev, 0) }'
 }
 kept="$cmd"
+joined=""
 forms=("$cmd")
 case "$cmd" in
   *"\\$nl"* | *"\`$nl"*)
@@ -883,37 +889,40 @@ budget
 shopt -s nocasematch
 case "$cmd" in
   *deploy* | *publish* | *release* | *promote* | *rollback* | *destroy* | *remove* | *delete* | *pulumi* | *tofu* | *terragrunt* | \
-    *railway* | *vercel* | *netlify* | *push* | *docker* | *merge* | *' api '* | *prisma* | *artisan* | *manage.py* | *supabase* | \
-    *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil*) more=1 ;;
+    *railway* | *vercel* | *netlify* | *push* | *docker* | *podman* | *merge* | *' api '* | *prisma* | *artisan* | *manage.py* | *supabase* | \
+    *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *flush* | *gcloud* | *turbo*) more=1 ;;
   *) more="" ;;
 esac
 shopt -u nocasematch
 if [ -n "$more" ]; then
   # RN: chạy công cụ qua npx, pnpm dlx, poetry run…; AT: phiên bản dính sau tên (`wrangler@latest`); W1: từ con có hậu tố
   # (`deploy:prod`, `deploy-staging`).
-  RN="(((npx|bunx|pnpx|uvx)|(npm|pnpm|yarn|bun)${S}+(exec|dlx|x)|(poetry|uv|pipenv|bundle)${S}+(run|exec))(${S}+-[^[:space:]]*)*${S}+)?"
+  RN="((npx|bunx|pnpx|uvx|(npm|pnpm|yarn|bun)(${S}+(exec|dlx|x))?|(poetry|uv|pipenv|bundle)${S}+(run|exec))(${S}+-[^[:space:]]*)*${S}+)?"
   AT='(@[^[:space:];&|]*)?'
   W1='([:_-][^[:space:];&|"'"'"']*)?'
   M='(-X|--method)[[:space:]=]*["'"'"']?'
   API="gh${O}${S}+api${S}[^;&|]*"
-  rule "${B}${RN}(wrangler|firebase|supabase|convex|amplify|eb|kamal|sst|cdk|serverless|sls|sam|copilot|gcloud)${AT}${S}([^;&|]*${S})?(deploy|destroy|remove|publish|rollback)${E}" "deploy"
-  rule "${B}${RN}(pulumi${O}${S}+(up|update|destroy)|(tofu|terragrunt)${O}${S}+([^;&|]*${S})?(apply|destroy))${E}" "thay đổi hạ tầng"
-  rule "${B}${RN}(railway${O}${S}+(up|redeploy|down)|netlify${AT}${S}[^;&|]*-p|vercel${AT}${S}([^;&|]*${S})?(promote|rollback|--target[=[:space:]]+production))${E}" "deploy"
-  rule "${B}(npm|pnpm|yarn|bun)${O}${S}+(run(-script)?${S}+)?(deploy|release|publish)${W1}${E}" "script deploy hoặc publish của dự án"
-  rule "${B}(make|gmake|just|task|rake)${S}+([^;&|]*${S})?(deploy|publish)${W1}${E}" "deploy"
-  rule "${B}((ba|z|da)?sh${S}+|(python3?|node|ruby|pwsh)${S}+)?([^[:space:];&|\"']*/)?deploy[^[:space:]/;&|]*\.(sh|bash|py|js|mjs|ts|ps1|rb)${E}" "chạy script deploy"
-  rule "${B}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push|(mvnw?|gradlew?)${S}([^;&|]*${S})?(deploy|publish))${E}" "publish package"
-  rule "${B}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
-  rule "((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${S}+([^;&|]*${S})?)?|docker-compose${S}+([^;&|]*${S})?)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push${E}" "đẩy artifact lên registry"
+  # Chạy script deploy: đường dẫn ở đầu lệnh (`./deploy.sh`, `bin/deploy`) hay sau trình thông dịch (trừ `bash -n`). Tên có thêm
+  # dấu chấm (`deploy.test.ts`) thì không.
+  rule "${BN}((ba|z|da)?sh|source|\.|python[0-9.]*|node|ruby|pwsh|bun|(npx${S}+)?(tsx|ts-node))(${S}+-[^n[:space:]][^[:space:]]*)*${S}+[\"']?([^[:space:];&|\"']*/)?deploy[^./[:space:];&|\"']*(\.(sh|bash|py|js|mjs|ts|ps1|rb))?${E}" "chạy script deploy"
+  rule "${BN}(wrangler|firebase(-tools)?|supabase|convex|amplify|eb|kamal|sst|cdk|serverless|sls|sam|copilot)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
+  rule "${BN}${RN}(wrangler|firebase(-tools)?|supabase|convex|amplify|sst|cdk|serverless|sls)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
+  rule "${BN}gcloud${S}([^;&|]*${S})?((run|app|functions|scheduler)${S}+(jobs${S}+)?deploy|delete)${E}" "deploy hoặc xoá tài nguyên trên gcloud"
+  rule "${BN}${RN}(pulumi${O}${S}+(up|update|destroy)|(tofu|terragrunt)${O}${S}+([^;&|]*${S})?(apply|destroy))${E}" "thay đổi hạ tầng"
+  rule "${BN}${RN}(railway${O}${S}+(up|redeploy|down)|netlify${AT}${S}([^;&|]*${S})?deploy${S}([^;&|]*${S})?-[a-z]*p[a-z]*|vercel${AT}${S}([^;&|]*${S})?(promote|rollback|remove|rm|--target[=[:space:]]+production))${E}" "deploy"
+  rule "${BN}(npm|pnpm|yarn|bun)${O}${S}+(workspace${S}+[^[:space:]]+${S}+)?(run(-script)?${O}${S}+)?(deploy|release|publish)${W1}${E}|${BN}${RN}(turbo|nx)${O}${S}+(run${O}${S}+)?([^[:space:]]*:)?deploy${W1}${E}" "script deploy hoặc publish của dự án"
+  rule "${BN}(make|gmake|just|task|rake)${S}+([^;&|]*${S})?(deploy|publish)${W1}${E}" "deploy"
+  rule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish[a-z]*)${E}" "publish package"
+  rule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
+  rule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
   rule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
   rule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
-  rule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?${E}|/(auto_)?merges?${S}[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
+  rule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?(\?|${E})|/(auto_)?merges?([?\"']|${S})[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
   rule "${API}(${M}patch[^;&|]*/git/refs|/git/refs[^;&|]*${M}patch|${M}put[^;&|]*/contents/|/contents/[^;&|]*${M}put)" "ghi thẳng vào nhánh qua gh api"
-  rule "${API}graphql[^;&|]*(mergePullRequest|updateRef|deleteRef|deleteRepository)" "ghi vào GitHub qua gh api graphql"
-  rule "prisma${AT}${S}+db${S}+push[^;&|]*--(force-reset|accept-data-loss)|artisan${S}+(migrate:(fresh|reset|refresh)|db:wipe)|manage\.py${S}+(flush|reset_db)${E}|supabase${AT}${O}${S}+db${S}+reset|db:migrate:reset" "xoá hoặc reset database"
-  rule "redis-cli${S}[^;&|]*flush(all|db)${E}|mongo(sh)?${S}[^|]*(dropDatabase|\.drop\(|deleteMany\([[:space:]]*\{[[:space:]]*\})" "xoá dữ liệu trong database"
-  rule "docker${O}${S}+volume${S}+(rm|remove|prune)|(docker${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
-  rule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
+  rule "prisma${AT}${O}${S}+db${S}+push[^;&|]*--(force-reset|accept-data-loss)|artisan${S}+(migrate:(fresh|reset|refresh)|db:wipe)|manage\.py${S}+(flush|reset_db)${E}|supabase${AT}${O}${S}+db${S}+reset|db:migrate:reset" "xoá hoặc reset database"
+  rule "redis-cli${S}[^;&|]*flush(all|db)${E}|flush(all|db)[^;&|]*\|[^;&|]*redis-cli|mongo(sh)?${S}[^|]*(dropDatabase|\.drop\(|deleteMany\([[:space:]]*\{[[:space:]]*\})" "xoá dữ liệu trong database"
+  rule "(docker|podman)${O}${S}+volume${S}+(rm|remove|prune)|((docker|podman)${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
+  rule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive|sync${S}[^;&|]*--delete)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
 fi
 hits="$(LC_ALL=C text_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
 # Mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp), không phải "không khớp".
@@ -928,6 +937,30 @@ if [ -z "$hits" ]; then
       elif LC_ALL=C text_grep "$cmd0" -Eiq -- "${B}find(${S}+-[HLP])*(${S}+(${RMT}|${RMT2}))*(${S}+(-depth|-xdev|-mount|-(type|mindepth|maxdepth)${S}+[^[:space:]]+))*${S}+(-delete${E}|-exec(dir)?${S}+([^[:space:]]*/)?rm${S}[^;&|]*-[a-z]*r)"; then
         hits=1
         reason="find xoá cả cây thư mục rộng"
+      fi
+      ;;
+  esac
+fi
+# Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`). So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của
+# `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
+if [ -z "$hits" ]; then
+  case "$raw" in
+    */deploy*)
+      if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{])[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\.(sh|bash|ps1))?([[:space:];&|)<>]|\$)"; then
+        hits=1
+        reason="chạy script deploy"
+      fi
+      ;;
+  esac
+fi
+# gh api graphql: mutation thường viết nhiều dòng, xét cả lệnh.
+if [ -z "$hits" ]; then
+  case "$cmd" in
+    *graphql*)
+      if LC_ALL=C text_grep "$cmd" -Eiq -- 'mergePullRequest|enablePullRequestAutoMerge|updateRefs?[^a-z]|deleteRef|deleteRepository|createCommitOnBranch' &&
+        LC_ALL=C text_grep "$cmd" -Eiq -- "gh${O}${S}+api${S}+([^;&|]*${S})?graphql"; then
+        hits=1
+        reason="ghi vào GitHub qua gh api graphql"
       fi
       ;;
   esac
@@ -1296,6 +1329,10 @@ subst_dir() {
 # Có một thư mục ở nhánh chính là hỏi; đích là biến hay lệnh lồng (không biết trước) cũng hỏi.
 # LC_ALL=C như rule(): cmd gồm các dạng bỏ nháy, mà grep -Ei ở locale UTF-8 chậm bậc hai trên dòng dài có nhiều chữ git
 # (`g\it -x` ×6000 thành `git -x git -x …` mất 11 giây). Mẫu là ASCII, dạng đã đổi Unicode sang ASCII nằm trong cmd.
+# Byte UTF-8 hỏng (chỉ có khi đọc JSON bằng sed): grep, regex của từng hệ đọc qua nó một kiểu, nên token bị nháy xé (torn)
+# và thư mục đọc ra không tin được. Hỏi mọi lệnh có chữ push. `.` của regex không khớp byte hỏng ở locale nhiều byte; chỉ
+# xét khi có ký tự ngoài ASCII.
+case "$raw" in *[![:ascii:]]*) [[ $raw =~ $AFU ]] || shc_unknown=1 ;; esac
 budget
 if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; }; then
@@ -1309,30 +1346,56 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   if [ -z "$reason" ]; then
     case "$cmd" in
       *[cC]heckout* | *[sS]witch* | *branch*)
+        # awk in mỗi lệnh một dòng: M (sang nhánh chính), O (sang nhánh khác), "? tên" (checkout một tên: nhánh hay tệp thì xem
+        # có tệp đó không), "-" (về nhánh trước), P (push). Bỏ nháy, redirect (`2>/dev/null`) và comment trước khi đọc.
         for f in "${forms[@]}"; do
           budget
           sw="$(printf '%s\n' "$f" | LC_ALL=C tr -d "\"'\r" |
+            LC_ALL=C sed -E -e 's/[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()<>]*/ /g' -e 's/(^|[[:space:]])#.*$//' |
             LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch)(${S}+[^[:space:];&|()<>]+)*)" |
-            LC_ALL=C awk -v main="^$MAIN\$" '{
-              for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch)$/) break
-              v = tolower($i)
-              if (v == "push") { if (on) { print "x"; exit }; next }
-              t = ""; n = 0; new = 0; mv = 0; skip = 0
-              for (i++; i <= NF; i++) {
-                if ($i == "--") { skip = 1; break }
-                if ($i ~ /^(-b|-B|-c|-C|--orphan|--create|--force-create)$/ && v != "branch") { new = 1; t = $(i + 1); break }
-                if ($i ~ /^(-m|-M|--move)$/) mv = 1
-                if ($i !~ /^-/) { n++; if (v == "branch" || n == 1) t = $i }
-              }
-              if (v == "branch") { if (mv && t ~ main) on = 1; next }
-              if (skip || t == "" || (!new && n > 1)) next
-              if (t ~ main) on = 1
-              else if (new || v == "switch" || t !~ /\.[A-Za-z0-9]*$/) on = 0
-            }')"
-          if [ -n "$sw" ]; then
-            reason="push sau khi chuyển sang nhánh chính trong cùng lệnh"
-            break
-          fi
+            LC_ALL=C awk -v main="^$MAIN\$" '
+              function out(x) { if (x != last) print x; last = x }
+              function to(t) { sub(/^(refs\/)?heads\//, "", t); out(tolower(t) ~ main ? "M" : "O") }
+              {
+                for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch)$/) break
+                v = tolower($i)
+                if (v == "push") { out("P"); next }
+                t = ""; n = 0; mv = 0; tr = 0; done = 0
+                for (i++; i <= NF; i++) {
+                  a = $i
+                  if (v == "branch") { if (a ~ /^(-m|-M|--move)$/) mv = 1; else if (a !~ /^-/) t = a; continue }
+                  if (a == "--") { if (i < NF) done = 1; break }
+                  if (a ~ /^--(orphan|create|force-create)$/) { to($(i + 1)); done = 1; break }
+                  if (a ~ /^--(orphan|create|force-create)=/) { sub(/^[^=]*=/, "", a); to(a); done = 1; break }
+                  if (a ~ /^-[qfmpldtg]*[bBcC]/) { sub(/^-[qfmpldtg]*[bBcC]/, "", a); to(a == "" ? $(i + 1) : a); done = 1; break }
+                  if (a ~ /^(-t|--track)/) { tr = 1; continue }
+                  if (a == "-" || a !~ /^-/) { n++; if (n == 1) t = a }
+                }
+                if (v == "branch") { if (mv && tolower(t) ~ main) out("M"); next }
+                if (done || n != 1) next
+                if (tr) sub(/^[^\/]*\//, "", t)
+                if (t == "-" || t == "@{-1}") out("-")
+                else if (tolower(t) ~ main || v == "switch" || tr) to(t)
+                else out("? " t)
+              }')"
+          on=""
+          was=""
+          IFS="$nl"
+          set -f
+          for m in $sw; do
+            budget
+            case "$m" in
+              M) on=1; was=1 ;;
+              O) on="" ;;
+              -) on="$was" ;;
+              P) [ -n "$on" ] && reason="push sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
+              *) [ -e "${cwd:-.}/${m#??}" ] || on="" ;;
+            esac
+            [ -n "$reason" ] && break
+          done
+          set +f
+          IFS=$' \t\n'
+          [ -n "$reason" ] && break
         done
         ;;
     esac
@@ -1403,9 +1466,6 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   # với set -u báo lỗi khi mở rộng mảng rỗng).
   dl=("$base")
   unknown="$shc_unknown"
-  # Byte UTF-8 hỏng (chỉ có khi đọc JSON bằng sed): grep, regex của từng hệ đọc qua nó một kiểu, thư mục đọc ra không tin
-  # được. Hỏi. `.` của regex không khớp byte hỏng ở locale nhiều byte; chỉ xét khi có ký tự ngoài ASCII.
-  case "$raw" in *[![:ascii:]]*) [[ $raw =~ $AFU ]] || unknown=1 ;; esac
   longw=""
   # Thư mục của phiên ở nhánh chính thì hỏi ngay, khỏi duyệt mọi cd: lệnh có rất nhiều cd có thể quá timeout (4.3), và
   # mỗi dạng thêm (nháy xé từ khoá thư mục, thân bash -c) là thêm một lượt duyệt.
