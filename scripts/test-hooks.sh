@@ -2491,6 +2491,8 @@ out="$(cd "$on_main" && bash_input "git push" "$work" | "$hooks/guard-irreversib
 assert "guard không được xét thư mục của tiến trình hook → $out" [ -z "$out" ]
 
 # Stop gate: repo tạm có check.sh giả (xanh khi có file GREEN).
+# Bộ đếm lần chặn nằm trong TMPDIR: đặt vào thư mục tạm của lần chạy này để lần chạy trước không ảnh hưởng.
+export TMPDIR="$tmp"
 make_repo() {
   mkdir -p "$1/scripts"
   gitc "$1" init -q
@@ -2580,7 +2582,23 @@ assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới
 
 session="test-$$-$RANDOM"
 out="$(stop_input "$repo" | KIT_JSON_TOOL=sed AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
-assert "stop-gate: không có jq/Python thì chặn bằng exit 2 (exit $code)" [ "$code" -eq 2 ]
+# Không chặn bằng exit 2 ở đây: stderr mang output của check, có "No such file" thì Claude Code có thể coi là hook lỗi
+# (không chặn).
+if [ "$code" -eq 0 ] && blocked; then ok; else bad "stop-gate: không có jq/Python thì vẫn chặn bằng JSON (exit $code) → $out"; fi
+# Không có cách nào dựng JSON (awk cũng hỏng): vẫn chặn, bằng exit 2, stderr không mang output của check.
+mkdir -p "$tmp/bad awk"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bad awk/awk"
+chmod +x "$tmp/bad awk/awk"
+err2="$tmp/err2 repo"
+make_repo "$err2"
+printf '#!/usr/bin/env bash\necho "cat: x: No such file or directory"\nexit 1\n' > "$err2/scripts/check.sh"
+session="test-$$-$RANDOM"
+out="$(stop_input "$err2" | KIT_JSON_TOOL=sed PATH="$tmp/bad awk:$PATH" CLAUDE_PROJECT_DIR="$err2" "$hooks/stop-gate.sh" 2>"$tmp/stop.err")"; code=$?
+assert "stop-gate: không dựng được JSON thì vẫn chặn bằng exit 2 (exit $code) → $out" [ "$code" -eq 2 ]
+case "$(cat "$tmp/stop.err")" in
+  *"No such file"* | '') bad "stop-gate: stderr của exit 2 phải có lý do, không mang output của check → $(cat "$tmp/stop.err")" ;;
+  *) ok ;;
+esac
 
 if [ -n "$py" ]; then
   # Máy không có jq (Windows): JSON chặn do Python in, phải parse được và giữ đủ lý do.
@@ -2588,6 +2606,34 @@ if [ -n "$py" ]; then
   out="$(stop_input "$repo" | KIT_JSON_TOOL=python AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
   reason="$(printf '%s' "$out" | "$py" -c 'import json, sys; d = json.loads(sys.stdin.read()); sys.stdout.buffer.write((d["decision"] + "|" + d["reason"]).encode("utf-8"))' 2>/dev/null)"
   case "$reason" in "block|"*"lần chặn 1/9"*) ok ;; *) bad "stop-gate qua Python: JSON chặn phải parse được, có lý do → $out" ;; esac
+
+  # Output của check dài hay có ký tự lạ: vẫn phải chặn bằng JSON hợp lệ (UTF-8 chặt), lý do giữ phần cuối của output và
+  # ngắn hơn 10.000 ký tự. Từng đưa cả lý do vào tham số của jq/Python: "Argument list too long", in rỗng rồi exit 0.
+  longr="$tmp/long repo"
+  make_repo "$longr"
+  # long_check <tên ca> <thân check.sh> <chuỗi phải có trong lý do>
+  long_check() {
+    local m
+    printf '#!/usr/bin/env bash\n%s\nexit 1\n' "$2" > "$longr/scripts/check.sh"
+    for m in $modes; do
+      session="test-$$-$RANDOM"
+      out="$(stop_input "$longr" | KIT_JSON_TOOL="$m" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
+      reason="$(printf '%s' "$out" | "$py" -c '
+import json, sys
+d = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+assert d["decision"] == "block" and len(d["reason"]) < 10000
+sys.stdout.buffer.write(d["reason"].encode("utf-8"))' 2>/dev/null)"
+      case "$code:$reason" in 0:*"$3"*) ok ;; *) bad "stop-gate [$m]: $1 thì vẫn phải chặn, giữ phần cuối output (exit $code, ${#out} ký tự) → $(printf '%s' "$out" | head -c 200)" ;; esac
+    done
+  }
+  long_check "output một dòng 200.000 ký tự" "printf '%0200000d loi-cuoi\\n' 0" "000 loi-cuoi"
+  long_check "output 45 dòng × 3.500 ký tự" "for i in {1..45}; do printf '%03500d dong-%s\\n' 0 \"\$i\"; done" "0 dong-45"
+  # Ba độ dài đuôi: chỗ cắt theo byte rơi vào từng vị trí trong ký tự 3 byte.
+  for t in x xx xxx; do
+    long_check "chỗ cắt nằm giữa ký tự UTF-8 (đuôi $t)" "printf 'ệ%.0s' {1..9000}; echo $t" "ệệệ$t"
+  done
+  # shellcheck disable=SC1003
+  long_check "output có nháy, \\, tab, ký tự điều khiển" "printf 'a\"b\\\\c\\td\\033[31me\\001f\\nNo such file & \\\\n\\n'" $'a"b\\c\td\033[31me\001f\nNo such file & \\n'
 fi
 
 # Commit cục bộ trên nhánh chưa có upstream vẫn là thay đổi chưa push → phải chạy check.
