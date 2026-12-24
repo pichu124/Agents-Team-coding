@@ -1,6 +1,6 @@
 {
   "name": "agent-team",
-  "description": "Đội AI agent lập trình cho mọi dự án: 5 agent, 4 skill, guard hỏi trước hành động không đảo ngược được, Stop gate chặn báo xong khi check đỏ, format theo cấu hình dự án. Dự án đã cài kit thì hook của dự án chạy thay.",
+  "description": "Đội AI agent lập trình cho mọi dự án: 5 agent, 4 skill, guard hỏi trước hành động không đảo ngược được, Stop gate chặn báo xong khi check đỏ, format theo cấu hình dự án. Dự án đã cài kit thì Stop gate và format nhường cho hook của dự án, guard thì luôn chạy.",
   "author": {
     "name": "pichu124",
     "url": "https://github.com/pichu124"

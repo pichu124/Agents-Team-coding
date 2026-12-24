@@ -37,7 +37,7 @@ plugin/                           hooks.json + run-hook.sh: hook của plugin (S
   hooks/
     stop-gate.sh                  Stop: chưa được "báo xong" khi check còn đỏ
     guard-irreversible.sh         PreToolUse(Bash|PowerShell): hỏi người trước force-push, deploy, xoá dữ liệu...
-    post-edit-format.sh           PostToolUse: format bằng formatter dự án đã cấu hình
+    post-edit-format.sh           PostToolUse: format bằng formatter dự án đã cấu hình; file .go thì luôn dùng gofmt
 scripts/
   check.sh                        THE check: một lệnh cho agent, hook và CI
   validate-kit.sh                 kiểm tra frontmatter, link, hook, cú pháp shell, grep -q đọc từ pipe (chỉ file của kit)

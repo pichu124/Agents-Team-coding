@@ -10,7 +10,7 @@ Cài kit vào từng repo (`install-kit.sh`) chỉ có tác dụng trong repo đ
 | 4 skill | `/agent-team:team-lead`, `/agent-team:correct`, `/agent-team:create-verify-skill`, `/agent-team:agent-audit` | Có cả `/team-lead` (của dự án) lẫn `/agent-team:team-lead`. Dùng `/team-lead` |
 | Guard hỏi trước hành động không đảo ngược được | Có | Cả hai cùng chạy (plugin cố ý không nhường guard). Claude Code gộp hai câu "ask" thành **một** hộp hỏi |
 | Stop gate | Chỉ ở dự án có `scripts/check.sh` | Hook của dự án chạy, plugin nhường |
-| Format sau khi sửa file | Chỉ khi dự án đã cấu hình formatter | Hook của dự án chạy, plugin nhường |
+| Format sau khi sửa file | Chỉ khi dự án đã cấu hình formatter. Riêng file `.go` thì luôn chạy `gofmt` nếu máy có | Hook của dự án chạy, plugin nhường |
 | Chặn đọc `.env`, `*.pem`, `secrets/` | **Không**: plugin không được mang luật quyền | Có (luật trong `.claude/settings.json` của dự án) |
 
 Ở dự án chưa có `scripts/check.sh`, `/agent-team:team-lead` lấy lệnh lint và test trong CLAUDE.md, README hoặc CI làm "lệnh check", và ghi lệnh đó vào hợp đồng. Không tìm được lệnh nào thì phần chưa kiểm được báo INCONCLUSIVE.
