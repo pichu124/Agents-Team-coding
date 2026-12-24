@@ -2787,6 +2787,73 @@ for f in "$tmp/khong-ton-tai.ts" "$repo/app.js" "$repo/NOTES.md"; do
   code=$?
   assert "post-edit-format phải luôn exit 0 ($f)" [ "$code" -eq 0 ]
 done
+# fake_fmt <đường dẫn> <điều kiện bỏ qua>: formatter giả, thêm dòng "formatted" vào file ở tham số cuối. Điều kiện là lệnh
+# bash dùng $f (đường dẫn) và ${f##*/} (tên file), chạy ở thư mục mà hook gọi formatter.
+fake_fmt() {
+  mkdir -p "$(dirname "$1")"
+  printf '#!/usr/bin/env bash\nf="${!#}"\n%s && exit 0\necho formatted >> "$f"\n' "$2" > "$1"
+  chmod +x "$1"
+}
+# fmt_case <1|0> <dự án> <file> <tên ca>: gọi hook cho file (tạo mới), đếm số lần file được format. File bên cạnh không
+# được đụng tới. Chạy từ thư mục của repo kit: formatter không được dựa vào cwd của hook. JSON_PATH: file_path đã escape.
+fmt_case() {
+  local n side
+  mkdir -p "$(dirname "$3")"
+  side="$(dirname "$3")/side.${3##*.}"
+  echo x > "$3"
+  echo x > "$side"
+  printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "${JSON_PATH:-$3}" | CLAUDE_PROJECT_DIR="$2" "$hooks/post-edit-format.sh"
+  code=$?
+  n="$(grep -c formatted "$3")"
+  assert "post-edit-format: $4 (exit $code, format $n lần, cần $1)" [ "$code:$n:$(cat "$side")" = "0:$1:x" ]
+}
+fmt="$tmp/fmt proj"
+# prettier đọc .prettierignore, biome tìm biome.json theo cwd.
+prettier_skip='grep -qsxF "${f##*/}" .prettierignore'
+fake_fmt "$fmt/node_modules/.bin/prettier" "$prettier_skip"
+fmt_case 0 "$fmt" "$fmt/src/a.ts" "không có cấu hình prettier thì không được gọi prettier"
+echo '{}' > "$fmt/.prettierrc"
+fmt_case 1 "$fmt" "$fmt/src/a.ts" "có .prettierrc thì phải format đúng file"
+fmt_case 0 "$fmt" "$fmt/src/a.md" "loại file không format"
+echo gen.ts > "$fmt/.prettierignore"
+fmt_case 0 "$fmt" "$fmt/src/gen.ts" "file trong .prettierignore không được format"
+mkdir -p "$fmt/pkg"
+echo '{}' > "$fmt/pkg/.prettierrc"
+fmt_case 0 "$fmt" "$fmt/pkg/src/gen.ts" ".prettierignore ở gốc, .prettierrc ở gói con"
+fmt_case 1 "$fmt" "$fmt/pkg/src/a.ts" "gói con có .prettierrc riêng"
+# File ngoài dự án (tên thư mục có tên dự án làm tiền tố): không chạy công cụ trong node_modules của repo đó.
+fake_fmt "$fmt 2/node_modules/.bin/prettier" "$prettier_skip"
+echo '{}' > "$fmt 2/.prettierrc"
+fmt_case 0 "$fmt" "$fmt 2/a.ts" "file ngoài CLAUDE_PROJECT_DIR thì không được chạy formatter của repo khác"
+fmt_case 0 "$fmt" "$fmt/../fmt proj 2/a.ts" "đường dẫn có .. ra ngoài CLAUDE_PROJECT_DIR"
+# CLAUDE_PROJECT_DIR là symlink (macOS: /tmp → /private/tmp) thì file trong dự án vẫn là trong dự án.
+if ln -s "$fmt" "$tmp/fmt link" 2>/dev/null && [ -L "$tmp/fmt link" ]; then
+  fmt_case 1 "$tmp/fmt link" "$fmt/src/a.ts" "CLAUDE_PROJECT_DIR là symlink tới dự án"
+fi
+# Windows: Claude Code gửi đường dẫn dạng C:\...
+if [ -n "$win" ]; then
+  JSON_PATH="$(cygpath -w "$fmt/src/a.ts" | sed 's/\\/\\\\/g')" fmt_case 1 "$(cygpath -w "$fmt")" "$fmt/src/a.ts" "đường dẫn C:\\... của Windows"
+fi
+bio="$tmp/fmt biome"
+fake_fmt "$bio/node_modules/.bin/biome" '{ [ ! -f biome.json ] || grep -qF "${f##*/}" biome.json; }'
+echo '{"files":{"ignore":["gen.ts"]}}' > "$bio/biome.json"
+fmt_case 1 "$bio" "$bio/src/a.ts" "có biome.json thì phải format đúng file"
+fmt_case 0 "$bio" "$bio/src/gen.ts" "file biome.json loại trừ không được format"
+# ruff chỉ xét exclude với file truyền thẳng khi có --force-exclude.
+rf="$tmp/fmt ruff"
+fake_fmt "$rf/.venv/bin/ruff" '[ "${f##*/}" = gen.py ] && case " $* " in *" --force-exclude "*) ;; *) false ;; esac'
+fmt_case 0 "$rf" "$rf/src/a.py" "không có cấu hình ruff thì không được gọi ruff"
+echo 'exclude = ["gen.py"]' > "$rf/ruff.toml"
+fmt_case 1 "$rf" "$rf/src/a.py" "có ruff.toml thì phải format đúng file"
+fmt_case 0 "$rf" "$rf/src/gen.py" "file ruff.toml loại trừ không được format"
+
+# find_up phải dừng với đường tương đối và C:\... (dirname dừng ở ".", từng lặp vô hạn tới timeout của hook).
+for d in src . 'C:\khong\co'; do
+  # shellcheck disable=SC2016  # bash con mở rộng
+  CLAUDE_PROJECT_DIR="$fmt" guard_timeout=5 hook_limit bash -c '. "$0/lib.sh"; find_up "$1" khong-co-file' "$hooks" "$d" >/dev/null 2>&1
+  code=$?
+  assert "find_up phải dừng với '$d' (exit $code, 142 là quá 5 giây)" [ "$code" -eq 1 ]
+done
 
 if [ "$fails" -gt 0 ]; then
   printf '✘ hooks: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
