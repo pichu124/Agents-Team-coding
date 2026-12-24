@@ -1766,6 +1766,18 @@ cp "$hz_s" "$tmp/hz-settings"
 run_install "$hz"
 assert "AZ: chạy lại không được đổi settings.json" cmp -s "$tmp/hz-settings" "$hz_s"
 if grep -q 'nâng timeout' "$tmp/out"; then bad "AZ: chạy lại thì không còn gì để nâng → $(cat "$tmp/out")"; else ok; fi
+if grep -q 'kit đã bỏ' "$tmp/err"; then bad "AZ: dự án không có luật allow cũ thì không được cảnh báo → $(cat "$tmp/err")"; else ok; fi
+# Luật allow kit từng có rồi bỏ (`git log --output=<file>` ghi đè được file): installer không tự xoá, nhưng phải báo.
+"$py" -c 'import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["permissions"]["allow"] += ["Bash(git log *)", "Bash(git show *)", "Bash(git grep *)"]
+json.dump(d, open(p, "w", encoding="utf-8"))' "$hz_s"
+run_install "$hz"
+for r in "git log" "git show"; do
+  assert "AZ: phải báo luật allow kit đã bỏ: $r → $(cat "$tmp/err")" grep -qF "kit đã bỏ luật allow Bash($r *)" "$tmp/err"
+done
+assert "AZ: chỉ báo luật của kit cũ mà dự án còn giữ → $(cat "$tmp/err")" [ "$(grep -c 'kit đã bỏ' "$tmp/err")" = 2 ]
 hh="$tmp/home hook"
 new_repo "$hh"
 mkdir -p "$hh/.claude"
@@ -2010,6 +2022,8 @@ h["PreToolUse"].append({"matcher": "Write", "hooks": [{"type": "command", "comma
 h["Stop"].append({"hooks": [{"type": "prompt", "prompt": "x"}]})
 h["SessionStart"] = [{"hooks": [{"type": "command", "command": "python .claude/hooks/hello.py"}]}]'
 assert "BB: hook riêng, cách viết lệnh khác, luật deny rộng hơn của dự án phải xanh → $out" [ "$rc" -eq 0 ]
+vs_edit 'd["permissions"]["deny"][0] = "Read(./.env)"'
+vs_red "luật deny .env chỉ ở gốc repo" "chưa chặn đọc .env"
 vs_edit 'd["permissions"]["deny"] = ["Read"]'
 assert "BB: deny mọi lệnh Read thì đủ → $out" [ "$rc" -eq 0 ]
 

@@ -78,7 +78,7 @@ Sau đó:
   ```
 - Mở Claude Code trong dự án và chạy `/create-verify-skill`.
 - Điền phần `<!-- TODO -->` trong `CLAUDE.md`.
-- Tạm tắt Stop gate cho một phiên: `AGENT_STOP_GATE=off claude`. Trong PowerShell: `$env:AGENT_STOP_GATE = "off"; claude`.
+- Tạm tắt Stop gate cho một phiên: `AGENT_STOP_GATE=off claude`. Trong PowerShell: `$env:AGENT_STOP_GATE = "off"; claude`, rồi `Remove-Item Env:AGENT_STOP_GATE` khi xong (không thì các phiên mở sau trong cùng cửa sổ cũng tắt gate).
 - Tự chép CI, vì installer không chép. Tạo `.github/workflows/check.yml`:
   ```yaml
   name: check

@@ -1,6 +1,6 @@
 # Stop gate: chưa được kết thúc lượt khi check đỏ
 
-Khi agent định kết thúc lượt, Claude Code chạy `.claude/hooks/stop-gate.sh` với JSON sự kiện Stop. Repo có thay đổi ở file không phải tài liệu (chưa commit, hoặc commit chưa push) thì gate chạy `./scripts/check.sh`. Check đỏ thì gate in `{"decision":"block","reason":"..."}` kèm 40 dòng (8000 byte) cuối của output, và agent phải làm tiếp. Sau `AGENT_STOP_GATE_MAX` lần chặn liên tiếp (mặc định 3), gate nhả bằng một `systemMessage` để người xem. Không có thay đổi, chỉ đổi file `.md`, hoặc check xanh thì gate im lặng, exit 0.
+Khi agent định kết thúc lượt, Claude Code chạy `.claude/hooks/stop-gate.sh` với JSON sự kiện Stop. Repo có thay đổi ở file không phải tài liệu (chưa commit, hoặc commit chưa push) thì gate chạy `./scripts/check.sh`. Check đỏ thì gate in `{"decision":"block","reason":"..."}` kèm 40 dòng (8000 byte) cuối của output, và agent phải làm tiếp. Sau `AGENT_STOP_GATE_MAX` lần chặn liên tiếp (mặc định 3), gate nhả bằng một `systemMessage` để người xem. Không có thay đổi, chỉ đổi tài liệu (`.md`, `.mdx`, `.txt`, `.rst`), hoặc check xanh thì gate im lặng, exit 0.
 
 ## Sub-features
 
@@ -8,7 +8,7 @@ Khi agent định kết thúc lượt, Claude Code chạy `.claude/hooks/stop-ga
 - `block-red` có thay đổi và check đỏ thì chặn, lý do có đếm `lần chặn n/max` và output của check.
 - `pass-green` check xanh thì im lặng, bộ đếm về 0.
 - `docs-only` chỉ đổi `.md`/`.mdx`/`.txt`/`.rst` thì không chạy check. `requirements*.txt`, `constraints*.txt` và `CMakeLists.txt` không tính là tài liệu.
-- `release` quá `AGENT_STOP_GATE_MAX` lần chặn liên tiếp thì nhả bằng `systemMessage`. Không ghi được bộ đếm thì nhả ngay, cũng bằng `systemMessage`.
+- `release` quá `AGENT_STOP_GATE_MAX` lần chặn liên tiếp thì nhả bằng `systemMessage`. Không ghi được bộ đếm thì vẫn chặn lần đầu, lần sau (`stop_hook_active` là true) nhả, cũng bằng `systemMessage`.
 - `off` `AGENT_STOP_GATE=off` tắt gate cho phiên.
 
 ## How to get to it (user POV)

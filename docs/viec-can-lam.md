@@ -8,8 +8,9 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 1. **`git merge` cục bộ khi đang ở `main` có phải hỏi không?** `CLAUDE.md` nói merge vào nhánh chính thì luôn hỏi người, nhưng guard cho qua vì merge cục bộ còn hoàn tác được. Guard chỉ hỏi lúc push.
 2. **Lệnh làm mất thay đổi chưa commit có phải hỏi như `git reset --hard` không?** Guard đang cho qua `git checkout -- .`, `git restore .`, `git stash clear`, `git checkout -f <nhánh>`. Hỏi thì an toàn hơn, nhưng agent dùng các lệnh này thường xuyên.
-3. **Có bớt các câu hỏi thừa của guard không?** Bốn nhóm hay gặp:
+3. **Có bớt các câu hỏi thừa của guard không?** Năm nhóm hay gặp:
    - chữ nằm trong chuỗi: `git commit -m "docs: explain git push --force"`, `grep -r "npm publish" .`;
+   - chữ lệnh nguy nằm trong thân heredoc ghi ra file (`cat > x.py <<'E'`), từng làm một phiên đứng 2,5 giờ chờ người duyệt;
    - tạo nhánh mới từ `main` rồi push nhánh đó trong cùng một lệnh;
    - lệnh có `--dry-run`: `npm publish --dry-run`, `git push --dry-run --force`, `kubectl apply --dry-run=client`;
    - lệnh có chữ push mà tên lệnh đầu là biến: `$EDITOR f && git push`.
@@ -42,11 +43,12 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 5. Lỗ đã biết của audit (mục A)
 
-Audit chỉ báo cáo, không chặn. Mục A không thấy lệnh xoá trong các dạng:
+Audit chỉ báo cáo, không chặn. Danh sách dưới là các nhóm chính, đầy đủ ở mục 2.8 của [lich-su-viec-da-lam.md](lich-su-viec-da-lam.md). Mục A không thấy lệnh xoá trong các dạng:
 
 - **Thay lệnh có ngoặc trong heredoc dữ liệu:** `cat <<EOF` ⏎ `$(echo ')'; rm -rf src)` ⏎ `EOF`, `$(case … esac)`, `$( (true); …)`; `$( (cat <<E) )`; backtick đã thoát trong heredoc đưa vào bash.
 - **Giá trị biến:** `D="/tmp/w"/../..`, `((x=1,D=0))`, alias, `x'$D'src` (biến trong nháy đơn).
 - **Đường dẫn lạ:** `rm -rf 'x\dist'` trên Linux, `rm -rf /tmp/a '"'`, `rm -r /tmp/a\; echo a`.
+- **Lệnh chạy sau:** `trap 'rm -rf src' EXIT`.
 - **Tên lệnh lạ:** `"$HOME/bin/rm"`, `$'\x72m'`, `$'nu' -c`, `find -exec $'rm'`, `| k\sh`.
 - **Shell và lệnh bọc hiếm:** `fish -l --command`, `nu --commands`, `ksh2020 -c`, `sudo -u x ksh93 -c`, `ksh -c'…'` viết dính, `A=$(pwd) ksh -c`, `taskset -c 0-7:2`, `timeout 1e3`, `env -S '…'`, `/usr/bin/time -o f`, `watch ksh -c`, `watch -s DIR`, `flock … -c`, `time -- coproc`, `| nu`, `elvish<<'EOF'`.
-- **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash.
+- **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash.

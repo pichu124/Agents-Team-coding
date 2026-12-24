@@ -161,7 +161,7 @@ Kết quả mong đợi:
 
 Nếu installer báo trùng file, nó dừng mà không chép gì. Đọc tên file trong thông báo rồi quyết định. Chỉ dùng `--force` khi bạn chắc chắn muốn ghi đè.
 
-Cập nhật kit về sau: `git pull` trong thư mục kit, rồi chạy lại installer **không** có `--force`.
+Cập nhật kit về sau: `git pull` trong thư mục kit, rồi chạy lại installer **không** có `--force`. Installer in `⚠ kit đã bỏ luật allow …` thì xoá luật đó khỏi `permissions.allow`, nếu dự án không cần.
 
 ```bash
 git -C /c/tools/Agents-Team-coding pull     # báo lỗi thì dừng, không cài

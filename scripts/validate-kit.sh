@@ -145,7 +145,7 @@ def covers(rule, path):
     rx = re.sub(r"\*\*/|\*\*|\*|\?|[^*?]+", lambda t: glob.get(t.group(), re.escape(t.group())), p)
     return re.fullmatch(rx + "(?:/.*)?", path) is not None
 deny = [r for r in (d.get("permissions") or {}).get("deny") or [] if isinstance(r, str)]
-for label, path in ((".env", ".env"), (".env.local", ".env.local"), ("*.pem", "a/b/x.pem"), ("*.key", "a/b/x.key"), ("secrets/", "secrets/x")):
+for label, path in ((".env", "a/b/.env"), (".env.local", "a/b/.env.local"), ("*.pem", "a/b/x.pem"), ("*.key", "a/b/x.key"), ("secrets/", "secrets/x")):
     if not any(covers(r, path) for r in deny):
         print("deny", label)
 '

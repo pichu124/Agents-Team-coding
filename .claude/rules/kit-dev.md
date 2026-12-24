@@ -3,6 +3,10 @@ paths:
   - ".claude/hooks/**"
   - "scripts/**"
   - "plugin/**"
+  - ".claude-plugin/**"
+  - ".claude/settings.json"
+  - ".claude/skills/verify-kit/**"
+  - ".github/workflows/**"
 ---
 
 # Khi sửa hook, script, test hay plugin của kit
