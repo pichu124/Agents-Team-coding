@@ -15,7 +15,7 @@ case "$file" in *\\*) command -v cygpath >/dev/null 2>&1 && file="$(cygpath -u "
 # qua symlink (macOS: /tmp → /private/tmp). find_up dừng ở CLAUDE_PROJECT_DIR.
 dir="$(CDPATH='' cd -P -- "$(dirname "$file")" 2>/dev/null && pwd)" || exit 0
 CLAUDE_PROJECT_DIR="$(CDPATH='' cd -P -- "${CLAUDE_PROJECT_DIR:-$PWD}" 2>/dev/null && pwd)" || exit 0
-case "$dir/" in "${CLAUDE_PROJECT_DIR%/}"/*) ;; *) exit 0 ;; esac
+case "$dir/" in "${CLAUDE_PROJECT_DIR%/}/"*) ;; *) exit 0 ;; esac
 file="$dir/$(basename "$file")"
 
 # In đường dẫn của file cấu hình prettier.

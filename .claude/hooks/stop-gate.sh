@@ -98,8 +98,9 @@ fi
 if [ "$(cat "$state" 2>/dev/null)" != "$count" ]; then
   count=1
   max=1
+  uncounted=1
 fi
-if [ "$max" = 1 ] && [ "$(cat "$state" 2>/dev/null)" != 1 ] && [ "$(json_get "$input" stop_hook_active)" = true ]; then
+if [ -n "${uncounted:-}" ] && [ "$(json_get "$input" stop_hook_active)" = true ]; then
   printf '{"systemMessage":"Stop gate: ./scripts/check.sh đang đỏ (exit %s) nhưng không ghi được bộ đếm lần chặn trong TMPDIR (mặc định /tmp): thư mục hỏng, hết quyền hay đĩa đầy. Agent được dừng sau một lần chặn, để khỏi lặp vô hạn."}\n' "$status"
   exit 0
 fi
