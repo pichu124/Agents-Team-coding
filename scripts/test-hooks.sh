@@ -2240,6 +2240,26 @@ podman volume rm x
 npx prisma@5 migrate reset
 npx prisma --schema x migrate reset
 echo FLUSHALL | redis-cli
+git checkout main && git merge feat/x -m "Merge #12" && git push
+git checkout main && git merge --squash feat/x && git commit -m "feat: x, closes #12" && git push
+git checkout main && echo "# xong" && git push
+bash -c "wrangler deploy"
+bash -lc 'npm run release'
+docker exec web sh -c "npm run release"
+timeout 60 bash -c "npm run release"
+sudo -u app bash -c "wrangler deploy"
+ssh host "wrangler deploy"
+ssh -p 22 host './deploy.sh'
+su app -c "wrangler deploy"
+pwsh -Command "wrangler deploy"
+cmd /c "npm run release"
+concurrently "npm run release" "ls"
+"./deploy.sh" prod
+"$DIR/deploy.sh"
+"${ROOT}/scripts/deploy.sh" prod
+"$(dirname "$0")/deploy.sh"
+node scripts/deploy.cjs
+echo `wrangler deploy`
 EOF
 # Nhiều dòng: SQL ở heredoc hay chuỗi nhiều dòng; chuyển nhánh ở dòng trước.
 expect_guard ask $'psql prod <<\'SQL\'\nDROP TABLE users;\nSQL'
@@ -2249,6 +2269,9 @@ expect_guard ask $'git push \\\n  --force-with-lease="$BR" \\\n  origin "$BR"'
 expect_guard ask $'git checkout main 2>&1\ngit merge x\ngit push'
 expect_guard ask $'git checkout main # ghi chú\ngit push'
 expect_guard ask $'gh api graphql -f query=\'\nmutation {\n  mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId }\n}\''
+expect_guard ask $'git checkout main && git merge -m "x\n\ncloses #12" feat/x && git push'
+expect_guard allow $'cat > .gitignore <<EOF\nbuild/deploy\n/deploy\nEOF'
+expect_guard allow $'cat > a.json <<EOF\n[\n  "scripts/deploy.sh",\n  "x"\n]\nEOF'
 # Tệp tên giống nhánh thì checkout nó không rời nhánh chính.
 echo x > "$work/Makefile"
 expect_guard ask "git checkout main && git checkout Makefile && git push"
@@ -2361,6 +2384,8 @@ git commit -m "fix(sqlite3): delete from cache when expired"
 echo "make sure to publish"
 gcloud run services describe deploy
 docker compose logs push
+./gradlew publishToMavenLocal
+git checkout main # xong thì git push
 EOF
 # Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
 expect_guard ask "git checkout -b x && git push -u origin x" "$on_main"
