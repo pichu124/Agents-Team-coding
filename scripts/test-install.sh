@@ -1552,6 +1552,15 @@ if [ ! -w "$wp/.claude/hooks" ]; then
 fi
 chmod 755 "$wp/.claude/hooks"
 
+# Index đang bị khoá (git khác chạy dở): file đã chép đủ nên vẫn exit 0, nhưng phải báo là chưa đặt được bit chạy.
+wx="$tmp/index locked"
+new_repo "$wx"
+: > "$wx/.git/index.lock"
+run_install "$wx"
+rc=$?
+assert "AW: index bị khoá: file vẫn cài đủ thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AW: index bị khoá: phải báo ⚠ chưa đặt được quyền chạy → $(cat "$tmp/err")" grep -q '^⚠ .*quyền chạy' "$tmp/err"
+
 # Thay file bằng file tạm không được đổi quyền của file, cũng không được biến symlink còn tốt thành file thường.
 ws="$tmp/shared settings"
 new_repo "$ws"
