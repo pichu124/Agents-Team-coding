@@ -40,9 +40,10 @@ jobs:
         include:
           - os: macos-latest
             shell: /usr/bin/env PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/bash --noprofile --norc {0}
-          # Windows tách hai job song song (4.5 của docs/viec-can-lam.md): chạy tuần tự mất 99–146 phút (9/11; test-hooks
-          # ~66, test-install ~74). check.sh vẫn là một lệnh; KIT_CHECK_ONLY=hooks và KIT_CHECK_SKIP=hooks cộng lại luôn
-          # đủ mọi bước, kể cả bước thêm sau này.
+          # Windows tách ba job song song (4.5 của docs/viec-can-lam.md). check.sh vẫn là một lệnh; KIT_CHECK_ONLY=hooks và
+          # KIT_CHECK_SKIP=hooks cộng lại luôn đủ mọi bước, kể cả bước thêm sau này. test-install (bước project) chạy lại trọn
+          # bộ test hook trong repo vừa cài: tới 24/12 mất 131–148 phút, một lần bị huỷ ở 150 phút (PR #190), nên phần đó là job
+          # riêng (KIT_INSTALL_PART=hooks), job rest chạy mọi ca còn lại (KIT_INSTALL_PART=rest).
           - os: windows-latest
             shell: bash # từ khoá bash trên Windows là Git Bash (lệnh bash trong PATH có thể là WSL)
             part: hooks
@@ -51,6 +52,12 @@ jobs:
             shell: bash
             part: rest
             skip: hooks
+            install: rest
+          - os: windows-latest
+            shell: bash
+            part: install-hooks
+            only: project
+            install: hooks
     name: portable (${{ matrix.os }}${{ matrix.part && ', ' || '' }}${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     # Windows từng mất 76–88 phút khi chạy trùng test (23/10); treo thì không giữ runner tới 6 giờ. 9/11: 11 lần xanh mất
@@ -81,6 +88,7 @@ jobs:
         env:
           KIT_CHECK_ONLY: ${{ matrix.only }}
           KIT_CHECK_SKIP: ${{ matrix.skip }}
+          KIT_INSTALL_PART: ${{ matrix.install }}
         run: KIT_SELFTEST=1 ./scripts/check.sh
       # Lệnh nguy hiểm ở dòng đầu, theo sau ~9000 dòng, đưa qua stdin: guard phải hỏi 10/10 lần ở mọi cách đọc JSON, và hỏi
       # vì luật deploy. Input phải hơn 128 KiB (vượt 64 KiB pipe buffer) mà dưới trần RAW_MAX 256 KiB của guard: quá trần thì
