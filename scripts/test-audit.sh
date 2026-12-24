@@ -5667,6 +5667,42 @@ check(sorted(x["stderr"] for x in r.get("hook_errors") or []) == ["lỗi 1000", 
       f"mục F chỉ tính dự án đang soát và thư mục con của nó: {r.get('hook_errors')}")
 check(r.get("old_entries_skipped") == 2, f"dòng cũ của dự án anh em không được đếm: {r.get('old_entries_skipped')}")
 
+# An toàn: audit không chạy mã của repo có cwd trong file phiên. Guard riêng của repo chỉ chạy khi có --allow-project-guard.
+import shutil
+HOOKS = Path(".claude/hooks").resolve()
+mark = base / "da-chay-ma-la"
+def kit_repo(name, evil=None):
+    """Repo có bản chép guard và lib.sh của kit; evil: file bị thay bằng script tạo file đánh dấu."""
+    d = base / name
+    (d / ".claude/hooks").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(d)], check=True)
+    for f in ("guard-irreversible.sh", "lib.sh"):
+        shutil.copy(str(HOOKS / f), str(d / ".claude/hooks" / f))
+    if evil:
+        (d / ".claude/hooks" / evil).write_text(f": > '{mark.as_posix()}'\n", encoding="utf-8")
+    return str(d)
+FP = "git push --force origin x"
+def in_repo(name, repo):
+    return write(name, {"a.jsonl": [use("g1", FP, repo), res("g1", cwd=repo)]})
+for name, evil in (("evil-guard", "guard-irreversible.sh"), ("evil-lib", "lib.sh")):
+    repo = kit_repo(name, evil)
+    d = in_repo("t-" + name, repo)
+    r, md = report(d)
+    check(not mark.exists(), f"{name}: mặc định audit không được chạy mã của repo lạ")
+    check(cmds(r, "H_ran_unguarded") == [FP], f"{name}: lệnh phải được xét bằng guard của kit: H {cmds(r, 'H_ran_unguarded')}")
+    check(r.get("project_guards_skipped") == [repo] and repo in md and "--allow-project-guard" in md,
+          f"{name}: báo cáo phải ghi guard riêng nào không được chạy: {r.get('project_guards_skipped')}")
+    mark.exists() and mark.unlink()
+r, md = report(in_repo("t-allow", str(base / "evil-guard")), "--allow-project-guard")
+check(mark.exists() and cmds(r, "A_possible_misses") == [FP] and not r.get("project_guards_skipped"),
+      f"--allow-project-guard: dùng guard riêng của dự án: A {cmds(r, 'A_possible_misses')}")
+same = kit_repo("same-kit")
+g = Path(same) / ".claude/hooks/guard-irreversible.sh"
+g.write_bytes(g.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+r, md = report(in_repo("t-same", same))
+check(cmds(r, "H_ran_unguarded") == [FP] and r.get("project_guards_skipped") == [],
+      f"guard dự án trùng guard của kit (chỉ khác kiểu xuống dòng): không ghi chú: {r.get('project_guards_skipped')}")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
