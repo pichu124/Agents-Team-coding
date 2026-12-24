@@ -5637,6 +5637,36 @@ got = sorted(cmds(r, "A_possible_misses") + cmds(r, "H_ran_unguarded"))
 check(got == [RM, "rm -rf /srv/e3", "rm -rf /srv/e4"], f"tool_use_error là không chạy, lệnh lỗi hay chỉ in chữ đó vẫn là đã chạy: {got}")
 check(not cmds(r, "K_unknown_result") and r.get("not_run") == 2 and "2 lệnh không chạy" in md, f"phải in số lệnh không chạy: {r.get('not_run')}")
 
+# Phạm vi: dự án anh em cùng tiền tố tên (ws/foo và ws/foo-bar) không được lẫn vào mục E, F.
+import importlib.util
+spec = importlib.util.spec_from_file_location("audit", AUDIT)
+a = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(a)
+HOOK = "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/"
+def hook_lines(cwd, ms):
+    return [entry("system", cwd, subtype="stop_hook_summary", hookInfos=[{"command": HOOK + "stop-gate.sh", "durationMs": ms}],
+                  hookErrors=["./scripts/check.sh đang đỏ (exit 1), chưa được kết thúc lượt (lần chặn 1/3)."]),
+            entry("attachment", cwd, attachment={"type": "hook_system_message", "hookEvent": "Stop",
+                                                 "content": "Stop gate: ./scripts/check.sh vẫn đỏ sau 3 lần chặn liên tiếp."}),
+            entry("attachment", cwd, attachment={"type": "hook_non_blocking_error", "command": HOOK + "guard-irreversible.sh",
+                                                 "hookName": "PreToolUse:Bash", "stderr": f"lỗi {ms}", "exitCode": 127})]
+foo, bar, sub = base / "ws/foo", base / "ws/foo-bar", base / "ws/foo/sub"
+sub.mkdir(parents=True)
+bar.mkdir()
+subprocess.run(["git", "init", "-q", str(foo)], check=True)
+cfg = base / "cfg"
+for i, (cwd, ms) in enumerate(((foo, 1000), (sub, 3000), (bar, 9000))):
+    write("cfg/projects/" + a.project_key(cwd), {"s.jsonl": hook_lines(str(cwd), ms) + [use(f"sc{i}", "ls", str(cwd)), res(f"sc{i}", cwd=str(cwd))]
+                                                 + [dict(use(f"so{i}", "ls", str(cwd)), timestamp="2020-01-01T00:00:00Z")]})
+code, text, err = audit("--project", foo, "--no-replay", "--json", env={"CLAUDE_CONFIG_DIR": str(cfg)})
+r = json.loads(text) if code == 0 else {}
+sg = r.get("stop_gate") or {}
+check(r.get("shell_commands") == 2 and (sg.get("runs"), len(sg.get("blocks") or []), sg.get("released_after_max"), sg.get("max_s")) == (2, 2, 2, 3.0),
+      f"mục E chỉ tính dự án đang soát và thư mục con của nó, không tính ws/foo-bar: {sg} {err[-200:]}")
+check(sorted(x["stderr"] for x in r.get("hook_errors") or []) == ["lỗi 1000", "lỗi 3000"],
+      f"mục F chỉ tính dự án đang soát và thư mục con của nó: {r.get('hook_errors')}")
+check(r.get("old_entries_skipped") == 2, f"dòng cũ của dự án anh em không được đếm: {r.get('old_entries_skipped')}")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
