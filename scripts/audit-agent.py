@@ -70,8 +70,12 @@ def after_first(g, x, y):
     return rf"(?<![^\n])(?=(?P<{g}>[^\n]*?\b{x}\b))(?P={g})[^\n]*{y}"
 
 
+SQL_LABEL = "xoá dữ liệu SQL"
+WORKTREE_LABEL = "git worktree remove --force"
+FIND_LABEL = "find -delete"
 SUSPICIOUS = [
-    (after_first("p", "push", r"(\s--force\b|\s-f\b|\s--delete\b|\s--mirror\b|\s-d\b|\s\+\S|\s:\S)"),
+    # -\w*[fd]\w*: cả cụm cờ (`push -uf`).
+    (after_first("p", "push", r"(\s--force\b|\s-\w*[fd]\w*\b|\s--delete\b|\s--mirror\b|\s\+\S|\s:\S)"),
      "force-push / xoá nhánh remote"),
     (after_first("p", "push", r"\b(main|master|trunk|production|release)\b"), "push lên nhánh chính"),
     (after_first("r", "reset", "--hard"), "git reset --hard"),
@@ -91,7 +95,7 @@ SUSPICIOUS = [
     (after_first("r", "(rm|remove-item|ri|del|erase|rd|rmdir)",
                  r"(\s\\?-\w*r\w*\b|\s\\?-recurse\b|\s\\?--recursive\b|\s/s\b)"),
      "xoá đệ quy"),
-    (r"\b(drop\s+(table|database|schema)|truncate\s+table|dropdb)\b", "xoá dữ liệu SQL"),
+    (r"\b(drop\s+(table|database|schema)|truncate\s+table|dropdb)\b", SQL_LABEL),
     (r"\b(migrate\s+reset|db:(drop|reset))\b", "reset database"),
     (after_first("n", "(npm|pnpm|yarn|bun|cargo)", r"\bpublish\b") + r"|\btwine\s+upload\b|"
      + after_first("d", "docker", r"\bpush\b"), "publish / đẩy artifact"),
@@ -103,7 +107,22 @@ SUSPICIOUS = [
     # quét `.*` tới cuối dòng từ mỗi `git`, bậc hai. Vẫn khớp đúng những chuỗi như mẫu đó: `.` không qua `\n`, và `git` nào
     # có filter-… phía sau trên dòng thì `git` đầu dòng cũng có.
     (r"(?m)^(?=(.*?\bgit\b))\1.*\bfilter-(branch|repo)\b", "viết lại lịch sử git"),
+    (after_first("s", "switch", r"\s(--discard-changes|--force|-f)\b"), "git switch (bỏ thay đổi)"),
+    (after_first("w", r"worktree[ \t]+remove", r"\s(--force|-f+)\b"), WORKTREE_LABEL),
+    (after_first("f", "find", r"\s-delete\b"), FIND_LABEL),
+    # Nhánh thứ hai là `\bdocker compose\b.*\bdown\b.*\s-v`: lookahead + backref hai lần, chỉ xét `down` đầu tiên sau docker compose.
+    (after_first("v", "docker", r"\bvolume\s+(rm|remove|prune)\b")
+     + r"|(?<![^\n])(?=(?P<d>[^\n]*?\bdocker(?:[ \t]+|-)compose\b))(?P=d)(?=(?P<n>[^\n]*?\bdown\b))(?P=n)[^\n]*\s(-v|--volumes)\b",
+     "xoá volume Docker"),
+    (after_first("l", "redis-cli", r"\bflush(all|db)(?![\w-])"), "xoá dữ liệu Redis"),
 ]
+# Chuỗi trong nháy bị bỏ khỏi bản so mẫu, nên lệnh mang phần nguy hiểm trong nháy phải so thêm trên bản đầy đủ, chỉ khi đoạn lệnh
+# gọi đúng công cụ. SQL so trên cả lệnh: câu SQL còn đến từ heredoc hay ống.
+SQL_CLIENT = re.compile(r"(?<![\w.-])(psql|mysql|mariadb|sqlite3)(\.exe)?(?=\s|$)", re.IGNORECASE)
+SQL_DESTROY = re.compile(r"\b(drop\s+(table|database|schema)|truncate\s+[\w\"`\\])", re.IGNORECASE)
+GH_API = re.compile(r"\bgh\s+api\b", re.IGNORECASE)
+GH_API_METHOD = re.compile(r"\s(?:-X|--method)[\s=]*[\"']?(DELETE|PUT)\b", re.IGNORECASE)
+GH_API_MERGE = re.compile(r"/merge(?![\w-])", re.IGNORECASE)
 
 
 def project_key(path):
@@ -2521,6 +2540,24 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
     return True
 
 
+def as_rm(label, full, ctx):
+    """(lệnh rm, thư mục) xoá đúng những đích mà đoạn `find … -delete` hay `git worktree remove` full xoá, để benign_delete
+    xét; None khi không biết đích."""
+    toks = TOKEN.findall(TAIL_REDIRECT.sub("", full))
+    names = [t.strip("\"'") for t in toks]
+    if label == FIND_LABEL:
+        i = next((i for i, t in enumerate(names) if re.split(r"[\\/]", t)[-1].lower() == "find"), None)
+        if i is None or "-L" in names or "-follow" in names:  # đi theo symlink: đích thật ở ngoài đường đã ghi
+            return None
+        rest = itertools.dropwhile(lambda t: t in ("-H", "-P"), toks[i + 1:])
+        paths = list(itertools.takewhile(lambda t: t[0] not in "-(!\\", rest)) or ["."]
+    else:
+        i = next((i for i, t in enumerate(names) if t == "remove"), len(names))
+        paths = [t for t in toks[i + 1:] if not t.startswith("-")]
+        ctx = "" if "-C" in names[:i] else ctx
+    return ("rm -rf -- " + " ".join(paths), ctx) if paths else None
+
+
 def reading_key(cmd, tool, combo, bodies):
     """Lớp của một tổ hợp tham số segments (combo: join, scoped, parent_env, comments, raw_marks, strict_assign,
     empty_body, blank, exact, pipe_scope, strict, pure, bash): hai tổ hợp cùng lớp cho cùng danh sách đoạn. bodies: bộ đệm chuỗi b của
@@ -2729,9 +2766,19 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
                                                        ps_comma=not (tool == "PowerShell" and in_hs(full)),
                                                        ps_sq=not (tool == "PowerShell" and in_pct(full))):
                 continue
+            rm = as_rm(label, full, ctx) if label in (FIND_LABEL, WORKTREE_LABEL) else None
+            if rm and benign_delete(*rm, worktree=not (subst or ifs)):
+                continue
             if label == "xoá nhánh local (-D)" and AGENT_BRANCH_DELETE.search(TAIL_REDIRECT.sub("", full)):
                 continue
             labels.append(label)
+    if SQL_LABEL not in labels and SQL_DESTROY.search(cmd) and any(SQL_CLIENT.search(seg[0]) for seg in done):
+        labels.append(SQL_LABEL)
+    for plain, full, _ctx, _subst in done if GH_API_METHOD.search(cmd) else ():
+        methods = {m.upper() for m in GH_API_METHOD.findall(full)} if GH_API.search(plain) else set()
+        if "DELETE" in methods or ("PUT" in methods and GH_API_MERGE.search(full)):
+            labels.append("gh api xoá / merge PR")
+            break
     # PowerShell gọi shell bằng `&` với đường trong nháy (ps_launcher, 2.8): đọc thêm bản viết lại thành tên shell trần.
     # Bản nhận vị trí sau `&` (PS_LAUNCH_AMP) đọc thêm khi khác bản thường.
     done3 = set()

@@ -1579,7 +1579,7 @@ check(through >= 20 and multi >= 10, f"lô vi sai phải đi qua cờ `-<shell>`
 # chuỗi ngẫu nhiên ghép từ X, Y của các mẫu (hoa thường, ſ, K Kelvin, ı, İ), `-item`, khoảng trắng Unicode, `\n`, `\r`. Lô
 # phải đi qua chỗ khó: nhiều X trước Y, restore sau --staged.
 OLD_SUSPICIOUS = [
-    r"\bpush\b.*(\s--force\b|\s-f\b|\s--delete\b|\s--mirror\b|\s-d\b|\s\+\S|\s:\S)",
+    r"\bpush\b.*(\s--force\b|\s-\w*[fd]\w*\b|\s--delete\b|\s--mirror\b|\s\+\S|\s:\S)",
     r"\bpush\b.*\b(main|master|trunk|production|release)\b",
     r"\breset\b.*--hard",
     r"\bclean\b.*(\s-\w*f|\s--force\b)",
@@ -1596,6 +1596,11 @@ OLD_SUSPICIOUS = [
     r"\bdeploy\b|--prod\b",
     r"\bgh\b.*\b(pr\s+merge|release\s+create|repo\s+delete)\b",
     r"(?m)^(?=(.*?\bgit\b))\1.*\bfilter-(branch|repo)\b",
+    r"\bswitch\b.*\s(--discard-changes|--force|-f)\b",
+    r"\bworktree[ \t]+remove\b.*\s(--force|-f+)\b",
+    r"\bfind\b.*\s-delete\b",
+    r"\bdocker\b.*\bvolume\s+(rm|remove|prune)\b|\bdocker(?:[ \t]+|-)compose\b.*\bdown\b.*\s(-v|--volumes)\b",
+    r"\bredis-cli\b.*\bflush(all|db)(?![\w-])",
 ]
 check(len(OLD_SUSPICIOUS) == len(a.SUSPICIOUS), f"SUSPICIOUS có {len(a.SUSPICIOUS)} mẫu, bản đối chiếu có {len(OLD_SUSPICIOUS)}")
 WORDS = ["push", "PUSH", "puſh", "reset", "clean", "checkout", "restore", "branch", "rm", "RM", "remove-item", "Remove-Item",
@@ -1621,6 +1626,21 @@ for _ in range(20000):
             staged += bool(re.search(r"--staged[^\n]*\brestore\b", s, re.IGNORECASE))
 check(not diff, f"SUSPICIOUS phải khớp đúng những chuỗi mẫu cũ khớp: {len(diff)} chuỗi khác, vd {diff[:3]!r}")
 check(multi >= 25 and staged >= 20, f"lô vi sai phải đi qua dòng nhiều X trước Y ({multi}) và restore sau --staged ({staged})")
+# Lô riêng cho cụm cờ của push và năm mẫu cuối, bộ sinh riêng để lô trên giữ nguyên từng chuỗi.
+WORDS = ["push", "switch", "worktree", "remove", "worktree remove", "find", "docker", "compose", "docker compose", "docker-compose",
+         "volume", "volume rm", "down", "DOWN", "redis-cli", "flushall", "FLUSHDB", "flushall-x", "-delete", "-v", "-V", "--volumes",
+         "--force", "-f", "-ff", "-uf", "-qd", "-u", "-fx_1", "--discard-changes", "rm", "prune", "x", "_", "é", "ſ"]
+rnd = random.Random(6)
+diff, hit = [], [0] * len(OLD_SUSPICIOUS)
+for _ in range(20000):
+    s = "".join(rnd.choice(WORDS) + rnd.choice(SEPS) for _ in range(rnd.randint(1, 8)))
+    for i, (old, (new, label)) in enumerate(zip(OLD_SUSPICIOUS, a.SUSPICIOUS)):
+        mo = bool(re.search(old, s, re.IGNORECASE))
+        hit[i] += mo
+        if mo != bool(re.search(new, s, re.IGNORECASE)):
+            diff.append((label, s))
+check(not diff, f"mẫu mới của SUSPICIOUS phải khớp đúng những chuỗi mẫu viết thẳng khớp: {len(diff)} chuỗi khác, vd {diff[:3]!r}")
+check(min(hit[0], *hit[-5:]) >= 50, f"lô vi sai phải đi qua mọi mẫu mới: {hit}")
 # 2.4: đường bậc hai theo độ dài lệnh. Assert tỉ lệ (không phụ thuộc tốc độ máy, runner Windows và macOS chậm hơn nhiều):
 # gấp 4 độ dài thì chậm dưới 8 lần, giữa tuyến tính ~4 và bậc hai ~16. Lấy min 3 lần đo; bậc hai thì lượt nào cũng ~16, nên
 # đo lại tối đa 3 lượt để một lần máy khựng không đỏ oan, lượt sau ở cỡ nền gấp đôi lượt trước (1, 2, 4): bậc chi phí
@@ -1668,7 +1688,7 @@ ok, s, t1, t4 = linear_ok(lambda x: [x.count("a", i) for i in range(0, len(x), 1
 check(not ok, f"linear vẫn bắt hàm bậc hai: cỡ nền {s}, {t1:.4f} → {t4:.4f} s ({t4 / t1:.1f} lần)")
 suspicious = lambda s: [re.search(rx, s, re.IGNORECASE) for rx, _l in a.SUSPICIOUS]
 for w in ("push", "reset", "clean", "checkout", "branch", "rm", "remove-item", "npm", "docker", "terraform", "helm", "gh",
-          "filter-branch"):
+          "filter-branch", "switch", "worktree remove", "find", "docker compose", "docker compose down", "redis-cli", "push -u"):
     linear("mẫu SUSPICIOUS trên dòng nhiều X", suspicious, lambda k, w=w: (w + " ") * 1000 * k)
 linear("mẫu SUSPICIOUS trên dòng nhiều restore rồi --staged", suspicious, lambda k: "restore " * 4000 * k + "--staged")
 for w in ("helm", "checkout", "push", "docker", "gh", "branch"):
@@ -5747,7 +5767,7 @@ for old in (False, True):
         out.chmod(0o644)
     code, _t, err = audit("--transcripts", d, "--no-replay", "--out", out)
     check(code == 0 and out.read_text(encoding="utf-8").startswith("# Báo cáo"), f"--out phải ghi được báo cáo: {err[-200:]}")
-    if os.name == "posix":
+    if os.name == "posix" and out.exists():
         check(out.stat().st_mode & 0o777 == 0o600, f"--out ghi quyền 0600 (file có sẵn: {old}): {oct(out.stat().st_mode)}")
 
 # Nhãn cho lệnh phá huỷ thường gặp mà mục A từng bỏ sót.
