@@ -12,6 +12,7 @@ KIT_SCRIPTS="check.sh validate-kit.sh test-hooks.sh audit-agent.sh test-audit.sh
 # Chỉ kiểm ở repo kit: installer không chép, ở repo đích file cùng tên là của dự án.
 KIT_REPO_SHELL="scripts/install-kit.sh scripts/test-install.sh scripts/test-plugin.sh plugin/run-hook.sh
   .claude/skills/verify-kit/helpers/sandbox.sh"
+KIT_REPO_LOCAL="scripts/check.local.sh examples/vnstock-dashboard/check.local.sh" # chỉ ở repo kit: bash -n
 KIT_REPO_SKILLS="verify-kit" # skill kiểm chứng của chính repo kit: installer không chép, plugin không phát
 
 errors=0
@@ -109,6 +110,37 @@ for md in "${md_files[@]}"; do
   done < <(grep -o '\]([^)]*)' "$md" | sed -e 's/^](//' -e 's/)$//')
 done
 
+# In mỗi lỗi một dòng ASCII cho phần bash dịch: "event <hook> <sự kiện>", "timeout <giây>", "deny <file bí mật>". Chỉ xét hook
+# của kit theo tên file. Luật deny so theo tác dụng (dạng gitignore) trên một file mẫu, không so chữ: dự án được viết rộng hơn.
+settings_lint='
+import json, re, sys
+raw = open(sys.argv[1], encoding="utf-8-sig").read()
+d = json.loads(raw)
+hooks = d.get("hooks") or {}
+def entries(event, name):
+    return [h for g in hooks.get(event) or [] for h in g.get("hooks") or [] if ".claude/hooks/" + name in (h.get("command") or "")]
+for name, event in (("guard-irreversible.sh", "PreToolUse"), ("post-edit-format.sh", "PostToolUse"), ("stop-gate.sh", "Stop")):
+    if ".claude/hooks/" + name in raw and not entries(event, name):
+        print("event", name, event)
+for h in entries("PreToolUse", "guard-irreversible.sh"):
+    if isinstance(h.get("timeout"), (int, float)) and h["timeout"] < 10:
+        print("timeout", h["timeout"])
+glob = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+def covers(rule, path):
+    m = re.fullmatch(r"Read(?:\((.*)\))?", rule)
+    if not m:
+        return False
+    p = (m.group(1) or "**").rstrip("/")
+    if p.startswith(("~", "//")):
+        return False
+    p = re.sub(r"^\.?/", "", p) if "/" in p else "**/" + p
+    rx = re.sub(r"\*\*/|\*\*|\*|\?|[^*?]+", lambda t: glob.get(t.group(), re.escape(t.group())), p)
+    return re.fullmatch(rx + "(?:/.*)?", path) is not None
+deny = [r for r in (d.get("permissions") or {}).get("deny") or [] if isinstance(r, str)]
+for label, path in ((".env", ".env"), (".env.local", ".env.local"), ("*.pem", "a/b/x.pem"), ("*.key", "a/b/x.key"), ("secrets/", "secrets/x")):
+    if not any(covers(r, path) for r in deny):
+        print("deny", label)
+'
 settings=.claude/settings.json
 hook_count=0
 if [ -f "$settings" ]; then
@@ -156,6 +188,14 @@ for g in d.get("hooks", {}).get("PreToolUse", []):
                 pass
 sys.exit(0 if covered == need else 1)
 PYEOF
+    found="$("$py" -c "$settings_lint" "$settings" 2>/dev/null)" || err "$settings: không đọc được phần hooks, permissions"
+    while read -r kind a b; do
+      case "$kind" in
+        event) err "$settings: $a phải đăng ký ở sự kiện $b" ;;
+        timeout) err "$settings: timeout của guard-irreversible.sh là $a giây, cần ít nhất 10 (quá timeout thì lệnh chạy mà không hỏi)" ;;
+        deny) err "$settings: permissions.deny chưa chặn đọc $a" ;;
+      esac
+    done < <(printf '%s\n' "$found" | tr -d '\r')
   else
     grep -Eq '"matcher": *"[^"]*PowerShell' "$settings" \
       || err "$settings: matcher của guard-irreversible.sh phải khớp cả Bash và PowerShell (\"Bash|PowerShell\")"
@@ -174,6 +214,10 @@ done
 if in_kit_repo; then
   for s in $KIT_REPO_SHELL; do
     [ -f "$s" ] && shell_files+=("$s")
+  done
+  for s in $KIT_REPO_LOCAL; do
+    [ -f "$s" ] || continue
+    bash -n "$s" 2>/dev/null || err "$s: lỗi cú pháp bash"
   done
 fi
 # grep có cờ quiet (-q, -Eiq, --quiet, --silent) nhận stdin từ pipe đơn: grep thoát ở dòng khớp đầu,
