@@ -1391,14 +1391,29 @@ EOF
   # `../ffm"` (repo ở nhánh chính) và hỏi; đường tắt đọc đúng đoạn nháy như bash rồi cho qua. Bộ đọc JSON bằng sed giữ byte
   # thô. Đường tắt phải đọc như last_arg ở đó (giữ: bản mới không cho qua thứ main hỏi).
   [ -d "$tmp/ffm/.git" ] || new_repo "$tmp/ffm" main
-  for qq in '\"' "'"; do
-    printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
-    out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json")"
-    case "$out" in
-      *'"ask"'*) ok ;;
-      *) bad "guard phải hỏi như main khi đối số có nháy chứa byte UTF-8 hỏng [nháy $qq] → [$out]" ;;
-    esac
-  done
+  # tr của macOS dừng ở byte hỏng khi locale là UTF-8 ("Illegal byte sequence"): json_get từng cắt cụt lệnh ở đó, mất
+  # `git push` phía sau và guard cho qua (CI macOS PR #184). mactr là tr giả cư xử như vậy. Bash nào mà regex khớp qua byte
+  # hỏng thì đọc đúng cả chuỗi, không cần hỏi: bỏ ca.
+  if [ ! -x "$tmp/mactr/tr" ]; then
+    mkdir -p "$tmp/mactr"
+    # Chỉ giữ phần trước byte hỏng, như tr của macOS.
+    printf '#!/bin/sh\nif [ "$LC_ALL" = C ]; then exec "%s" "$@"; fi\nLC_ALL=C sed "/[^ -~]/{s/[^ -~].*//;q;}" | "%s" "$@"\necho "tr: Illegal byte sequence" >&2\nexit 1\n' \
+      "$(command -v tr)" "$(command -v tr)" > "$tmp/mactr/tr"
+    chmod +x "$tmp/mactr/tr"
+  fi
+  # shellcheck disable=SC2016
+  if ! LC_ALL=C.UTF-8 bash -c 're="^.*\$"; [[ $1 =~ $re ]]' _ "$(printf 'a\377b')" 2>/dev/null; then
+    for qq in '\"' "'"; do
+      printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
+      for pa in "$PATH" "$tmp/mactr:$PATH"; do
+        out="$(PATH="$pa" LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json" 2>/dev/null)"
+        case "$out" in
+          *'"ask"'*) ok ;;
+          *) bad "guard phải hỏi khi lệnh push có byte UTF-8 hỏng [nháy $qq${pa%%":$PATH"}] → [$out]" ;;
+        esac
+      done
+    done
+  fi
   # Đoạn khớp ~4 KB (`cd>`×1350 rồi ` .`) không có nháy: đối số là từ cuối, khỏi regex `($re)$` của last_arg (bậc hai,
   # ~0,12 giây mỗi lần, 4 lần trên main). Đếm bằng xtrace.
   if [ -z "$win" ]; then
@@ -1960,7 +1975,7 @@ for mode in $modes; do
     *) ok ;;
   esac
 done
-# Ca trên phải cho qua, mà runner Windows chậm từng chạm ngân sách 6 giây nên hỏi (CI PR #184): lex_awk đọc từng ký tự, 4
+# Ca trên phải cho qua, mà runner Windows chậm từng chạm ngân sách 6 giây nên hỏi (CI PR #184): lex_awk đọc từng ký tự, ~8
 # lượt trên cả 70 KB. Từ thường nằm giữa hai từ thường không đổi trạng thái nháy và không thể là từ xé, nên lex_awk không
 # cần đọc chúng. awk bọc đếm byte lex_awk nhận. Bỏ qua trên Git Bash như các test đếm việc khác.
 if [ -z "$win" ]; then
@@ -2721,6 +2736,41 @@ if [ -f "$floor_file" ]; then
     ok
     [ "$ask_count" -gt "${floor:-0}" ] && printf '• guard: %s ca phải hỏi, có thể nâng scripts/guard-ask-floor lên %s\n' "$ask_count" "$ask_count"
   fi
+fi
+
+# Đọc JSON bằng Python: mỗi lần json_get từng chạy Python hai lần (hook_python dò `import json`, rồi mới đọc), guard gọi ba
+# lần: 6 lần khởi động Python cho mỗi lệnh (~0,15 giây trên Linux, chậm hơn nhiều trên Windows, nơi không có jq thì auto
+# cũng đi đường này). Nay mỗi lần đọc chạy thẳng script, chỉ dò khi script lỗi: 3 lần. Đếm qua wrapper trên PATH.
+if [ -n "$py" ]; then
+  realpy="$(command -v "$py")"
+  mkdir -p "$tmp/pycnt" "$tmp/pyfake"
+  for n in python3 python py; do
+    printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$tmp/pycnt.log" "$realpy" > "$tmp/pycnt/$n"
+    chmod +x "$tmp/pycnt/$n"
+  done
+  : > "$tmp/pycnt.log"
+  out="$(bash_input "git -C \"$on_main\" push origin HEAD" "$work" | PATH="$tmp/pycnt:$PATH" KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh")"
+  npy="$(grep -c . "$tmp/pycnt.log")"
+  case "$out" in
+    *'nhánh main'*)
+      assert "guard đọc JSON bằng Python: wrapper ghi được → $npy lần" [ "$npy" -ge 1 ]
+      assert "guard đọc JSON bằng Python: mỗi khoá một lần chạy → $npy lần" [ "$npy" -le 3 ] ;;
+    *) bad "guard phải hỏi vì nhánh main khi đọc JSON bằng Python (có bọc python) → [$out]" ;;
+  esac
+  # python3 giả (bản Microsoft Store trên Windows: có trong PATH mà không chạy được, in lỗi, mã khác 0): bỏ qua, đọc bằng
+  # ứng viên kế (python), như trước.
+  printf '#!/bin/sh\necho x >> "%s"\necho "Python was not found" >&2\nexit 49\n' "$tmp/pyfake.log" > "$tmp/pyfake/python3"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$realpy" > "$tmp/pyfake/python"
+  chmod +x "$tmp/pyfake/python3" "$tmp/pyfake/python"
+  out="$(bash_input "git -C \"$on_main\" push origin HEAD" "$work" | PATH="$tmp/pyfake:$PATH" KIT_JSON_TOOL=python "$hooks/guard-irreversible.sh")"
+  case "$out" in
+    *'nhánh main'*) ok ;;
+    *) bad "guard phải bỏ python3 giả và đọc JSON bằng python → [$out]" ;;
+  esac
+  # Bản giả cũng chỉ bị gọi một lần mỗi khoá (Windows chưa cài Python: mọi lệnh đều qua bản giả).
+  nfake="$(grep -c . "$tmp/pyfake.log")"
+  assert "python3 giả: wrapper ghi được → $nfake lần" [ "$nfake" -ge 1 ]
+  assert "python3 giả: mỗi khoá một lần gọi → $nfake lần" [ "$nfake" -le 3 ]
 fi
 
 # Post-edit format: không bao giờ chặn, kể cả khi file không tồn tại.
