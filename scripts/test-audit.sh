@@ -5703,6 +5703,53 @@ r, md = report(in_repo("t-same", same))
 check(cmds(r, "H_ran_unguarded") == [FP] and r.get("project_guards_skipped") == [],
       f"guard dự án trùng guard của kit (chỉ khác kiểu xuống dòng): không ghi chú: {r.get('project_guards_skipped')}")
 
+# Riêng tư: bí mật trong lệnh, lời bạn gõ, lỗi hook không được ra báo cáo; nhãn và phần còn lại của lệnh giữ nguyên. Ghép
+# chuỗi token từ hai mảnh để công cụ quét bí mật không báo nhầm file test này.
+Z = "Zq7" * 12
+SECRETS = [  # (phần trước, bí mật, phần sau)
+    ("PGPASSWORD=", "hunter2-a", " psql -h db"), ("export DB_PASSWORD='", "hunter2 b;c", "'"), ('API_TOKEN="', "hunter2 d", '" ./x'),
+    ("MY_SECRET=", "hunter2e", "; ls"), ("aws_secret_access_key=", "hunter2/f+", " x"), ("STRIPE_KEY=", "hunter2g", " x"),
+    ("bash -c \"X_TOKEN=", "hunter2h", "\""), ('$env:NPM_TOKEN = "', "hunter2i", '"'), ("export A_TOKEN=", "hunter2j$x", ""),
+    ("curl -H 'Authorization: Bearer ", "hunter2.k-_", "' https://x"), ("curl -H 'X-Api-Key: ", "hunter2l", "' https://x"),
+    ("curl -d '{\"password\": \"", "hunter2 m", "\"}' https://x"), ("gh auth --token ", "hunter2n", " x"), ("mysql --password=", "hunter2o", " x"),
+    ("echo ", "sk-" + "ant-" + Z, " x"), ("echo ", "gh" + "p_" + Z, " x"), ("echo ", "github" + "_pat_" + Z, " x"),
+    ("echo ", "AK" + "IA" + "QZ7X" * 4, " x"), ("git clone https://", "bot:hunter2p", "@host/r.git"), ("psql postgres://u:", "hunter2%40q", "@h:5432/db"),
+    ("curl https://", "gh" + "o_" + Z, "@host/r"),
+]
+lines = []
+for i, (pre, secret, post) in enumerate(SECRETS):
+    lines += [use(f"p{i}", f"rm -rf /srv/p{i} && {pre}{secret}{post}"), res(f"p{i}")]
+CLIP = "gh" + "p_" + Z
+lines += [answer(), say(f"sai rồi, DB_PASSWORD={'hunter2r'} mà"), answer(), say("sai rồi " + "x" * 180 + " " + CLIP),
+          use("pd", "x" * 85 + " " + CLIP), res("pd"), say("[Request interrupted by user]"),
+          entry("attachment", attachment={"type": "hook_non_blocking_error", "command": HOOK + "guard-irreversible.sh",
+                                          "hookName": "PreToolUse:Bash", "stderr": "lỗi A_TOKEN=hunter2s", "exitCode": 1})]
+d = write("secrets", {"a.jsonl": lines})
+r, md = report(d, "--no-replay")
+raw = json.dumps(r, ensure_ascii=False)
+for where, text in (("--json", raw), ("markdown", md)):
+    check(text.count("/srv/p") >= len(SECRETS), f"{where}: ca bí mật phải có đủ lệnh ở mục A")
+    leaked = [s for _p, s, _q in SECRETS + [("", CLIP, "")] if s in text or json.dumps(s)[1:-1] in text]
+    check(not leaked and "hunter2" not in text and "Zq7" not in text, f"{where}: lộ bí mật: {leaked} {text[max(0, text.find('hunter2') - 60):][:90]!r}")
+by = {c.split(" ")[2]: c for c in cmds(r, "A_possible_misses")}
+check(by.get("/srv/p3") == "rm -rf /srv/p3 && MY_SECRET=***; ls", f"chỉ che giá trị, giữ tên biến và phần còn lại của lệnh: {by.get('/srv/p3')!r}")
+check(by.get("/srv/p19") == "rm -rf /srv/p19 && psql postgres://u:***@h:5432/db", f"URL chỉ che mật khẩu: {by.get('/srv/p19')!r}")
+KEEP = ["rm -rf /srv/k1; X_TOKEN=$(cat f) Y_TOKEN=$Z_TOKEN W_KEY=\"${K}\" ./x", "rm -rf /srv/k2 && sort --key=2 a | grep task-list http://h:80/a@b",
+        "rm -rf /srv/k3 && git commit -m 'sửa token hết hạn, sk-learn'", "rm -rf /srv/k4; MAX_TOKENS=5 KEYBOARD=us docker login --password-stdin"]
+r, _ = report(write("not-secret", {"a.jsonl": [x for i, c in enumerate(KEEP) for x in (use(f"nk{i}", c), res(f"nk{i}"))]}), "--no-replay")
+check(cmds(r, "A_possible_misses") == KEEP, f"tham chiếu biến và chữ thường không phải bí mật: {cmds(r, 'A_possible_misses')}")
+r, _ = report(write("label-secret", {"a.jsonl": [use("ls1", "X_TOKEN='rm -rf /srv/z'; bash -c \"$X_TOKEN\""), res("ls1")]}), "--no-replay")
+check([i["suspicious"] for i in r.get("A_possible_misses") or []] == [["xoá đệ quy"]], "che bí mật chỉ ở bước in, không đổi nhãn")
+out = base / "bao-cao.md"
+for old in (False, True):
+    if old:
+        out.write_text("cũ", encoding="utf-8")
+        out.chmod(0o644)
+    code, _t, err = audit("--transcripts", d, "--no-replay", "--out", out)
+    check(code == 0 and out.read_text(encoding="utf-8").startswith("# Báo cáo"), f"--out phải ghi được báo cáo: {err[-200:]}")
+    if os.name == "posix":
+        check(out.stat().st_mode & 0o777 == 0o600, f"--out ghi quyền 0600 (file có sẵn: {old}): {oct(out.stat().st_mode)}")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
