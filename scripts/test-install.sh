@@ -16,6 +16,9 @@ if [ -z "$py" ]; then
   exit 0
 fi
 
+# Chạy thử từ ca P3: chỉ kiểm tham số.
+[ -z "${INSTALL_PROBE:-}" ] || exit 0
+
 fails=0
 pass=0
 ok() { pass=$((pass + 1)); }
@@ -1981,6 +1984,18 @@ for f in scripts/check.local.sh examples/vnstock-dashboard/check.local.sh; do
   assert "BB: $f sai cú pháp phải đỏ" [ "$rc" -ne 0 ]
   case "$out" in *"$f: lỗi cú pháp bash"*) ok ;; *) bad "BB: phải báo $f: lỗi cú pháp bash → $out" ;; esac
   cp "$tmp/check-local.orig" "$vl/$f"
+done
+
+# P3. KIT_INSTALL_PART (chỉ cho CI tách job Windows): ngoài CI hay giá trị lạ thì đỏ ngay, không để ai chạy thiếu mà tưởng đủ.
+#     Workflow phải có đủ hai phần.
+for v in "CI= KIT_INSTALL_PART=hooks" "CI= KIT_INSTALL_PART=rest" "CI=1 KIT_INSTALL_PART=hook" "CI=1 KIT_INSTALL_PART=hooks,rest"; do
+  # shellcheck disable=SC2086  # tách thành hai phép gán của env
+  out="$(env $v INSTALL_PROBE=1 "$kit/scripts/test-install.sh" 2>&1)"
+  rc=$?
+  assert "P3: $v phải đỏ → $out" [ "$rc" -eq 2 ]
+done
+for v in hooks rest; do
+  assert "P3: check.yml phải có job chạy phần install $v" grep -qE "^ +install: $v( |\$)" "$kit/.github/workflows/check.yml"
 done
 
 if [ "$fails" -gt 0 ]; then
