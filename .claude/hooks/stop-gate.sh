@@ -69,21 +69,39 @@ if [ "$count" -gt "$max" ]; then
 fi
 echo "$count" > "$state"
 
+# Cắt output theo byte: Claude Code cắt output của hook ở 10.000 ký tự. Giữ phần cuối, nơi thường có lỗi; sed bỏ nửa
+# ký tự UTF-8 còn lại ở chỗ cắt.
 reason="$(
   echo "./scripts/check.sh đang đỏ (exit $status), chưa được kết thúc lượt (lần chặn $count/$max)."
   echo "Sửa nguyên nhân gốc rồi chạy lại ./scripts/check.sh. Không tắt check, không skip test, không nuốt lỗi."
   echo "Nếu lỗi nằm ngoài phạm vi task (đã đỏ sẵn trên nhánh gốc, thiếu môi trường) hoặc mâu thuẫn với yêu cầu của người dùng, nói rõ điều đó trong câu trả lời cuối."
-  echo "--- 40 dòng cuối của output ---"
-  printf '%s\n' "$out" | tail -n 40
+  echo "--- phần cuối của output (tối đa 40 dòng, 8000 byte) ---"
+  printf '%s\n' "$out" | tail -n 40 | tail -c 8000 | LC_ALL=C sed $'1s/^[\200-\277]*//'
 )"
 
-# Ưu tiên JSON {"decision":"block"} (hiển thị gọn hơn); không có jq/Python thì dùng exit 2 + stderr.
-if have_jq; then
-  jq -cn --arg r "$reason" '{decision: "block", reason: $r}'
-  exit 0
-elif py="$(hook_python)"; then
-  "$py" -c 'import json, sys; print(json.dumps({"decision": "block", "reason": sys.argv[1]}))' "$reason"
-  exit 0
-fi
-printf '%s\n' "$reason" >&2
+# block_json <lý do>: in {"decision":"block","reason":...}. Lý do đi qua stdin (tham số dài quá thì lệnh không chạy được),
+# dựng bằng awk nên không cần jq hay Python. Duyệt từng byte: gsub với \ và & trong chuỗi thay khác nhau giữa các awk.
+block_json() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    BEGIN {
+      for (i = 1; i < 32; i++) esc[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      esc["\\"] = "\\\\"
+      esc["\""] = "\\\""
+      printf "{\"decision\":\"block\",\"reason\":\""
+    }
+    {
+      if (NR > 1) printf "\\n"
+      n = length($0)
+      for (i = 1; i <= n; i++) {
+        c = substr($0, i, 1)
+        printf "%s", (c in esc) ? esc[c] : c
+      }
+    }
+    END { print "\"}" }'
+}
+
+# Chỉ exit 0 khi JSON đã in xong. Không thì exit 2 + stderr, không kèm output của check: stderr có "No such file" thì
+# Claude Code có thể coi là hook lỗi và không chặn.
+json="$(block_json "$reason")" && printf '%s\n' "$json" && exit 0
+echo "./scripts/check.sh đang đỏ (exit $status), chưa được kết thúc lượt (lần chặn $count/$max). Chạy lại ./scripts/check.sh để xem lỗi." >&2
 exit 2
