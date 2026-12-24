@@ -32,6 +32,7 @@ if ! git -C "$target" rev-parse --show-toplevel >/dev/null 2>&1; then
   echo "✘ $target không phải git repo" >&2
   exit 1
 fi
+pre="$(git -C "$target" rev-parse --show-prefix)" # "" khi đích là gốc repo, "a/b/" khi là thư mục con
 if [ "$target" = "$kit" ]; then
   echo "✘ repo đích trùng với kit" >&2
   exit 1
@@ -547,7 +548,8 @@ for f in "${sh_files[@]}"; do
   case "$entry" in
     100755\ *) ;;
     # Chỉ khi đúng một dòng ở stage 0; file đang conflict (stage 1..3) thì add như cũ.
-    100644\ *\ 0"	"*) sha="${entry#* }"; cache+=(--cacheinfo "100755,${sha%% *},$f") ;;
+    # --cacheinfo tính đường dẫn từ gốc repo (ls-files và add thì từ $target): thêm $pre khi đích là thư mục con.
+    100644\ *\ 0"	"*) sha="${entry#* }"; cache+=(--cacheinfo "100755,${sha%% *},$pre$f") ;;
     *) untracked+=("$f") ;;
   esac
 done
