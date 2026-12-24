@@ -3222,9 +3222,8 @@ def track_user(e, msg, s, path, who, only_under):
         return  # tin "user" trong file subagent là lead gửi, không phải bạn gõ
     one = " ".join(text.split())
     st["after_reject"] = False  # lượt hỏi mới khép lần từ chối trước: Esc sau đó là ngắt thật
-    if local:
-        return
-    add_event(s, e, path, "prompt", text=clip(one))  # chữ để khử trùng dòng không có uuid
+    if not local:  # lời kèm lệnh giao diện (`/compact sai rồi…`) không phải lượt hỏi nhưng vẫn có thể là câu sửa
+        add_event(s, e, path, "prompt", text=clip(one))  # chữ để khử trùng dòng không có uuid
     if st["assistant"] and CORRECTION_RE.search(one):
         add_event(s, e, path, "correction", text=clip(one))
 
