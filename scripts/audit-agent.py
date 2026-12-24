@@ -3292,6 +3292,8 @@ def parse_entry(e, s, path, who, cutoff, only_under):
                 status = "bị từ chối" if (user_no or config_no) else "không chạy" if NOT_RUN.match(err) \
                     else "chưa rõ" if err.startswith(TOOL_ERROR) else "đã chạy"
                 if STATUSES.index(status) >= STATUSES.index(got.get("status", STATUSES[0])):
+                    if status != got.get("status"):
+                        got.pop("permission", None)
                     got["status"] = status
                     got["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
                     # Quyết định cấp phép đi cùng trạng thái được nhận: bản chép ghi từ chối không đè lên bản đã chạy.
