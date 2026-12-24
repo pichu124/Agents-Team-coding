@@ -1562,6 +1562,76 @@ if ln -s ../shared/settings.json "$ws/.claude/settings.json" 2>/dev/null && [ -L
     [ "$(ls -l "$ws/shared/settings.json" | cut -c1-10)" = "$perm_before" ]
 fi
 
+# AX. Đích là thư mục con của một repo: đặt bit chạy phải đúng file trong thư mục con. Trước đây --cacheinfo tính đường
+#     dẫn từ gốc repo nên đè index của file trùng tên ở gốc (scripts/check.sh của dự án thành bản của kit).
+xs="$tmp/mono repo"
+new_repo "$xs"
+mkdir -p "$xs/scripts" "$xs/pkg/app"
+echo 'echo cua-goc' > "$xs/scripts/check.sh"
+run_install "$xs/pkg/app"
+commit_all "$xs" "cài kit vào thư mục con"
+git -C "$xs" update-index --chmod=-x pkg/app/scripts/check.sh # bản commit từ Windows thiếu bit chạy
+git -C "$xs" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m "thiếu bit chạy"
+root_entry="$(git -C "$xs" ls-files -s scripts/check.sh)"
+run_install "$xs/pkg/app"
+rc=$?
+assert "AX: cài lại vào thư mục con phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AX: không được đụng index của file trùng tên ở gốc repo → $(git -C "$xs" ls-files -s scripts/check.sh)" \
+  [ "$(git -C "$xs" ls-files -s scripts/check.sh)" = "$root_entry" ]
+case "$(git -C "$xs" ls-files -s pkg/app/scripts/check.sh)" in
+  100755*) ok ;;
+  *) bad "AX: script trong thư mục con phải có bit chạy trong index → $(git -C "$xs" ls-files -s pkg/app/scripts/check.sh)" ;;
+esac
+
+# AY. .gitignore có `.claude/` (cả thư mục): ngoại lệ không bật lại được file bên trong. Phải dừng trước khi chép và không
+#     thêm gì vào .gitignore; trước đây chép xong mới dừng, mỗi lần chạy thêm một khối trùng.
+yd="$tmp/ignore whole dir"
+new_repo "$yd"
+printf 'node_modules/\n.claude/\n' > "$yd/.gitignore"
+commit_all "$yd" "gitignore"
+snap "$yd" > "$tmp/snap-before"
+for i in 1 2; do
+  run_install "$yd"
+  rc=$?
+  assert "AY: .claude/ bị ignore cả cụm thì phải exit khác 0 (lần $i)" [ "$rc" -ne 0 ]
+  assert "AY: phải dừng trước khi đụng repo (lần $i) → $(snap "$yd" | diff "$tmp/snap-before" - | head -n 3)" \
+    [ "$(snap "$yd")" = "$(cat "$tmp/snap-before")" ]
+  assert "AY: phải nêu luật đang chặn (lần $i) → $(cat "$tmp/err")" grep -q '^✘.*\.gitignore:2:\.claude/' "$tmp/err"
+done
+printf 'node_modules/\n.claude/*\n' > "$yd/.gitignore"
+run_install "$yd"
+rc=$?
+assert "AY: đổi thành .claude/* thì phải cài được → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+if git -C "$yd" check-ignore -q .claude/agents/architect.md; then bad "AY: agent vẫn bị ignore"; else ok; fi
+# Luật khớp thẳng file (*.md) thì ngoại lệ cho thư mục cũng không bật lại được: như trên. Luật ở .gitignore gốc của repo khi
+# đích là thư mục con, và luật ở .git/info/exclude, cũng phải được tính.
+for spec in "*.md:.gitignore:." ".claude/:.gitignore:sub" ".claude/:.git/info/exclude:."; do
+  rule="${spec%%:*}"
+  where="${spec#*:}"
+  yi="$tmp/ignore rule ${where##*:} $(printf '%s' "$spec" | wc -c | tr -d ' ')"
+  new_repo "$yi"
+  mkdir -p "$yi/${where##*:}" "$yi/.git/info"
+  echo "$rule" >> "$yi/${where%%:*}"
+  snap "$yi" > "$tmp/snap-before"
+  run_install "$yi/${where##*:}"
+  rc=$?
+  assert "AY: luật $spec: phải exit khác 0" [ "$rc" -ne 0 ]
+  assert "AY: luật $spec: phải dừng trước khi đụng repo → $(snap "$yi" | diff "$tmp/snap-before" - | head -n 3)" \
+    [ "$(snap "$yi")" = "$(cat "$tmp/snap-before")" ]
+done
+# Luật **/.claude/* ở .gitignore gốc, đích là thư mục con: ngoại lệ ghi ở .gitignore của thư mục con là đủ. Cài lại không thêm.
+ys="$tmp/ignore parent"
+new_repo "$ys"
+mkdir -p "$ys/sub"
+printf '**/.claude/*\n' > "$ys/.gitignore"
+run_install "$ys/sub"
+rc=$?
+assert "AY: **/.claude/* ở gốc repo, cài vào thư mục con phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+if git -C "$ys/sub" check-ignore -q .claude/agents/architect.md; then bad "AY: agent ở thư mục con vẫn bị ignore"; else ok; fi
+cp "$ys/sub/.gitignore" "$tmp/ys-ignore"
+run_install "$ys/sub"
+assert "AY: cài lại không được đổi .gitignore" cmp -s "$tmp/ys-ignore" "$ys/sub/.gitignore"
+
 if [ "$fails" -gt 0 ]; then
   printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
