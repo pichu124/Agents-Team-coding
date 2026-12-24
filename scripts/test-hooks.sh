@@ -2028,7 +2028,25 @@ done
 # Dạng viết thường gặp (review toàn bộ code 24/12): guard từng chỉ nhận một cách viết của mỗi luật. Chạy ở một mode: bộ đọc
 # JSON không đổi cách so mẫu, và mỗi ca tốn một lần gọi guard.
 mode=auto
+# Lệnh bắt đầu bằng `/` không đưa qua khối trên: MSYS đổi tham số đó thành đường Windows.
+[ -n "$win" ] || expect_guard ask "/bin/rm -rf ~"
+# Dấu nối lệnh nằm trong nháy (`MSG="a & b" npm run release`) không được cắt đôi lệnh khi lọc đoạn (reviewer PR #189).
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c"; done <<'EOF'
+DATABASE_URL="postgres://h/db?a=1&b=2" ./deploy.sh
+URL='https://x/?a=1&b=2' ./deploy.sh prod
+MSG="build & ship" npm run release
+MSG="build & ship" npx wrangler deploy
+A='say "' MSG="it's a & b; c" npm run release
+X="a | b" npx lerna publish
+X="a | b" gcloud projects delete x
+npm --prefix "R & D/app" run deploy
+docker --context "R & D" volume rm pg
+pulumi --cwd "R & D" destroy
+aws --profile "R & D" s3 rm s3://x --recursive
+supabase --workdir "R & D" db reset
+gh -H "Accept: a;b" api -X DELETE /repos/x/y
+MONGOSH app --eval "db.dropDatabase()"
+echo flushall | REDIS-CLI
 git push -uf origin feat/x
 git push -fu origin feat/x
 git push -qf
@@ -2291,6 +2309,10 @@ expect_guard ask "git checkout main && git checkout Makefile && git push"
 expect_guard allow $'git add \\\n  scripts/deploy.sh \\\n  README.md'
 expect_guard allow $'files=(\n  src/deploy.ts\n)'
 # Lệnh thường ngày gần giống các dạng trên: không được hỏi.
+# Tài liệu mà dòng nào cũng có từ khoá: các dạng đọc của lệnh lặp lại cùng dòng, trần của seg không được tính lặp.
+expect_guard allow "cat > docs/x.md <<'EOF'
+$(for i in $(seq 60); do printf -- '- Step %s: the docker image `app` is built with "build args" and the container starts on port 80%s after health check\n' "$i" "$i"; done)
+EOF"
 while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c"; done <<'EOF'
 git push -u origin feat/x>/dev/null
 git push -q origin feat/x

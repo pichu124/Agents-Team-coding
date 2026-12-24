@@ -171,15 +171,28 @@ srule() {
   rule_re+=("$1")
   rule_why+=("$2")
 }
-# seg <chuỗi> <từ khoá>: SG là các đoạn (tách ở xuống dòng và `;`, `&`, `|`) có từ khoá. Các luật so trên SG không vượt qua dấu
-# nối lệnh, nên tách trước không làm mất chỗ khớp.
-# Đoạn có từ khoá mà cộng lại quá SEG_MAX thì hỏi: grep của BSD không kịp so mẫu đắt trên nó.
-SEG_MAX=32768
+# seg <chuỗi> <từ khoá>: SG là các đoạn (tách ở xuống dòng và `;`, `&`, `|`) có từ khoá, bỏ đoạn trùng. Dòng có dấu nối trong
+# nháy thì thêm một bản che chúng bằng `_`: `MSG="a & b" npm run release` là một lệnh, còn `bash -c "cd x && npm run deploy"`
+# phải tách trong nháy. Dòng quá 4 KB chỉ có bản tách (thay từng cặp nháy là bậc hai).
+# Các đoạn cộng lại quá SEG_MAX byte thì hỏi: grep của BSD không kịp so mẫu đắt trên nó.
+SEG_MAX=65536
 seg() {
+  local n
   budget
-  SG="$(printf '%s\n' "$1" | LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2")"
+  SG="$(printf '%s\n' "$1" | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '
+      { print }
+      length($0) <= 4096 && /[;&|]/ && /["\047]/ {
+        l = $0; o = ""
+        while (match(l, /"[^"]*"|\047[^\047]*\047/)) {
+          q = substr(l, RSTART, RLENGTH); gsub(/[;&|]/, "_", q)
+          o = o substr(l, 1, RSTART - 1) q; l = substr(l, RSTART + RLENGTH) }
+        if (o l != $0) print o l }' |
+    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!s[$0]++')"
+  # Dưới pipefail, mã 1 là grep không thấy từ khoá.
   [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
-  [ "${#SG}" -le "$SEG_MAX" ] || ask_exit "lệnh quá dài để kiểm kịp"
+  n=${#SG}
+  [ "$n" -le $((SEG_MAX / 4)) ] || n="$(printf '%s' "$SG" | wc -c | tr -d ' \t\r')"
+  [ "$n" -le "$SEG_MAX" ] 2>/dev/null || ask_exit "lệnh quá dài để kiểm kịp"
 }
 
 # shellcheck disable=SC2016  # $HOME ở đây là ký tự cần khớp, không phải biến
@@ -958,6 +971,7 @@ if [ -z "$hits" ] && [ -n "$more" ]; then
   fi
   # Hai dạng đi qua pipe hay nhiều câu lệnh trong một chuỗi: so trên cả lệnh, mẫu ngắn.
   if [ -z "$hits" ]; then
+    shopt -s nocasematch
     case "$cmd" in
       *redis-cli* | *mongo*)
         if LC_ALL=C text_grep "$cmd" -Eiq -- "flush(all|db)[^;&|]*\|[^;&|]*redis-cli|mongo(sh)?${S}[^|]*(dropDatabase|\.drop\(|deleteMany\([[:space:]]*\{[[:space:]]*\})"; then
@@ -966,6 +980,7 @@ if [ -z "$hits" ] && [ -n "$more" ]; then
         fi
         ;;
     esac
+    shopt -u nocasematch
   fi
 fi
 # rm -r và Remove-Item sau tiền tố (`sudo -E`, `timeout 60`, `/bin/`) trên cmd; đích rộng thêm (RMT2) và find xoá cả cây trên cmd0
