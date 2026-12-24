@@ -117,7 +117,11 @@ reason="$(
   echo "Sửa nguyên nhân gốc rồi chạy lại ./scripts/check.sh. Không tắt check, không skip test, không nuốt lỗi."
   echo "Nếu lỗi nằm ngoài phạm vi task (đã đỏ sẵn trên nhánh gốc, thiếu môi trường) hoặc mâu thuẫn với yêu cầu của người dùng, nói rõ điều đó trong câu trả lời cuối."
   echo "--- phần cuối của output (tối đa 40 dòng, 8000 byte) ---"
-  printf '%s\n' "$out" | tail -n 40 | tail -c 8000 | LC_ALL=C sed $'1s/^[\200-\277]*//'
+  # Bash cắt, không dùng tail -c: bản Rust của coreutils (Ubuntu mới) có lúc in thừa. LC_ALL=C để đếm theo byte.
+  out="$(printf '%s\n' "$out" | tail -n 40)"
+  LC_ALL=C
+  [ "${#out}" -le 8000 ] || out="${out:$((${#out} - 8000))}"
+  printf '%s\n' "$out" | LC_ALL=C sed $'1s/^[\200-\277]*//'
 )"
 
 # block_json <lý do>: in {"decision":"block","reason":...}. Lý do đi qua stdin (tham số dài quá thì lệnh không chạy được),
