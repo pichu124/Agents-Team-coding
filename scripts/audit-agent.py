@@ -139,7 +139,7 @@ def load_watch(root):
     pats = []
     f = root / ".claude" / "audit-watch.txt"
     if f.is_file():
-        for line in f.read_text(encoding="utf-8-sig").splitlines():
+        for line in f.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             if line.strip() and not line.lstrip().startswith("#"):
                 rx, _, label = line.partition("\t")
                 try:

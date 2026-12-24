@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Dò sự cố của đội agent từ file phiên Claude Code. Chỉ đọc. Xem scripts/audit-agent.py.
 #   scripts/audit-agent.sh [--since 7] [--all] [--out bao-cao.md] [--json] [--no-replay]
+# Chạy lại guard của kit này, không chạy guard riêng của dự án (mã của repo lạ), trừ khi có --allow-project-guard.
 # Soát dự án ở thư mục hiện tại; --all soát mọi dự án trên máy (kit cài dạng plugin).
 set -uo pipefail
 here="$(dirname "$0")"
