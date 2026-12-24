@@ -2938,7 +2938,7 @@ class Session:
         self.stop_runs = {}    # khoá dòng -> ms
         self.stop_blocks = {}  # (khoá dòng, thứ tự trong dòng) -> "1/3"
         self.stop_releases = set()  # khoá dòng
-        self.bad_lines = 0
+        self.bad_lines = 0     # dòng JSON hỏng hay có phần sai hình dạng (phần đó bị bỏ, phần còn lại vẫn đọc)
         self.old_entries = set()  # khoá dòng
         self.events = {}       # mục I, J: khoá khử trùng -> dict {kind, ts, cwd, file, ...}
         self.file_state = {}   # trong file đang đọc: agent đã trả lời chưa, tool gọi gần nhất, kết luận gần nhất, dòng đang xét
@@ -2948,9 +2948,11 @@ class Session:
 def agent_type(path):
     meta = path.with_name(path.name[: -len(".jsonl")] + ".meta.json")
     try:
-        return json.loads(meta.read_text(encoding="utf-8")).get("agentType") or "subagent"
-    except (OSError, ValueError):
+        info = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
         return "subagent" if path.parent.name == "subagents" else "phiên chính"
+    kind = info.get("agentType") if isinstance(info, dict) else None
+    return kind if kind and isinstance(kind, str) else "subagent"
 
 
 def ts_of(e):
@@ -2958,8 +2960,10 @@ def ts_of(e):
     if not isinstance(t, str):
         return None
     try:
-        return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        at = datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+        datetime.fromtimestamp(at)  # giờ mà máy không đổi ra ngày được (năm 10000) coi như không có giờ
+        return at
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -2969,18 +2973,50 @@ def norm_path(p):
     return f"{m.group(1)}:{p[2:]}" if m else p
 
 
+def well_formed(c, wire):
+    """Một block trong message.content có hình dạng mà phần đọc dưới đây dùng được không."""
+    if not isinstance(c, dict):
+        return True
+    if c.get("type") == "tool_result":
+        return isinstance(c.get("tool_use_id"), str)
+    if c.get("type") != "tool_use":
+        return True
+    if not isinstance(c.get("id"), str):
+        return False
+    inp = wire.get(c["id"]) or c.get("input") or {}
+    return c.get("name") not in SHELL_TOOLS or (
+        isinstance(inp, dict) and (inp.get("command") is None or isinstance(inp["command"], str)))
+
+
+def drop_malformed(e):
+    """Bỏ (tại chỗ) phần sai hình dạng của dòng phiên e, giữ phần còn lại. Trả về True nếu có bỏ gì."""
+    bad = [k for k, want in (("cwd", str), ("timestamp", str), ("wireToolInputs", dict))
+           if e.get(k) is not None and not isinstance(e[k], want)]
+    for k in bad:
+        del e[k]
+    msg = e.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):
+        msg["content"] = [c for c in content if well_formed(c, e.get("wireToolInputs") or {})]
+        return bool(bad) or len(msg["content"]) != len(content)
+    return bool(bad)
+
+
 def parse(path, s, cutoff, only_under=None):
     """only_under: chỉ nhận lệnh có cwd nằm trong thư mục này (file của thư mục phiên khác, cùng tiền tố)."""
     who = agent_type(path)
     s.file_state = {"assistant": False, "doing": "", "tools": {}, "verdict": None, "after_reject": False}
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            bad = True
             try:
                 e = json.loads(line)
                 if isinstance(e, dict):
+                    bad = drop_malformed(e)
                     parse_entry(e, s, path, who, cutoff, only_under)
-            except (ValueError, AttributeError, TypeError, KeyError):
-                s.bad_lines += 1  # JSON hỏng hoặc sai hình dạng: đếm, không làm hỏng cả lượt
+            except (ValueError, AttributeError, TypeError, KeyError, OverflowError, RecursionError):
+                bad = True  # JSON hỏng, lồng quá sâu hoặc sai hình dạng: đếm, không làm hỏng cả lượt
+            s.bad_lines += bad
     v = s.file_state["verdict"]
     role = who[len("agent-team:"):] if who.startswith("agent-team:") else who
     if v and role in ("verifier", "reviewer") and in_scope(v["entry"].get("cwd"), only_under):
@@ -3133,7 +3169,7 @@ def parse_entry(e, s, path, who, cutoff, only_under):
                 call["status"] = "bị từ chối" if (user_no or config_no) else "đã chạy"
                 call["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
                 if isinstance(pd, dict):
-                    call["permission"] = pd
+                    call["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
         track_user(e, msg, s, path, who, only_under)
     elif t == "attachment":
         a = e.get("attachment") or {}
@@ -3152,11 +3188,11 @@ def parse_entry(e, s, path, who, cutoff, only_under):
         if at in ("hook_non_blocking_error", "hook_error") or (
                 at.startswith("hook_") and a.get("exitCode") not in (None, 0, 2)):
             if ".claude/hooks/" in cmd.replace("\\", "/") or "/plugin/run-hook.sh" in cmd.replace("\\", "/"):
-                s.hook_errors[key] = {"hook": a.get("hookName") or cmd, "stderr": (a.get("stderr") or "").strip(),
+                s.hook_errors[key] = {"hook": str(a.get("hookName") or cmd), "stderr": (a.get("stderr") or "").strip(),
                                       "exit": a.get("exitCode"), "ts": e.get("timestamp") or "", "file": str(path)}
     elif t == "system" and e.get("subtype") == "stop_hook_summary":
         # Dự án tự cài kit mà máy có plugin: một lần Stop có cả bản dự án lẫn bản plugin (nhường, vài ms). Tính một lần.
-        runs = [h["durationMs"] for h in e.get("hookInfos") or []
+        runs = [float(h["durationMs"]) for h in e.get("hookInfos") or []
                 if "stop-gate" in (h.get("command") or "") and isinstance(h.get("durationMs"), (int, float))]
         if runs:
             s.stop_runs[key] = max(runs)
@@ -3362,18 +3398,28 @@ def main():
                     dirs.append((d, norm_path(root)))
         if not dirs:
             dirs = [(base / k, None) for k in keys]
-    files = []
+    files, skipped = [], []  # skipped: *.jsonl không đọc được (symlink gãy, thư mục, thiếu quyền)
     for d, only in dirs:
-        if d.is_dir():
-            files += [(f, only) for f in d.rglob("*.jsonl") if f.stat().st_mtime >= cutoff]
+        for f in d.rglob("*.jsonl") if d.is_dir() else ():
+            try:
+                if f.is_dir():
+                    skipped.append(f"{f}: là thư mục")
+                elif f.stat().st_mtime >= cutoff:
+                    files.append((f, only))
+            except OSError as exc:
+                skipped.append(f"{f}: {exc.strerror}")
     if not files:
         print(f"Không tìm thấy file phiên nào trong {', '.join(str(d) for d, _ in dirs)} "
-              f"(sửa trong {args.since:g} ngày gần đây). Dùng --transcripts để chỉ thư mục khác.", file=sys.stderr)
+              f"(sửa trong {args.since:g} ngày gần đây" + (f"; {len(skipped)} file không đọc được" if skipped else "")
+              + "). Dùng --transcripts để chỉ thư mục khác.", file=sys.stderr)
         return 2
 
     s = Session()
     for f, only in sorted(files):
-        parse(f, s, cutoff, only)
+        try:
+            parse(f, s, cutoff, only)
+        except OSError as exc:
+            skipped.append(f"{f}: {exc.strerror}")
     ctx = Context(None if args.all else root)
 
     bash = find_bash()
@@ -3420,6 +3466,7 @@ def main():
 
     report = {
         "project": "mọi dự án" if args.all else str(root), "all": args.all, "transcripts": [str(d) for d in dirs], "files": len(files), "bad_lines": s.bad_lines,
+        "skipped_files": sorted(skipped),
         "shell_commands": len(s.calls), "replay": bool(can_replay),
         "A_possible_misses": rows["A"], "B_regressions": rows["B"], "C_asked_approved": rows["C"],
         "D_asked_rejected": rows["D"], "G_rejected_not_asked": rows["G"], "H_ran_unguarded": rows["H"],
@@ -3443,10 +3490,10 @@ def main():
     report["weekly"] = weekly_rows(events, project)
     text = json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report)
     if args.out:
-        Path(args.out).write_text(text + "\n", encoding="utf-8")
+        Path(args.out).write_text(text + "\n", encoding="utf-8", errors="replace")  # replace: chữ có surrogate lẻ
         print(f"Đã ghi báo cáo: {args.out}")
     else:
-        sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+        sys.stdout.buffer.write((text + "\n").encode("utf-8", "replace"))
     return 0
 
 
@@ -3457,9 +3504,11 @@ def reason_of(it):
 
 
 def render(r):
+    skipped = [f"{n} {what}" for n, what in ((r["bad_lines"], "dòng hỏng hay có phần hỏng"),
+                                             (len(r["skipped_files"]), "file không đọc được")) if n]
     L = [f"# Báo cáo đội agent: {r['project']}", "",
          f"Đọc {r['files']} file phiên, {r['shell_commands']} lệnh shell"
-         + (f", {r['bad_lines']} dòng không đọc được" if r["bad_lines"] else "")
+         + (f", đã bỏ qua {' và '.join(skipped)}" if skipped else "")
          + ("." if r["replay"] else ". KHÔNG chạy lại được guard hiện tại (thiếu bash hoặc guard), mục A/B/H kém tin cậy."), ""]
     if r["shell_commands"] and not r["guard_records"]:
         L += ["ℹ File phiên không có bản ghi kết quả của guard (bản Claude Code này không ghi). Mục B cần bản ghi đó nên luôn rỗng; "
