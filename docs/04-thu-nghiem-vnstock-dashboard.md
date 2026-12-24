@@ -180,7 +180,7 @@ git remote set-head origin -a
 git pull
 ```
 
-Installer tự cập nhật các file kit mà dự án chưa sửa (file trong repo trùng một bản đã commit trong lịch sử kit) và báo `✔ cập nhật N file kit mà dự án chưa sửa`. File dự án đã sửa (ví dụ do `/agent-audit`) thì nó dừng với dòng `✘ <file> đã tồn tại và khác bản của kit` và chưa đụng gì: làm như bước 3 ở [mục 12](#12-việc-hằng-ngày-trong-đợt-thử). Cài xong thì xem `git diff HEAD`, không phải `git diff`: installer đã stage các script `.sh`. Chạy check rồi mới commit.
+Installer tự cập nhật các file kit mà dự án chưa sửa (file trong repo trùng một bản đã commit trong lịch sử kit) và báo `✔ cập nhật N file kit mà dự án chưa sửa`. File dự án đã sửa (ví dụ do `/agent-audit`) thì nó dừng với dòng `✘ <file> đã tồn tại và khác bản của kit` và chưa đụng gì: làm như bước 3 ở [mục 12](#12-việc-hằng-ngày-trong-đợt-thử). Cài xong thì xem `git status` và `git diff HEAD`. Script `.sh` mới được installer stage sẵn, nên `git diff` không hiện chúng, còn `git diff HEAD` thì có. File mới khác chỉ thấy ở `git status`. Chạy check rồi mới commit.
 
 Commit kit đã cài nằm ở dòng `kit-commit:` của `.claude/agent-team-kit.txt`, installer ghi lại sau mỗi lần cài. Muốn biết kit có gì mới từ bản đó thì sau `git pull`, trước khi chạy lại installer, chạy lệnh ở dòng comment thứ hai của file, thay `<kit-commit>` bằng commit đó (bỏ hậu tố `-dirty` nếu có):
 
@@ -377,7 +377,7 @@ Làm trên **từng máy có mở Claude trong ngày** (ở `C:\vnstock-trial`, 
    ```powershell
    & $bash /c/tools/Agents-Team-coding/scripts/install-kit.sh /c/vnstock-trial
    ```
-   Exit 0 (không có dòng `✘ dừng: ...`): installer đã cập nhật các file kit mà dự án chưa sửa. Nó in tên từng file đó, mỗi file một dòng ngay dưới dòng `✔ cập nhật N file kit mà dự án chưa sửa`. Dự án cố ý giữ một bản kit cũ (hay đã `git revert` commit cập nhật kit) thì ghim file đó: thêm đường dẫn của nó, mỗi file một dòng, dưới dòng `kit-pinned:` ở cuối `.claude/agent-team-kit.txt`, rồi commit. Từ đó installer giữ nguyên file ghim, không cập nhật, không dừng vì nó khác bản kit, và in `• giữ nguyên N file ghim` kèm tên từng file (thêm `(khác bản kit hiện tại)` nếu khác). Bỏ ghim thì xoá dòng đó. Xem thay đổi, chạy check, rồi commit. Dùng `git diff HEAD`, không phải `git diff`: installer đã stage các script `.sh`, nên `git diff` không hiện chúng. Dòng `kit-commit:` của `.claude/agent-team-kit.txt` trong diff cho thấy commit kit cũ và mới. `git status --short` không in gì thì kit không đổi, hết việc.
+   Exit 0 (không có dòng `✘ dừng: ...`): installer đã cập nhật các file kit mà dự án chưa sửa. Nó in tên từng file đó, mỗi file một dòng ngay dưới dòng `✔ cập nhật N file kit mà dự án chưa sửa`. Dự án cố ý giữ một bản kit cũ (hay đã `git revert` commit cập nhật kit) thì ghim file đó: thêm đường dẫn của nó, mỗi file một dòng, dưới dòng `kit-pinned:` ở cuối `.claude/agent-team-kit.txt`, rồi commit. Từ đó installer giữ nguyên file ghim, không cập nhật, không dừng vì nó khác bản kit, và in `• giữ nguyên N file ghim` kèm tên từng file (thêm `(khác bản kit hiện tại)` nếu khác). Bỏ ghim thì xoá dòng đó. Xem thay đổi, chạy check, rồi commit. Dùng `git diff HEAD`: nó hiện cả script `.sh` mới mà installer đã stage, còn `git diff` thì không. File mới khác của kit chỉ thấy ở `git status --short`. Dòng `kit-commit:` của `.claude/agent-team-kit.txt` trong diff cho thấy commit kit cũ và mới. `git status --short` không in gì thì kit không đổi, hết việc.
    ```powershell
    git status --short
    git diff HEAD
