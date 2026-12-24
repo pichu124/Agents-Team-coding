@@ -5643,6 +5643,11 @@ NO = res("ok1", "Permission denied", err=True, permissionDecision={"decision": "
 r, _ = report(write("ran-then-reject", {"a.jsonl": [u, dict(r1, permissionDecision=PD)], "b.jsonl": [u, NO]}), "--no-replay")
 check([i["approved"] for i in r.get("A_possible_misses") or []] == ["người duyệt"],
       f"bản chép ghi từ chối không được đổi quyết định cấp phép của kết quả đã chạy: {r.get('A_possible_misses')}")
+FP = "git push --force origin x"
+r, _ = report(write("reject-then-ran", {
+    "a.jsonl": [use("p1", FP), res("p1", "Permission denied", err=True, permissionDecision={"decision": "reject", "source": "user_reject"})],
+    "b.jsonl": [res("p1")]}))
+check(cmds(r, "H_ran_unguarded") == [FP], f"quyết định từ chối ở bản chép cũ không được giấu lệnh đã chạy khỏi mục H: {cmds(r, 'H_ran_unguarded')}")
 # Che mật khẩu của curl không được chậm bậc hai với cờ dài toàn chữ u.
 def secs(ch):
     d = write(f"curl-{ch}", {"a.jsonl": [use("k1", f"rm -rf /srv/k; curl -{ch * 40000} x"), res("k1")]})
