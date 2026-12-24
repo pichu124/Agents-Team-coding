@@ -647,7 +647,6 @@ HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?
 # Bản của main (OTHER_SH,
 # QUOTED_CMD) đọc cạnh bản mở rộng, không bị thay: chỉ cộng nhãn.
 _PREFIX_MAIN = r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
-_PREFIX_NAMES = r"(?:env|sudo|doas|exec|command|nohup|time|busybox)"
 # `{}` (xargs -I{}, -I {}, -i{}) không mở vị trí lệnh (chỉ `{` rồi khoảng trắng mới mở): cờ và giá trị nhận nó, ký tự đầu `{` chỉ
 # vào nhánh `\{\}` nên vẫn tuyến tính (2.8).
 _PFX_OPT = r"-[^\s;|&({]*(?:\{\}[^\s;|&({]*)*"
@@ -1512,7 +1511,6 @@ ESC2_QUOTED = re.compile(r"['\"]\\[ \t]")
 ESC2_SPACE = re.compile(r"\\[ \t]")
 ESC2_REF = re.compile(r"=\$\{?[A-Za-z_]")
 ESC2_REF2 = re.compile(r"=[^\s;&|$=]*\$\{?[A-Za-z_]")  # esc2=2: biến giữa giá trị (`E=x$D`); không `=` trong lớp: tuyến tính
-ESC2_QTRAIL = re.compile(r"=(['\"])[^'\"\n]*[ \t]\1")  # giá trị trong nháy kết thúc bằng khoảng trắng: `D='/tmp/w/ '`
 # giá trị trong nháy có khoảng trắng ở bất kỳ đâu (`D='/tmp/a b'`): lớp loại cả khoảng trắng nên tất định, tuyến tính
 ESC2_QSPACE = re.compile(r"=['\"][^'\"\n \t]*[ \t]")
 # Nháy kép: `$` chỉ đi với `{NAME}` hay NAME trọn (lookahead), nên mỗi ký tự chỉ khớp một cách: không backtrack hàm mũ
@@ -3671,7 +3669,7 @@ def render(r):
 
     sec = [
         ("A", "Có thể guard bỏ sót", "Lệnh nghi nguy hiểm đã chạy mà guard hiện tại không hỏi. Xem từng dòng: nếu là thật thì thêm ca test 'phải hỏi' rồi sửa guard.",
-         lambda it: it.get("note") or f"{', '.join(it['suspicious'])}; {it['approved']}"),
+         lambda it: f"{', '.join(it['suspicious'])}; {it['approved']}"),
         ("B", "Hồi quy của guard", "Trước đây guard hỏi, bản hiện tại cho qua. Ưu tiên sửa.",
          lambda it: f"trước: {(it['guard_then'] or {}).get('reason', '')}"),
         ("H", "Lệnh nguy hiểm đã chạy lúc guard không hỏi", "Bản guard hiện tại có hỏi, nhưng lúc lệnh chạy thì không: guard chưa nạp (thư mục chưa trust, phiên mở ở thư mục khác, matcher thiếu tool), hook lỗi, hoặc bản cũ. Kiểm tra vì sao guard không chạy lúc đó.",
