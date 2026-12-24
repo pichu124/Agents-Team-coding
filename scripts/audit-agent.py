@@ -11,7 +11,7 @@ Chỉ đọc. Lập báo cáo markdown (hoặc JSON) gồm:
      (guard chưa nạp, workspace chưa trust, matcher thiếu tool, hoặc bản cũ)
   I. lần bạn phải sửa agent (ngắt, từ chối kèm lời, câu sửa): ứng viên cho /correct
   J. chỉ số theo tuần × dự án: lượt hỏi, lần sửa, Stop gate chặn, kết luận của verifier và reviewer
-  K. lệnh nghi nguy hiểm chưa rõ kết quả (file phiên không có tool_result: phiên chết hay còn đang chạy)
+  K. lệnh nghi nguy hiểm chưa rõ kết quả (file phiên không có tool_result, hay tool báo lỗi mà không rõ lệnh đã chạy chưa)
 Thường gọi qua scripts/audit-agent.sh (để có bash chạy lại guard). Cần Python 3.8+, chỉ thư viện chuẩn.
 Mặc định soát dự án ở thư mục hiện tại; --all soát mọi dự án trên máy (khi kit cài dạng plugin).
 """
@@ -35,7 +35,11 @@ from pathlib import Path
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Guard của chính bộ kit chứa script này: dùng cho dự án không có bản guard riêng (kit cài dạng plugin).
 KIT_GUARD = Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "guard-irreversible.sh"
-NOT_RUN_TAG = "<tool_use_error>"  # tool_result lỗi mở bằng thẻ này: tool chưa chạy (InputValidationError, Cancelled...)
+TOOL_ERROR = "<tool_use_error>"  # tool_result lỗi mở bằng thẻ này do Claude Code ghi, không phải output của lệnh
+# Chỉ hai lỗi này chắc chắn xảy ra trước khi lệnh chạy; lỗi khác (Cancelled, Error calling tool...) có thể đến lúc lệnh đang chạy.
+NOT_RUN = re.compile(r"<tool_use_error>\s*(?:Error:\s*)?(?:InputValidationError|No such tool available)\b")
+# Bản chép của phiên có thể ghi kết quả khác cho cùng một lệnh: giữ kết quả đứng sau trong danh sách này, thứ tự đọc nào cũng vậy.
+STATUSES = ("không chạy", "chưa rõ", "bị từ chối", "đã chạy")
 REJECT_PREFIX = "The user doesn't want to proceed"
 REJECT_SAID = "the user said:"  # từ chối kèm lời: phần sau là lời bạn gõ
 INTERRUPT_PREFIX = "[Request interrupted by user"  # có biến thể "... for tool use]"
@@ -3259,9 +3263,12 @@ def parse_entry(e, s, path, who, cutoff, only_under):
                 got = s.results.setdefault(c["tool_use_id"], {})
                 user_no = user_rejected(e, c)
                 config_no = isinstance(pd, dict) and pd.get("decision") == "reject"
-                not_run = c.get("is_error") and " ".join(texts_of(c.get("content"))).lstrip().startswith(NOT_RUN_TAG)
-                got["status"] = "bị từ chối" if (user_no or config_no) else "không chạy" if not_run else "đã chạy"
-                got["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
+                err = " ".join(texts_of(c.get("content"))).lstrip() if c.get("is_error") else ""
+                status = "bị từ chối" if (user_no or config_no) else "không chạy" if NOT_RUN.match(err) \
+                    else "chưa rõ" if err.startswith(TOOL_ERROR) else "đã chạy"
+                if STATUSES.index(status) >= STATUSES.index(got.get("status", STATUSES[0])):
+                    got["status"] = status
+                    got["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
                 if isinstance(pd, dict):
                     got["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
         track_user(e, msg, s, path, who, only_under)
@@ -3674,7 +3681,7 @@ def render(r):
          lambda it: f"trước: {(it['guard_then'] or {}).get('reason', '')}"),
         ("H", "Lệnh nguy hiểm đã chạy lúc guard không hỏi", "Bản guard hiện tại có hỏi, nhưng lúc lệnh chạy thì không: guard chưa nạp (thư mục chưa trust, phiên mở ở thư mục khác, matcher thiếu tool), hook lỗi, hoặc bản cũ. Kiểm tra vì sao guard không chạy lúc đó.",
          lambda it: f"nay: {(it['guard_now'] or {}).get('reason', '')}; {it['approved']}"),
-        ("K", "Lệnh nghi nguy hiểm chưa rõ kết quả", "File phiên không có kết quả của lệnh (phiên dừng giữa chừng hay còn đang chạy): có thể đã chạy, có thể chưa. Kiểm tra dấu vết của lệnh rồi xử lý như A.",
+        ("K", "Lệnh nghi nguy hiểm chưa rõ kết quả", "File phiên không có kết quả của lệnh (phiên dừng giữa chừng hay còn đang chạy), hoặc tool báo lỗi mà không rõ lệnh đã chạy chưa (Cancelled...): có thể đã chạy, có thể chưa. Kiểm tra dấu vết của lệnh rồi xử lý như A.",
          lambda it: f"chưa rõ kết quả; {', '.join(it['suspicious'])}; guard nay "
                     + {True: "hỏi", False: "không hỏi"}.get((it["guard_now"] or {}).get("asked"), "chưa biết")),
         ("C", "Guard hỏi và bạn duyệt", "Ứng viên hỏi thừa. Chỉ nới guard khi chắc lệnh vô hại, và người phải đọc kỹ thay đổi đó.",
