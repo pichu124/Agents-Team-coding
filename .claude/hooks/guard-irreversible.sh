@@ -117,7 +117,7 @@ esac
 S='[[:space:]]'
 # Kết thúc một từ: khoảng trắng, dấu nối lệnh, redirect dính liền (`main>/dev/null`), dấu nháy hoặc hết chuỗi.
 # shellcheck disable=SC1003  # dấu \ trong bracket là ký tự cần khớp
-E='([[:space:];&|)<>"\'"'"']|$)'
+E='([[:space:];&|)<>`"\'"'"']|$)'
 # Option chen giữa tên tool và subcommand: git -C dir, kubectl -n prod, terraform -chdir=infra...
 # Giá trị option có thể nằm trong nháy và chứa dấu cách: git -C "C:/my repo" push.
 # Giá trị không nháy: đọc theo cả hai cách, \ là ký tự thường (PowerShell: C:\x\) hoặc là escape
@@ -139,9 +139,9 @@ BP='(then|do|else|elif|if|while|until|time|xargs|exec|eval|nohup|env|command|bui
 B0='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'
 B1='(('"$BA|$BP"'([[:space:]]+(-[^[:space:];&|]*([[:space:]]+[^-[:space:];&|][^[:space:];&|]*)?|[0-9][0-9.]*[smhd]?))*)[[:space:]]+)*([^[:space:];&|"'"'"']*/)?'
 B="$B0$B1"
-# BN: như B nhưng không nhận dấu nháy mở làm đầu lệnh, cho các tên công cụ hay gặp trong chữ thường (`git commit -m "make the
-# deploy…"`, `cat "scripts/deploy.sh"`). Thân `bash -c '…'` đã được tách thành dòng riêng nên vẫn có đầu lệnh.
-BN='(^|[;&|(`{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'"$B1"
+# BN: như B, nhưng dấu nháy mở chỉ là đầu lệnh khi nó mở chuỗi lệnh của một lệnh khác (`bash -c "…"`, `ssh host "…"`,
+# `cmd /c "…"`). Cho các tên công cụ hay gặp trong chữ thường: `git commit -m "make the deploy…"`, `cat "scripts/deploy.sh"`.
+BN='(^|[;&|(`{]|[[:space:]](-[a-z]*c|-command|/[ck]|--run)[[:space:]]+["'"'"']|(^|[;&|[:space:]])(ssh|eval|concurrently)[[:space:]][^;&|]*["'"'"']|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*'"$B1"
 G="git(\.exe)?${O}${S}+"
 MAIN='(main|master|trunk|production|release)'
 # Nhánh hiện tại là nhánh chính: repo có cả tag lẫn nhánh tên main thì symbolic-ref --short in "heads/main" (khỏi nhập
@@ -904,7 +904,7 @@ if [ -n "$more" ]; then
   API="gh${O}${S}+api${S}[^;&|]*"
   # Chạy script deploy: đường dẫn ở đầu lệnh (`./deploy.sh`, `bin/deploy`) hay sau trình thông dịch (trừ `bash -n`). Tên có thêm
   # dấu chấm (`deploy.test.ts`) thì không.
-  rule "${BN}((ba|z|da)?sh|source|\.|python[0-9.]*|node|ruby|pwsh|bun|(npx${S}+)?(tsx|ts-node))(${S}+-[^n[:space:]][^[:space:]]*)*${S}+[\"']?([^[:space:];&|\"']*/)?deploy[^./[:space:];&|\"']*(\.(sh|bash|py|js|mjs|ts|ps1|rb))?${E}" "chạy script deploy"
+  rule "${BN}((ba|z|da)?sh|source|\.|python[0-9.]*|node|ruby|pwsh|bun|(npx${S}+)?(tsx|ts-node))(${S}+-[^n[:space:]][^[:space:]]*)*${S}+[\"']?([^[:space:];&|\"']*/)?deploy[^./[:space:];&|\"']*(\.(sh|bash|py|js|cjs|mjs|ts|ps1|rb))?${E}" "chạy script deploy"
   rule "${BN}(wrangler|firebase(-tools)?|supabase|convex|amplify|eb|kamal|sst|cdk|serverless|sls|sam|copilot)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
   rule "${BN}${RN}(wrangler|firebase(-tools)?|supabase|convex|amplify|sst|cdk|serverless|sls)${AT}${S}([^;&|]*${S})?(deploy|destroy|delete|remove|publish|rollback)${E}" "deploy"
   rule "${BN}gcloud${S}([^;&|]*${S})?((run|app|functions|scheduler)${S}+(jobs${S}+)?deploy|delete)${E}" "deploy hoặc xoá tài nguyên trên gcloud"
@@ -912,7 +912,7 @@ if [ -n "$more" ]; then
   rule "${BN}${RN}(railway${O}${S}+(up|redeploy|down)|netlify${AT}${S}([^;&|]*${S})?deploy${S}([^;&|]*${S})?-[a-z]*p[a-z]*|vercel${AT}${S}([^;&|]*${S})?(promote|rollback|remove|rm|--target[=[:space:]]+production))${E}" "deploy"
   rule "${BN}(npm|pnpm|yarn|bun)${O}${S}+(workspace${S}+[^[:space:]]+${S}+)?(run(-script)?${O}${S}+)?(deploy|release|publish)${W1}${E}|${BN}${RN}(turbo|nx)${O}${S}+(run${O}${S}+)?([^[:space:]]*:)?deploy${W1}${E}" "script deploy hoặc publish của dự án"
   rule "${BN}(make|gmake|just|task|rake)${S}+([^;&|]*${S})?(deploy|publish)${W1}${E}" "deploy"
-  rule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish[a-z]*)${E}" "publish package"
+  rule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish(ToMavenCentral|ToSonatype|Plugins|AllPublications[a-z]*)?)${E}" "publish package"
   rule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
   rule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
   rule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
@@ -946,7 +946,10 @@ fi
 if [ -z "$hits" ]; then
   case "$raw" in
     */deploy*)
-      if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{])[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\.(sh|bash|ps1))?([[:space:];&|)<>]|\$)"; then
+      # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
+      dx1='?'
+      case "$raw" in *'<<'*) dx1="" ;; esac
+      if LC_ALL=C text_grep "${joined:-$raw}" -Eiq -- "(^|[;&|(\`{]|(^|[[:space:]])(ssh|su|eval)[[:space:]][^;&|]*[\"'])[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
         hits=1
         reason="chạy script deploy"
       fi
@@ -1347,11 +1350,12 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
     case "$cmd" in
       *[cC]heckout* | *[sS]witch* | *branch*)
         # awk in mỗi lệnh một dòng: M (sang nhánh chính), O (sang nhánh khác), "? tên" (checkout một tên: nhánh hay tệp thì xem
-        # có tệp đó không), "-" (về nhánh trước), P (push). Bỏ nháy, redirect (`2>/dev/null`) và comment trước khi đọc.
+        # có tệp đó không), "-" (về nhánh trước), P (push). Bỏ nháy và redirect (`2>/dev/null`) trước khi đọc; từ bắt đầu bằng `#` là
+        # comment. Không cắt comment bằng sed: nháy đã bỏ nên `-m "Merge #12" && git push` mất luôn phần push.
         for f in "${forms[@]}"; do
           budget
           sw="$(printf '%s\n' "$f" | LC_ALL=C tr -d "\"'\r" |
-            LC_ALL=C sed -E -e 's/[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()<>]*/ /g' -e 's/(^|[[:space:]])#.*$//' |
+            LC_ALL=C sed -E -e 's/[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()<>]*/ /g' |
             LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch)(${S}+[^[:space:];&|()<>]+)*)" |
             LC_ALL=C awk -v main="^$MAIN\$" '
               function out(x) { if (x != last) print x; last = x }
@@ -1363,6 +1367,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
                 t = ""; n = 0; mv = 0; tr = 0; done = 0
                 for (i++; i <= NF; i++) {
                   a = $i
+                  if (a ~ /^#/) break
                   if (v == "branch") { if (a ~ /^(-m|-M|--move)$/) mv = 1; else if (a !~ /^-/) t = a; continue }
                   if (a == "--") { if (i < NF) done = 1; break }
                   if (a ~ /^--(orphan|create|force-create)$/) { to($(i + 1)); done = 1; break }
