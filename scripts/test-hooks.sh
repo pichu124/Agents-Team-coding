@@ -1391,14 +1391,29 @@ EOF
   # `../ffm"` (repo ở nhánh chính) và hỏi; đường tắt đọc đúng đoạn nháy như bash rồi cho qua. Bộ đọc JSON bằng sed giữ byte
   # thô. Đường tắt phải đọc như last_arg ở đó (giữ: bản mới không cho qua thứ main hỏi).
   [ -d "$tmp/ffm/.git" ] || new_repo "$tmp/ffm" main
-  for qq in '\"' "'"; do
-    printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
-    out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json")"
-    case "$out" in
-      *'"ask"'*) ok ;;
-      *) bad "guard phải hỏi như main khi đối số có nháy chứa byte UTF-8 hỏng [nháy $qq] → [$out]" ;;
-    esac
-  done
+  # tr của macOS dừng ở byte hỏng khi locale là UTF-8 ("Illegal byte sequence"): json_get từng cắt cụt lệnh ở đó, mất
+  # `git push` phía sau và guard cho qua (CI macOS PR #184). mactr là tr giả cư xử như vậy. Bash nào mà regex khớp qua byte
+  # hỏng thì đọc đúng cả chuỗi, không cần hỏi: bỏ ca.
+  if [ ! -x "$tmp/mactr/tr" ]; then
+    mkdir -p "$tmp/mactr"
+    # Chỉ giữ phần trước byte hỏng, như tr của macOS.
+    printf '#!/bin/sh\nif [ "$LC_ALL" = C ]; then exec "%s" "$@"; fi\nLC_ALL=C sed "/[^ -~]/{s/[^ -~].*//;q;}" | "%s" "$@"\necho "tr: Illegal byte sequence" >&2\nexit 1\n' \
+      "$(command -v tr)" "$(command -v tr)" > "$tmp/mactr/tr"
+    chmod +x "$tmp/mactr/tr"
+  fi
+  # shellcheck disable=SC2016
+  if ! LC_ALL=C.UTF-8 bash -c 're="^.*\$"; [[ $1 =~ $re ]]' _ "$(printf 'a\377b')" 2>/dev/null; then
+    for qq in '\"' "'"; do
+      printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"cd %s\377../ffm%s; git push"}}\n' "$work" "$qq" "$qq" > "$tmp/ff.json"
+      for pa in "$PATH" "$tmp/mactr:$PATH"; do
+        out="$(PATH="$pa" LC_ALL=C.UTF-8 KIT_JSON_TOOL=sed "$hooks/guard-irreversible.sh" < "$tmp/ff.json" 2>/dev/null)"
+        case "$out" in
+          *'"ask"'*) ok ;;
+          *) bad "guard phải hỏi khi lệnh push có byte UTF-8 hỏng [nháy $qq${pa%%":$PATH"}] → [$out]" ;;
+        esac
+      done
+    done
+  fi
   # Đoạn khớp ~4 KB (`cd>`×1350 rồi ` .`) không có nháy: đối số là từ cuối, khỏi regex `($re)$` của last_arg (bậc hai,
   # ~0,12 giây mỗi lần, 4 lần trên main). Đếm bằng xtrace.
   if [ -z "$win" ]; then
