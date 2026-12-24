@@ -217,7 +217,7 @@ for d in "" .claude/ .claude/agents/ .claude/hooks/ .claude/skills/ .claude/skil
   artifacts/ artifacts/verify/; do
   sim_copy "$target/$d" "$sim/$pre$d"
 done
-sim_ignored() { git -C "$sim/$pre" --git-dir="$gitdir" --work-tree="$sim" check-ignore "$@"; }
+sim_ignored() { git -C "$sim" --git-dir="$gitdir" --work-tree=. check-ignore "$1" -- "$pre$2"; } # sim_ignored <-q|-v> <file>
 ignore_msg=""
 ignored=()
 for probe in .claude/agents/architect.md .claude/hooks/stop-gate.sh .claude/skills/team-lead/SKILL.md \
