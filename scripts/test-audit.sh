@@ -1741,7 +1741,7 @@ def old_expand(text, env):
             text = re.sub(r"\$\{?" + name + r"\b\}?", lambda _m, v=val: v, text)
     return text
 E_NAMES = ["A", "B", "AB", "A1", "_", "vé", "D"]
-E_VALS = ["", "x", "1", "/tmp/w", "$A", "$B", "${A}", "$", "{", "}", "B", "$vé", "a$A"]
+E_VALS = ["", "x", "1", "/tmp/w", "$A", "$B", "${A}", "$", "{", "}", "B", "$v\u00e9", "a$A"]
 E_TEXT = ["$", "${", "}", "{", "x", " ", "/", "\\", "é", "1"] + ["$" + n for n in E_NAMES] + ["${" + n + "}" for n in E_NAMES]
 diff, fast = [], 0
 for _ in range(30000):

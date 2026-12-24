@@ -260,7 +260,7 @@ if ! sim_ignored -q artifacts/verify/probe.txt; then
     echo "# Bằng chứng của verifier (Agents-Team-coding)"
     echo "artifacts/"
   } >> "$sim_ignore" || write_failed .gitignore
-  ignore_msg="$ignore_msg✔ .gitignore: bỏ qua artifacts/ (bằng chứng của verifier)$nl"
+  ignore_msg="${ignore_msg}✔ .gitignore: bỏ qua artifacts/ (bằng chứng của verifier)$nl"
 fi
 
 # Mọi đích sắp ghi, kiểm trước khi đụng repo.
