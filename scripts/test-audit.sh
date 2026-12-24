@@ -5803,6 +5803,23 @@ for c, label in LABELED:
 for c in UNLABELED:
     check(c not in got, f"lệnh thường không được thành nghi: {c!r} được {got.get(c)}")
 
+# Mục C in số lần duyệt; mục J không tính lệnh giao diện là lượt hỏi; mục E nói rõ trung vị gồm cả lần Stop không chạy check.
+ASK = {"type": "hook_success", "hookEvent": "PreToolUse", "command": HOOK + "guard-irreversible.sh", "exitCode": 0, "stdout":
+       '{"hookSpecificOutput":{"permissionDecision":"ask","permissionDecisionReason":"Hành động không đảo ngược được (force-push)."}}'}
+lines = []
+for i, c in enumerate([FP] * 5 + ["git push --force origin y"]):
+    lines += [use(f"cc{i}", c), entry("attachment", attachment=dict(ASK, toolUseID=f"cc{i}")), res(f"cc{i}", permissionDecision=PD)]
+slash = lambda name, args="": say(f"<command-name>/{name}</command-name>\n<command-message>{name}</command-message>\n<command-args>{args}</command-args>")
+lines += [slash("clear"), slash("model", "opus"), slash("team-lead", "làm việc a"), say("xin chào"), answer(), slash("config", "sai rồi"),
+          entry("system", subtype="stop_hook_summary", hookInfos=[{"command": HOOK + "stop-gate.sh", "durationMs": 60}], hookErrors=[])]
+r, md = report(write("counts", {"a.jsonl": lines}), "--no-replay")
+sec = md[md.find("## C."):md.find("## D.")].splitlines()
+check(sum(FP in x for x in sec) == 1 and any(FP in x and "×5" in x for x in sec), f"C: lệnh được duyệt 5 lần là một dòng có ×5: {sec}")
+check(any("origin y" in x and "×" not in x for x in sec), f"C: lệnh duyệt một lần không ghi số lần: {sec}")
+wk = [sum(w[k] for w in r.get("weekly") or []) for k in ("prompts", "fixes")]  # cộng: fixture có thể vắt qua hai tuần
+check(wk == [2, 0], f"J: /clear, /model, /config không phải lượt hỏi hay câu sửa, skill thì có: {wk}")
+check("kể cả lần thoát sớm" in md[md.find("## E."):md.find("## F.")], "E: phải nói trung vị gồm cả lần Stop không chạy check")
+
 for f in fails:
     print("✘", f, file=sys.stderr)
 if fails:
