@@ -1476,6 +1476,92 @@ cp "$tmp/man-unpin" "$pt/$man"
 "$pk/scripts/install-kit.sh" "$pt" > "$tmp/out" 2> "$tmp/err"
 assert "AV: bỏ ghim file kit đã bỏ thì phải lại báo kit đã bỏ → $(cat "$tmp/err")" grep -qxF "  $pin_drop" "$tmp/err"
 
+# AW. Không ghi được thì phải ✘ và exit khác 0. Trước đây lỗi ghi bị bỏ qua, vẫn báo ✔: đĩa đầy để lại guard bị cắt còn
+#     8 KB, cho qua force-push. Đích không ghi được thì dừng trước khi đụng repo; lỗi khi đang chép thì file cũ còn nguyên.
+snap() { # snap <repo>: tên mọi file, file tạm sót lại và nội dung đã đổi so với commit
+  (cd "$1" && find . -path ./.git -prune -o -print | sort && git status --porcelain 2>/dev/null)
+}
+wk="$tmp/write kit"
+new_repo "$wk"
+kit_copy "$wk"
+commit_all "$wk" kit1
+wt="$tmp/disk full"
+new_repo "$wt"
+run_kit "$wk" "$wt"
+commit_all "$wt" "cài kit1"
+for f in "$arch_p" "$guard_p" .claude/hooks/lib.sh; do echo "# dòng kit2" >> "$wk/$f"; done
+commit_all "$wk" kit2
+(trap '' XFSZ; ulimit -f 8; head -c 20000 /dev/zero > "$tmp/fsize-probe") 2>/dev/null
+if [ "$(($(wc -c < "$tmp/fsize-probe")))" -lt 20000 ]; then
+  snap "$wt" > "$tmp/snap-before"
+  (trap '' XFSZ; ulimit -f 8; run_kit "$wk" "$wt")
+  rc=$?
+  assert "AW: đĩa đầy khi cập nhật thì phải exit khác 0 → $(cat "$tmp/out")" [ "$rc" -ne 0 ]
+  assert "AW: đĩa đầy phải báo ✘ kèm tên file → $(cat "$tmp/err")" grep -qF "✘ không ghi được $guard_p" "$tmp/err"
+  if grep -q '^✔ đã chép' "$tmp/out"; then bad "AW: đĩa đầy thì không được báo ✔ đã chép"; else ok; fi
+  assert "AW: đĩa đầy thì mọi file kit phải giữ bản cũ nguyên vẹn, không sót file tạm → $(snap "$wt" | diff "$tmp/snap-before" - | head -n 5)" \
+    [ "$(snap "$wt")" = "$(cat "$tmp/snap-before")" ]
+else
+  printf '⚠ bỏ qua ca AW đĩa đầy: máy này không có ulimit -f\n'
+fi
+run_kit "$wk" "$wt"
+rc=$?
+assert "AW: hết lỗi ghi thì chạy lại phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AW: chạy lại phải cập nhật guard" cmp -s "$wk/$guard_p" "$wt/$guard_p"
+
+n=0
+for spec in "dir:.claude/settings.json" "dir:CLAUDE.md" "dir:.gitattributes" "dir:.gitignore" "dir:$man" \
+  "dir:.claude/hooks/lib.sh" "file:.claude/rules" "file:scripts" "file:.claude" \
+  "link:.claude/settings.json" "link:.claude/hooks/lib.sh" "link:.claude/rules/agent-team.md" "link:scripts"; do
+  n=$((n + 1))
+  wb="$tmp/blocked $n"
+  p="${spec#*:}"
+  new_repo "$wb"
+  case "$p" in */*) mkdir -p "$wb/${p%/*}" ;; esac
+  case "$spec" in
+    dir:*) mkdir "$wb/$p" ;;
+    file:*) echo "file của dự án" > "$wb/$p" ;;
+    link:*) ln -s khong-co/khong-co "$wb/$p" 2>/dev/null; [ -L "$wb/$p" ] || continue ;;
+  esac
+  snap "$wb" > "$tmp/snap-before"
+  run_install "$wb" --force
+  rc=$?
+  assert "AW: $spec chặn đường ghi thì phải exit khác 0 → $(cat "$tmp/out")" [ "$rc" -ne 0 ]
+  assert "AW: $spec: phải báo ✘ kèm đường dẫn → $(cat "$tmp/err")" grep -q "^✘.*$p" "$tmp/err"
+  assert "AW: $spec: phải dừng trước khi đụng repo → $(snap "$wb" | diff "$tmp/snap-before" - | head -n 3)" [ "$(snap "$wb")" = "$(cat "$tmp/snap-before")" ]
+done
+
+# Không có quyền ghi (chạy bằng root hay trên Windows thì chmod không chặn được: bỏ qua).
+wp="$tmp/read only"
+new_repo "$wp"
+run_install "$wp"
+commit_all "$wp" "cài kit"
+chmod 555 "$wp/.claude/hooks"
+if [ ! -w "$wp/.claude/hooks" ]; then
+  run_install "$wp"
+  rc=$?
+  assert "AW: thư mục không có quyền ghi thì phải exit khác 0" [ "$rc" -ne 0 ]
+  assert "AW: thư mục không có quyền ghi thì phải báo ✘ → $(cat "$tmp/err")" grep -q '^✘.*\.claude/hooks' "$tmp/err"
+fi
+chmod 755 "$wp/.claude/hooks"
+
+# Thay file bằng file tạm không được đổi quyền của file, cũng không được biến symlink còn tốt thành file thường.
+ws="$tmp/shared settings"
+new_repo "$ws"
+mkdir -p "$ws/.claude" "$ws/shared"
+printf '{"enabledPlugins": {}}\n' > "$ws/shared/settings.json"
+chmod 600 "$ws/shared/settings.json"
+perm_before="$(ls -l "$ws/shared/settings.json" | cut -c1-10)"
+if ln -s ../shared/settings.json "$ws/.claude/settings.json" 2>/dev/null && [ -L "$ws/.claude/settings.json" ]; then
+  run_install "$ws"
+  rc=$?
+  assert "AW: settings.json là symlink còn tốt thì phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+  assert "AW: symlink settings.json phải còn là symlink" [ -L "$ws/.claude/settings.json" ]
+  assert "AW: phải gộp hook vào file mà symlink trỏ tới" json_has "$ws/shared/settings.json" hooks
+  assert "AW: không được đổi quyền của file mà symlink trỏ tới" \
+    [ "$(ls -l "$ws/shared/settings.json" | cut -c1-10)" = "$perm_before" ]
+fi
+
 if [ "$fails" -gt 0 ]; then
   printf '✘ install: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
