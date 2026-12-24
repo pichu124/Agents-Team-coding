@@ -2686,6 +2686,13 @@ printf '#!/bin/sh\ncase "$*" in *.count) echo 1 ;; *) exec "%s" "$@" ;; esac\n' 
 chmod +x "$tmp/oldcount/cat"
 out="$(STOP_ACTIVE=true stop_input "$repo" | PATH="$tmp/oldcount:$PATH" TMPDIR="$tmp/oldstate" "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
 released_no_state "file đếm còn số cũ, không ghi được"
+# check.sh mất bit chạy (chmod, giải nén zip): từng im lặng cho dừng dù check đỏ.
+make_repo "$tmp/noexec"
+echo x >> "$tmp/noexec/app.js"
+chmod -x "$tmp/noexec/scripts/check.sh"
+new_session
+out="$(run_stop "$tmp/noexec")"; code=$?
+assert "stop-gate: check.sh mất bit chạy thì vẫn phải chạy và chặn khi đỏ (exit $code) → $out" blocked
 # Máy nhiều người dùng chung /tmp: thư mục agent-stop-gate của người khác (không ghi được) không làm hỏng bộ đếm.
 mkdir -p "$tmp/shared"
 echo x > "$tmp/shared/agent-stop-gate"
