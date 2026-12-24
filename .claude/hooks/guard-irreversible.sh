@@ -584,6 +584,21 @@ lex_awk='BEGIN { hh = 1 }
   print ""
   if (hz) { print "$_"; hz = 0 }
 }'
+# slim <chuỗi>: SL = chuỗi bỏ các từ thường nằm giữa hai từ thường khác, cho lex_awk (đọc từng ký tự: lệnh 70 KB chữ thường
+# từng bị đọc lại 4 lượt, chạm ngân sách thời gian trên runner Windows chậm; CI PR #184). Từ thường không có ký tự nào lex_awk
+# xét; từ đầu dòng, cuối dòng và từ sát một từ không thường luôn được giữ (dấu phân cách của `<< E`, `then $X`), nên trạng
+# thái nháy, here-doc, comment y như trên chuỗi đủ. Từ thường không có dấu xé hay $, backtick, nên tk và cw cũng không cần nó.
+# Chỉ dùng để tìm dấu hiệu, không để so luật. Chuỗi ngắn giữ nguyên, khỏi fork.
+slim_awk='{ n = split($0, w, / /); p = 0; c = (w[1] != "" && w[1] !~ /[][`$(){}\\"#<>;&|\001-\037\047]/)
+  for (i = 1; i <= n; i++) {
+    q = (i < n && w[i + 1] != "" && w[i + 1] !~ /[][`$(){}\\"#<>;&|\001-\037\047]/)
+    if (!(p && c && q)) printf "%s%s", (i > 1 ? " " : ""), w[i]
+    p = c; c = q }
+  print "" }'
+slim() {
+  SL="$1"
+  [ "${#1}" -le 4096 ] || SL="$(printf '%s\n' "$1" | LC_ALL=C awk "$slim_awk")"
+}
 # Cờ dqm = 1: trong "…" cũng che $ (trừ `$(`, vẫn mở tầng như ngoài nháy và in thành `"$(`; `$$` che cả hai), backtick
 # và `;&|(` thành _, `#` ở cột 1 cũng mở comment; here-doc mở trong $(…) mà đóng ở `EOF)` hay $(…) đóng cùng dòng mở
 # here-doc (bash 3.2, zsh, bash 5 đọc khác nhau) thì in dòng `$_` để đường cw hỏi; cho đường tìm tên lệnh do mở rộng sinh ra (cw, cổng push): chỉ từ ở vị trí lệnh ngoài mọi nháy mới tính.
@@ -772,13 +787,20 @@ case "$raw" in
     # dạng lồng (`c$($(true))d`, `c${X:-${Y}}d`); $X, $! thành \001 (`c$X'd'`, `c$!d`); dãy có bước (`c{d..d..1}`, `..+1`). Còn lọt: lồng quá
     # 8 tầng, ngoặc trong $(…) (`c$( (:) )d`), $(…) hay backtick trải nhiều dòng (4.10 của docs/viec-can-lam.md).
     budget
-    jn="$(printf '%s\n' "$raw" | LC_ALL=C awk '$0 ~ /[^ \t\\]\\$/ || (j && $0 == "\\") {
+    slim "$raw"
+    rs="$SL"
+    budget
+    jn="$(printf '%s\n' "$rs" | LC_ALL=C awk '$0 ~ /[^ \t\\]\\$/ || (j && $0 == "\\") {
           printf "%s\001", substr($0, 1, length($0) - 1); j = 1; next }
         { j = 0; print }')"
     ex="s/[$](\([^()]*\))/$soh/g;s/[$]{[^{}]*}/$soh/g;s/\`[^\`]*\`/$soh/g"
     # lex_awk chạy hai lần: bản mới, và bản ov = 1 đọc $$, $( như main (không lưu/xoá sb, bd ở $(; $$[, $${ vẫn mở $[, ${).
     # Bộ đếm ngoặc không biết ) trong ${…} (`$(echo ${x:-) #})`), nên mỗi bản đọc sai một kiểu; đường nào ra từ khoá cũng hỏi.
+    # Không có $( hay $$ thì ov không đổi gì: khỏi lượt thứ hai.
     for lx in "$lex_awk" "BEGIN { ov = 1 }$lex_awk" '{ gsub(/\\`/, "\001"); print }'; do
+    case "$lx" in
+      *'ov = 1'*) case "$jn" in *'$('* | *'$$'*) ;; *) continue ;; esac ;;
+    esac
     budget
     tk="$(printf '%s\n' "$jn" | LC_ALL=C awk "$lx" |
       LC_ALL=C sed -e "$ex" -e "$ex" -e "$ex" -e "$ex" -e "$ex" -e "$ex" -e "$ex" -e "$ex" \
@@ -814,7 +836,7 @@ case "$raw" in
     # có $ hay backtick; phép gán
     # (`V=$(cat V)`) không tính. Còn lọt: tên lệnh trong nháy kép (`"$X" M`), sau phép gán tạm (`A=1 $X M`).
     budget
-    cw="$(printf '%s\n' "$raw" | LC_ALL=C awk "BEGIN { dqm = 1 }$lex_awk" | LC_ALL=C awk "$cj_awk" |
+    cw="$(printf '%s\n' "$rs" | LC_ALL=C awk "BEGIN { dqm = 1 }$lex_awk" | LC_ALL=C awk "$cj_awk" |
       LC_ALL=C awk "$ar_awk" | LC_ALL=C sed -e 's/\([[:alnum:]_]\)=[(]/\1=_/g' | LC_ALL=C grep -Eo -- "$CWA$CWW" | LC_ALL=C sed -E -e 's/^[;&|([:space:]]+//' -e "s/^${CWK}[[:space:]]+//" |
       LC_ALL=C grep -Ev -- '^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=')"
     [ -z "$cw" ] || shc_unknown=1
@@ -1305,6 +1327,13 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
       for f in "${forms[@]}"; do
         budget
         case "$f" in *'\"'*) ;; *) continue ;; esac
+        # Dạng dài: xem có `\"` trong nháy kép không trên bản đã bỏ chữ thường, có mới che cả dạng.
+        slim "$f"
+        if [ "${#SL}" -lt "${#f}" ]; then
+          mf="$(printf '%s\n' "$SL" | LC_ALL=C awk "BEGIN { dm = 1 }$lex_awk")"
+          case "$mf" in *"$stx"*) ;; *) continue ;; esac
+          budget
+        fi
         mf="$(printf '%s\n' "$f" | LC_ALL=C awk "BEGIN { dm = 1 }$lex_awk")"
         case "$mf" in *"$stx"*) ;; *) continue ;; esac
         # Cận byte như nb_add: dạng có ký tự ngoài ASCII giữ locale UTF-8 cho grep (chậm hơn), `ệ`×56000 (56000 ký tự,
