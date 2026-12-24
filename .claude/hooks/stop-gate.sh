@@ -34,8 +34,19 @@ state_dir="${TMPDIR:-/tmp}/agent-stop-gate-$UID"
 mkdir -p "$state_dir" 2>/dev/null
 state="$state_dir/${session:-unknown}.count"
 
+# Commit đã xét của phiên, chỉ dùng khi repo không có remote: commit từ đó về trước không tính là thay đổi nữa.
+seen="$state_dir/${session:-unknown}.head"
+# settle: không còn gì phải sửa. Xoá bộ đếm, nhớ HEAD đã xét, cho dừng.
+settle() {
+  rm -f "$state"
+  [ -n "$(git remote)" ] || { git rev-parse -q --verify HEAD > "$seen"; } 2>/dev/null
+  exit 0
+}
+
 # Thay đổi = chưa commit + commit chưa có trên remote (có upstream thì so với upstream,
-# không có thì lấy commit chưa nằm trên remote nào). quotePath=false để tên file có dấu
+# không có thì lấy commit chưa nằm trên remote nào). Repo không có remote thì lấy commit sau commit đã xét; phiên chưa
+# xét lần nào thì từ chỗ rẽ khỏi nhánh chính cục bộ, hoặc từ HEAD hiện tại (không biết commit đầu phiên).
+# -m --first-parent: git log mặc định không in file của merge commit. quotePath=false để tên file có dấu
 # không bị in thành "\303\272..." rồi lọt qua bộ lọc đuôi .md.
 changed="$(
   {
@@ -45,22 +56,26 @@ changed="$(
     if git rev-parse --verify -q '@{upstream}' >/dev/null; then
       git -c core.quotePath=false diff --name-only '@{upstream}...HEAD'
     elif [ -n "$(git remote)" ]; then
-      git -c core.quotePath=false log --name-only --format= HEAD --not --remotes
+      git -c core.quotePath=false log -m --first-parent --name-only --format= HEAD --not --remotes
+    else
+      base="$(git rev-parse -q --verify "$(cat "$seen")^{commit}")" || {
+        base="$(git merge-base HEAD refs/heads/main || git merge-base HEAD refs/heads/master || git rev-parse -q --verify HEAD)"
+        echo "$base" > "$seen"
+      }
+      git -c core.quotePath=false log -m --first-parent --name-only --format= "$base..HEAD"
     fi
-  } 2>/dev/null | grep -v '^$' | grep -Ev '\.(md|mdx|txt|rst)$' | sort -u
+  } 2>/dev/null
 )"
-if [ -z "$changed" ]; then
-  rm -f "$state"
-  exit 0
+# Tài liệu thì bỏ qua, trừ .txt là đầu vào của công cụ (pip, CMake).
+if ! text_grep "$changed" -Eqv '^$|\.(md|mdx|txt|rst)$' \
+  && ! text_grep "$changed" -Eq '(^|/)((requirements|constraints)[^/]*|CMakeLists)\.txt$'; then
+  settle
 fi
 
 # KIT_CHECK_ONLY / KIT_CHECK_SKIP (chạy một phần, chỉ cho job CI tách đôi) không được tới đây: gate luôn chạy đủ.
 out="$(unset KIT_CHECK_ONLY KIT_CHECK_SKIP; ./scripts/check.sh 2>&1)"
 status=$?
-if [ "$status" -eq 0 ]; then
-  rm -f "$state"
-  exit 0
-fi
+[ "$status" -eq 0 ] && settle
 
 max="${AGENT_STOP_GATE_MAX:-3}"
 case "$max" in 0* | *[!0-9]* | ??????????*) max=3 ;; esac
