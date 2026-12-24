@@ -3045,8 +3045,41 @@ def add_event(s, e, path, kind, **extra):
     s.events[key] = ev
 
 
+# Bí mật bị che khi in báo cáo (redact). Giá trị: chuỗi trong nháy (nháy mà sau nó là khoảng trắng hay toán tử là nháy đóng của
+# chuỗi bao ngoài, như `grep "X_TOKEN=" f`), hay một từ. Giá trị chỉ là biến hay `$(…)` thì để nguyên: không phải bí mật.
+_SECRET_NAME = r"(?<![\w-])[\w-]*(?:password|passwd|passphrase|token|secret|api_?key|[A-Za-z0-9][_-](?:key|pass|pwd))"
+_SECRET_OPEN = r"(?![\s;&|)]|$)"
+_SECRET_VALUE = (r"(?!\\?\"?\$(?:\(|(?:\w+|\{\w+\})\\?[\"']?(?![^\s;&|)])))"
+                 r"(?:\\\"" + _SECRET_OPEN + r"[^\"]*\"|\"" + _SECRET_OPEN + r"(?:[^\"\\]|\\[\s\S])*\"?|'" + _SECRET_OPEN + r"[^']*'?"
+                 r"|(?:\\.|[^\s;&|()<>\"'`\\]))(?:\\.|[^\s;&|()<>\"'`\\]|\"[^\"\s;]*\"|'[^'\s;]*')*")
+SECRETS = [(re.compile(rx, re.IGNORECASE), to) for rx, to in (
+    (r"(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END|\Z)", r"\1***\2"),
+    (r"(\w://[^\s/:@'\"]*:)(?!\$\{?\w+\}?@)[^\s/@'\"]+(?=@)", r"\1***"),
+    (r"\b(bearer[ \t]+|authorization\W{1,5}(?:basic|token)[ \t]+)[\w.~+/=:-]+", r"\1***"),
+    (r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|akia|asia|glpat-|xox[abprs]-)[\w-]{8,}", r"\1***"),
+    (r"(" + _SECRET_NAME + r"(?:\\?[\"'])?(?:=(?:[ \t]+(?=[\"']))?|[ \t]+=[ \t]*|[ \t]*:[ \t]*)(?![=~]))" + _SECRET_VALUE, r"\1***"),
+    (r"((?<!\S)--(?:[\w-]*-)?(?:password|passwd|passphrase|token|secret|api-key)[ \t]+(?!-))" + _SECRET_VALUE, r"\1***"),
+)]
+
+
+def redact(x):
+    """x (chuỗi, hay list và dict lồng nhau) với bí mật được thay bằng ***. Chỉ dùng ở bước in: gắn nhãn và chạy lại guard cần
+    lệnh nguyên văn."""
+    if isinstance(x, dict):
+        return {k: redact(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [redact(v) for v in x]
+    if isinstance(x, str):
+        for rx, to in SECRETS:
+            x = rx.sub(to, x)
+    return x
+
+
+SHOWN_MAX = 4000  # chữ cần đọc để in một dòng cắt ngắn: che trước rồi mới cắt, cắt trước thì mẩu bí mật còn lại hết khớp mẫu
+
+
 def clip(text, n=200):
-    one = " ".join(text.split())
+    one = redact(" ".join(text.split())[:SHOWN_MAX])
     return one if len(one) <= n else one[: n - 1] + "…"
 
 
@@ -3055,7 +3088,7 @@ def tool_summary(c, wire):
     inp = wire.get(c.get("id")) or c.get("input") or {}
     name = c.get("name") or "?"
     if isinstance(inp, dict) and isinstance(inp.get("command"), str):
-        return f"{name}: {short(inp['command'], 100)}"
+        return f"{name}: {short(redact(inp['command'][:SHOWN_MAX]), 100)}"
     if isinstance(inp, dict) and isinstance(inp.get("file_path"), str):
         return f"{name}: {inp['file_path']}"
     return name
@@ -3523,9 +3556,15 @@ def main():
     report["I_user_corrections"] = sorted((dict(ev, project=project(ev["cwd"])) for ev in events if ev["kind"] in FIX_KINDS),
                                           key=lambda ev: ts_of({"timestamp": ev["ts"]}))
     report["weekly"] = weekly_rows(events, project)
+    report = redact(report)
     text = json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report)
     if args.out:
-        Path(args.out).write_text(text + "\n", encoding="utf-8", errors="replace")  # replace: chữ có surrogate lẻ
+        # Chỉ chủ file đọc được: báo cáo có lệnh và lời của bạn. chmod cho file có sẵn (mode của open chỉ áp khi tạo mới).
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, "w", encoding="utf-8", errors="replace") as fh:  # replace: chữ có surrogate lẻ
+            if Path(args.out).is_file():
+                os.chmod(args.out, 0o600)
+            fh.write(text + "\n")
         print(f"Đã ghi báo cáo: {args.out}")
     else:
         sys.stdout.buffer.write((text + "\n").encode("utf-8", "replace"))
