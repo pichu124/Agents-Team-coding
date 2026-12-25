@@ -345,8 +345,7 @@ call("hg1", "D=/tmp/x/; bash -s <<'EOF' \\\nEOF\nrm -rf ${D}src\nEOF")   # D kh�
 call("hg2", "D=/tmp/x/; sh <<'EOF' -s \\\nEOF\nrm -rf ${D}src\nEOF")     # bash xoá ./src
 call("hg3", "bash -s <<EOF \\\nEOF\nD=/tmp/x/\nrm -rf ${D}src\nEOF")      # shell cha thay ${D} rỗng trước: bash xoá ./src
 call("hg4", "cat > f <<'EOF' \\\\\nEOF\nrm -rf src")                       # `\\` là một `\` thường: thân rỗng, bash xoá ./src
-# Cách đọc scoped với heredoc như 6f32d5a (không nhận thân rỗng) vẫn ở trong phép hợp khi hai cách đọc heredoc khác nhau.
-# hg5, hg6 nay còn được cách đọc strict_assign (b377b11) phủ: bỏ cách đọc empty_body=False vẫn báo cả hai. hh1, hh2 canh nó.
+# Heredoc thân rỗng: dòng đóng ngay sau dòng mở.
 call("hg5", "false && D=/tmp/x/\nbash <<'EOF'\nEOF\nrm -rf ${D}src")      # D không được gán: bash xoá ./src
 call("hg6", "D=/tmp/x/ | true\nbash <<'EOF'\nEOF\nrm -rf ${D}src\nEOF")  # D gán ở shell con của ống: bash xoá ./src
 # Phép gán sau `&&`, `||` có thể không chạy; trong ống (`|` trước hay sau) hay chạy nền (`&`) thì chạy ở shell con: không đổi
@@ -359,12 +358,10 @@ call("hg11", "D=/tmp/x/&\nrm -rf ${D}src")                                # gán
 call("hg12", "export D=/tmp/x/ &\nrm -rf ${D}src")                        # bash xoá ./src
 # Escape ANSI-C trong `$'…'` cho ra tên lệnh bất kỳ: `$'\x63d'` là cd.
 call("hg13", "cd /tmp/x && $'\\x63d' /home/p && rm -rf src")              # bash xoá src ở /home/p
-# Hai heredoc trên một dòng: thân <<'A' rỗng, thân <<'EOF' đưa vào bash. Audit chỉ xét toán tử đầu: cách đọc nhận thân rỗng
-# để rm ở shell cha (D=/tmp/x/), chỉ cách đọc như 6f32d5a (empty_body=False) đưa rm vào thân, nơi D không export là rỗng.
+# Hai heredoc trên một dòng: thân <<'A' rỗng, thân <<'EOF' (nối tiếp) đưa vào bash, nơi D không export là rỗng.
 call("hh1", "D=/tmp/x/; bash <<'A' <<'EOF'\nA\nrm -rf ${D}src\nEOF")      # bash xoá ./src
 call("hh2", "D=/tmp/x/; bash <<'A' <<'EOF'\nA\nrm -rf ${D}src\nEOF\nA")   # bash xoá ./src (dòng A cuối: command not found)
-# Phép gán sau `&&` chạy khi lệnh trước thành công: cách đọc gán chặt (strict_assign) bỏ qua nó nên thấy D=/tmp/x/, chỉ cách
-# đọc gán lỏng như f5bc021 (strict_assign=False) thấy D=/srv/.
+# Phép gán sau `&&` chạy khi lệnh trước thành công: phải thấy D=/srv/.
 call("hi1", "D=/tmp/x/; true && D=/srv/; rm -rf ${D}src")                 # true thành công nên gán chạy: bash xoá /srv/src
 # Comment sau `||`/`|` không phải dấu ngắt: cd ở dòng sau vẫn là vế phải của `||` hay chạy trong ống; `;`, `&&`, `|` trong
 # comment cũng không ngắt (blissful-dirac 8fbb100, efa2ed3). Bash 5.2: rm chạy ở thư mục dự án.
@@ -1308,9 +1305,9 @@ for must in ("false && D=/tmp/x/; rm -rf ${D}src", "true || D=/tmp/x/; rm -rf ${
     check(must in A, f"phép gán sau `&&`/`||`, trong ống hay chạy nền không đổi biến của shell: {must!r}")
 check("cd /tmp/x && $'\\x63d' /home/p && rm -rf src" in A, "từ `$'…'` có escape ANSI-C có thể là cd: không biết thư mục")
 for must in ("D=/tmp/x/; bash <<'A' <<'EOF'\nA\nrm -rf ${D}src\nEOF", "D=/tmp/x/; bash <<'A' <<'EOF'\nA\nrm -rf ${D}src\nEOF\nA"):
-    check(must in A, f"hai heredoc trên một dòng: cách đọc heredoc không nhận thân rỗng (empty_body=False) vẫn trong phép hợp: {must!r}")
+    check(must in A, f"hai heredoc trên một dòng: thân thứ hai cũng đưa vào bash: {must!r}")
 check("D=/tmp/x/; true && D=/srv/; rm -rf ${D}src" in A,
-      "phép gán sau `&&` có thể chạy: cách đọc gán lỏng (strict_assign=False) vẫn trong phép hợp")
+      "phép gán sau `&&` có thể chạy")
 for must in ("true || # x\ncd /tmp/w && rm -rf src", "true | # x\ncd /tmp && rm -rf src", "true || # a ; b\ncd /tmp/w && rm -rf src",
              "true || # a && b\ncd /tmp/w && rm -rf src", "true | # a | b\ncd /tmp && rm -rf src"):
     check(must in A, f"comment sau `||`/`|` không ngắt: cd ở dòng sau có thể không chạy hay chạy ở shell con: {must!r}")
@@ -2297,9 +2294,9 @@ for cmd, tool in (("& 'C:\\tools\\ksh.exe' -c 'rm -rf /tmp/x'", "PowerShell"), (
                   ("& 'C:\\tools\\ksh.exe' -c 'rm -rf /tmp/x'; & 'C:\\tools\\ubuntu.exe' run 'ls'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"shell khác theo đường: thân vô hại hay chữ không ở vị trí lệnh: {cmd!r} ({tool}): {got!r}")
-linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh(c),
+linear("other_sh trên đường Windows dài", lambda c: a.other_sh(c),
        lambda k: ";" + "a\\" * 20000 * k)
-linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh(c),
+linear("other_sh trên nhiều đoạn", lambda c: a.other_sh(c),
        lambda k: "; C:\\x\\y" * 8000 * k)
 # 2.8: lệnh sau `-exec`, `-execdir`, `-ok`, `-okdir` của find chạy như ở vị trí lệnh (`find . -exec ksh -c 'rm -rf src' \;`,
 # `find . -exec 'rm' -rf src \;`); mọi bản trả [] với shell khác hay tên có nháy (main báo `-exec bash -c …`, `-exec rm …`).
@@ -2407,13 +2404,13 @@ for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", 
           f"case_arm: giữ `esac` và mọi `)`: {cmd!r} → {got!r}")
 for what, mk in (("nhiều su \"a;\"", lambda k: 'su "a;" ' * 3000 * k), ("nhiều ;su \"", lambda k: ';su "' * 5000 * k),
                  ("nhiều (su x \"", lambda k: 'su "' + '(su x "' * 3000 * k), ("nhiều su 'x;' tám từ", lambda k: "su 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;';" * 800 * k)):
-    linear(f"su_c với SU_C_Q trên {what}", lambda c: a.su_c(c), mk)
+    linear(f"su_c trên {what}", lambda c: a.su_c(c), mk)
 for what, mk in (("nhiều sudo -u root", lambda k: "sudo -u root " * 3000 * k + "su"), ("nhiều su", lambda k: "su " * 20000 * k),
                  ("nhiều sudo -u 'x'", lambda k: "sudo -u 'x' " * 3000 * k + "su -c"),
                  ("nhiều (sudo -u r su", lambda k: "(sudo -u r su x " * 3000 * k),
                  ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k),
                  ("nhiều watch --", lambda k: "watch -- " * 5000 * k), ("watch rồi nhiều --", lambda k: "watch " + "-- " * 20000 * k)):
-    linear(f"su_watch_ext trên {what}", lambda c: a.watch_c(a.su_c(c)), mk)
+    linear(f"su_c rồi watch_c trên {what}", lambda c: a.watch_c(a.su_c(c)), mk)
 for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
                  ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
                  ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
@@ -2631,8 +2628,8 @@ for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser x -c 'rm -rf src'", "s
 for cmd in ("script -q out.log", "sg docker", "script -qc 'ls src' /dev/null", "echo script -c 'rm -rf src'", "runuser -l x -c 'ls src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"runuser/sg/script -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
-# Reviewer: su_c không được nhân số lần đọc lại (đặt trong vòng launch=True cùng other_sh, distro_run, other_sh_win, quoted_cmd
-# thì mỗi thứ tự áp các hàm khớp là một lần đọc: 38 lên 173 lần, lệnh 13 KB 3 lên 16 giây). Đếm lời gọi read_labels:
+# Reviewer: su_c không được nhân số lần đọc lại (từng có lúc
+# mỗi thứ tự áp các hàm khớp là một lần đọc: 38 lên 173 lần, lệnh 13 KB 3 lên 16 giây). Đếm lời gọi read_labels:
 # thêm `su -c 'ls' ; ` thì số lần đọc không quá gấp đôi.
 def _sl_calls(c, tool="Bash"):
     orig, n = a.read_labels, [0]
@@ -2670,7 +2667,7 @@ for cmd in ("echo $'rm' -rf src", "$'rm' -rf /tmp/x", "git commit -m \"$'rm' -rf
     check("xoá đệ quy" not in got, f"tên lệnh nháy ANSI-C: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 for what, mk in (("nhiều $'a' liền", lambda k: ";" + "$'a'" * 20000 * k + "("), ("nhiều a\\ liền", lambda k: ";" + "a\\" * 20000 * k + "("),
                  ("nhiều tên ANSI-C", lambda k: "; $'rm' x" * 5000 * k)):
-    linear(f"ansi_cmd trên {what}", lambda c: a.quoted_cmd(c), mk)
+    linear(f"quoted_cmd (nháy ANSI-C) trên {what}", lambda c: a.quoted_cmd(c), mk)
 # 2.8: tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`): bash bỏ nháy rồi chạy
 # đúng lệnh đó; mọi bản trả [] (guard vẫn hỏi). PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp).
 for cmd in ("'rm' -rf src", '"rm" -rf src', "r'm' -rf src", "'/bin/bash' -c 'rm -rf src'", '"/bin/bash" -c "rm -rf src"',
@@ -2951,7 +2948,7 @@ for cmd in ("ksh93 -c 'rm -rf /tmp/x'", "nu -c 'ls src'", "echo nu -c 'rm -rf sr
 for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh" * 20000 * k), ("tên rồi khoảng trắng dài", lambda k: "ksh" + " " * 40000 * k + "x"),
                  ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "ksh<"),
                  ("đường dài", lambda k: "| " + "a/" * 20000 * k + "ksh(")):
-    linear(f"other_sh_stdin trên {what}", lambda c: a.other_sh(c), mk)
+    linear(f"other_sh (stdin) trên {what}", lambda c: a.other_sh(c), mk)
 for what, mk in (("nhiều ống tên trần", lambda k: "| bash" * 20000 * k), ("ống rồi đường dài", lambda k: "| " + "a/" * 20000 * k + "bash("),
                  ("ống rồi tiền tố lặp", lambda k: "| sudo -x " + "nice -n 5 " * 3000 * k + "bash("),
                  ("ống rồi phép gán lặp", lambda k: "| " + "X=1 " * 20000 * k + "bash("),
@@ -2961,10 +2958,10 @@ for what, mk in (("nhiều ống tên trần", lambda k: "| bash" * 20000 * k), 
     linear(f"pipe_sh_path trên {what}", lambda c: a.pipe_sh_path(c), mk)
 for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh93" * 20000 * k), ("tên rồi khoảng trắng dài", lambda k: "xonsh" + " " * 40000 * k + "x"),
                  ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "osh -x " * 3000 * k + "osh<")):
-    linear(f"other_sh_more_stdin trên {what}", lambda c: a.other_sh(c), mk)
+    linear(f"other_sh (tên thêm, stdin) trên {what}", lambda c: a.other_sh(c), mk)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
-    linear(f"other_sh_more trên {what}", lambda c: a.other_sh(c), mk)
+    linear(f"other_sh (tên thêm) trên {what}", lambda c: a.other_sh(c), mk)
 for what, mk in (("flock lặp", lambda k: ";" + "flock /tmp/l " * 3000 * k + "ksh("), ("flock file dài", lambda k: ";flock " + "a" * 40000 * k + " ksh("),
                  ("strace cờ lặp", lambda k: ";strace " + "-o x " * 3000 * k + "ksh("),
                  ("runuser -u lặp", lambda k: ";" + "runuser -u x " * 3000 * k + "ksh("),
@@ -4229,10 +4226,8 @@ fuzz += ["\n".join(line_strict() for _ in range(rnd4.randint(1, 5))) for _ in ra
 # Lệnh thêm (3000 lệnh trên giữ nguyên): một lõi chỉ nguy hiểm tuỳ cách đọc (biến, thư mục cd) giữa 0–4 dòng ngữ cảnh ghép
 # từ cấu trúc mà từng cách đọc trong phép hợp của suspicious_labels được thêm vào để bắt: heredoc thân rỗng, `\`/`\\` cuối
 # dòng mở rồi EOF, hai heredoc một dòng, <<EOF có biến trong thân, gán trước toán tử, gán sau `&&` có chạy, byte dấu, comment
-# có nháy, `"cd"`, `&`, `$'\x63d'`. Lõi nguy hiểm ở mọi cách đọc (như CORE) che mất cách đọc riêng lẻ. Bỏ một giá trị của một
-# chiều trong phép hợp (stricts, comments, scoped/parent_env, marks, empties, joins), kể cả cách đọc gốc như
-# strict_assign=False, thì bước này phải đỏ khi so với bản còn giá trị đó; riêng raw_marks=False chỉ nhờ lệnh fixture có byte
-# \x01–\x04. Chỉ Bash: đủ mọi chiều, đỡ thời gian.
+# có nháy, `"cd"`, `&`, `$'\x63d'`. Lõi nguy hiểm ở mọi cách đọc (như CORE) che mất cách đọc riêng lẻ. Chỉ Bash:
+# đỡ thời gian.
 NCORE = ["rm -rf ${D}src", "rm -rf $D/src", "rm -rf y"]
 NSTEP = ["D=/tmp/x/", "export D=/tmp/x/", "D=/tmp/x/ | true", "false && D=/tmp/x/", "D=/tmp/x/ true", "echo D=/tmp/x/",
          "D=/srv/", "cd /tmp/x", '"cd" /home/p', "$'\\x63d' /home/p", "true", "echo 'a b'", "echo '\x01'"]
