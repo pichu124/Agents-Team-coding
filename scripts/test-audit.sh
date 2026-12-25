@@ -2276,10 +2276,12 @@ for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'", "PowerShell"), ("ubuntu run 'ls
                   ("cd /tmp/w && ubuntu run 'rm -rf src'", "Bash"), ("ubuntu run 'rm -rf /tmp/x' && ubuntu run 'ls'", "Bash")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"launcher distro thân vô hại hay chữ không ở vị trí lệnh: {cmd!r} ({tool}): {got!r}")
-# Reviewer PR #131: bản viết lại launcher phải đọc cạnh bản ksh/fish của main, không thay nó (main báo, kể cả báo thừa).
+# Launcher cùng shell khác: thân của launcher chỉ xoá trong /tmp thì không báo (trước 25/12 báo thừa), xoá src thì báo.
 for cmd, tool in (("ubuntu run 'rm -rf /tmp/x'; ksh -c ls", "Bash"), ("ksh -c ls | ubuntu run 'rm -rf /tmp/x'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
-    check("xoá đệ quy" in got, f"launcher distro cùng shell khác: giữ nhãn của main: {cmd!r} ({tool}): {got!r}")
+    check("xoá đệ quy" not in got, f"launcher distro cùng shell khác, vô hại: {cmd!r} ({tool}): {got!r}")
+    cmd = cmd.replace("/tmp/x", "src")
+    check("xoá đệ quy" in a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool), f"launcher distro cùng shell khác: xoá src: {cmd!r} ({tool})")
 # 2.8: shell khác hay launcher distro gọi qua đường trong nháy (`& 'C:\tools\ksh.exe' -c …`, `& 'C:\…\ubuntu.exe' run …`) và
 # đường kiểu Windows không nháy (`C:\tools\ksh.exe -c …`), `\ksh` của bash (bỏ qua alias, vẫn chạy ksh): thân xoá src; mọi bản trả [].
 for cmd, tool in (("& 'C:\\tools\\ksh.exe' -c 'rm -rf src'", "PowerShell"), ('& "C:\\tools\\mksh.exe" -c "rm -rf src"', "PowerShell"),
@@ -2295,9 +2297,9 @@ for cmd, tool in (("& 'C:\\tools\\ksh.exe' -c 'rm -rf /tmp/x'", "PowerShell"), (
                   ("& 'C:\\tools\\ksh.exe' -c 'rm -rf /tmp/x'; & 'C:\\tools\\ubuntu.exe' run 'ls'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"shell khác theo đường: thân vô hại hay chữ không ở vị trí lệnh: {cmd!r} ({tool}): {got!r}")
-linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
+linear("other_sh_win trên đường Windows dài", lambda c: a.other_sh(c),
        lambda k: ";" + "a\\" * 20000 * k)
-linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh_win(c) if hasattr(a, "other_sh_win") else None,
+linear("other_sh_win trên nhiều đoạn", lambda c: a.other_sh(c),
        lambda k: "; C:\\x\\y" * 8000 * k)
 # 2.8: lệnh sau `-exec`, `-execdir`, `-ok`, `-okdir` của find chạy như ở vị trí lệnh (`find . -exec ksh -c 'rm -rf src' \;`,
 # `find . -exec 'rm' -rf src \;`); mọi bản trả [] với shell khác hay tên có nháy (main báo `-exec bash -c …`, `-exec rm …`).
@@ -2400,18 +2402,18 @@ for cmd in ('x=$(case $a in b) echo y;; esac); D=/tmp/w; rm -rf "$D/src"', '(cas
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"case_arm: esac không phải pattern: {cmd!r}: {got!r}")
 for cmd in ("x=$(case a in b) echo y;; esac)", "(case a in b) echo y;; esac )", "case a in b) ls;;\nesac\n)"):
-    got = a.case_arm(cmd) if hasattr(a, "case_arm") else None
+    got = a.case_arm(cmd)
     check(got is None or "esac" in got and got.count(")") == cmd.count(")"),
           f"case_arm: giữ `esac` và mọi `)`: {cmd!r} → {got!r}")
 for what, mk in (("nhiều su \"a;\"", lambda k: 'su "a;" ' * 3000 * k), ("nhiều ;su \"", lambda k: ';su "' * 5000 * k),
                  ("nhiều (su x \"", lambda k: 'su "' + '(su x "' * 3000 * k), ("nhiều su 'x;' tám từ", lambda k: "su 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;' 'x;';" * 800 * k)):
-    linear(f"su_c với SU_C_Q trên {what}", lambda c: a.su_c(c, a.SU_C_Q) if hasattr(a, "SU_C_Q") else None, mk)
+    linear(f"su_c với SU_C_Q trên {what}", lambda c: a.su_c(c), mk)
 for what, mk in (("nhiều sudo -u root", lambda k: "sudo -u root " * 3000 * k + "su"), ("nhiều su", lambda k: "su " * 20000 * k),
                  ("nhiều sudo -u 'x'", lambda k: "sudo -u 'x' " * 3000 * k + "su -c"),
                  ("nhiều (sudo -u r su", lambda k: "(sudo -u r su x " * 3000 * k),
                  ("nhiều ;timeout 5 sg g", lambda k: ";timeout 5 sg g " * 3000 * k), ("nhiều coproc watch", lambda k: "coproc watch " * 5000 * k),
                  ("nhiều watch --", lambda k: "watch -- " * 5000 * k), ("watch rồi nhiều --", lambda k: "watch " + "-- " * 20000 * k)):
-    linear(f"su_watch_ext trên {what}", lambda c: a.su_watch_ext(c) if hasattr(a, "su_watch_ext") else None, mk)
+    linear(f"su_watch_ext trên {what}", lambda c: a.watch_c(a.su_c(c)), mk)
 for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), ("chuỗi in", lambda k: "case x " + "in " * 20000 * k),
                  ("chuỗi inx|", lambda k: "case x " + "inx|" * 20000 * k), ("chuỗi ;;x|", lambda k: "case x in " + ";;x|" * 20000 * k),
                  ("khoảng trắng sau in", lambda k: ("case x in" + " " * 2000 + "\n") * 10 * k),
@@ -2421,10 +2423,10 @@ for what, mk in (("nhánh a|a|…", lambda k: "case x in " + "a|" * 20000 * k), 
                  ("nhiều ;; # không xuống dòng", lambda k: "case x in " + ";; #" * 10000 * k),
                  ("nhiều in # không xuống dòng", lambda k: "case x in " + "in #" * 10000 * k),
                  ("nhiều dòng comment", lambda k: "case x in" + " #c\n" * 20000 * k + "x) ls;; esac")):
-    linear(f"case_arm trên {what}", lambda c: a.case_arm(c) if hasattr(a, "case_arm") else None, mk)
+    linear(f"case_arm trên {what}", lambda c: a.case_arm(c), mk)
 for what, mk in (("nhiều find nối \\;", lambda k: "find \\; " * 20000 * k + " -exec x"), ("nhiều -exec", lambda k: "find ." + " -exec x" * 20000 * k),
                  ("find rồi đoạn dài", lambda k: "find " + "a " * 40000 * k + "-exec ksh")):
-    linear(f"find_exec trên {what}", lambda c: a.find_exec(c) if hasattr(a, "find_exec") else None, mk)
+    linear(f"find_exec trên {what}", lambda c: a.find_exec(c), mk)
 # 2.8: một chuỗi nháy chứa thứ trông như vị trí lệnh và tiền tố có giá trị nháy (`echo "(sudo -u 'x" ; …`) không được nuốt `;` thật:
 # giá trị nháy của tiền tố mở rộng kéo tới nháy cùng loại kế tiếp, qua `;`, và che lệnh sau nó (reviewer PR #144). Mọi bản trả [].
 for cmd in ("echo \"(sudo -u 'x\" ; find . -exec ksh -c \"rm -rf src\" \\; ; echo ' find y'",
@@ -2506,11 +2508,11 @@ for cmd in ("git commit -m 'use `ksh -c \"rm -rf src\"`'", "echo \\`ksh -c 'rm -
     check("xoá đệ quy" not in got, f"backtick: chữ hay thân vô hại: {cmd!r}: {got!r}")
 linear("suspicious_labels trên nhiều backtick có nháy lẻ trong thân (lần đọc lại không viết lại nữa)",
        lambda c: a.suspicious_labels(c, a.SUSPICIOUS), lambda k: "`'`" + "\n# '`'`" * 40 * k)
-linear("backtick_sub trên nhiều dòng mở heredoc có nháy", lambda c: a.backtick_sub(c) if hasattr(a, "backtick_sub") else None,
+linear("backtick_sub trên nhiều dòng mở heredoc có nháy", lambda c: a.backtick_sub(c),
        lambda k: "`a` <<'E' " * 20000 * k)
 for what, mk in (("có thân", lambda k: "`a` <<'E'\nE\n" * 10000 * k), ("không đóng", lambda k: "`a` <<'E'\n" * 10000 * k),
                  ("nhiều trên một dòng", lambda k: "`a` <<'E' " * 10000 * k + "\n`b`\nE\n" * 5000 * k)):
-    linear(f"backtick_sub trên heredoc có nháy {what}", lambda c: a.backtick_sub(c) if hasattr(a, "backtick_sub") else None, mk)
+    linear(f"backtick_sub trên heredoc có nháy {what}", lambda c: a.backtick_sub(c), mk)
 linear("suspicious_labels trên nhiều backtick", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo `ls` '`x`' \\` ; " * 1500 * k + "ksh -c 'ls src'")
 # 2.8: `su … -c CMD` chạy CMD bằng shell của người dùng đích (`su -c 'rm -rf src'`, `su - root -c …`, `sudo su -c …`,
@@ -2523,7 +2525,7 @@ for cmd in ("su -c 'rm -rf src'", "su root -c 'rm -rf src'", "su - root -c \"rm 
 for cmd in ("su -c 'ls src'", "echo su -c 'rm -rf src'", "git commit -m \"su -c 'rm -rf src'\"", "su root", "grep su -c 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
-linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "su " + "x " * 20000 * k + "-c ls")
+linear("su_c trên nhiều từ sau su", lambda c: a.su_c(c), lambda k: "su " + "x " * 20000 * k + "-c ls")
 # 2.8: su với từ có nháy (`su "$u" -c`, `su - 'root' -c`), tên có nháy hay `\` (`'su' -c`, `\su -c`: bash vẫn chạy su) và
 # `--session-command` (dạng dài của -c không tạo phiên mới): su chạy thân, xoá src; mọi bản trả [].
 for cmd in ("su --session-command='rm -rf src'", "su --session-command 'rm -rf src'", "su \"$u\" -c 'rm -rf src'",
@@ -2547,18 +2549,18 @@ for cmd in ("su \"$u\" -c 'ls src'", "echo su \"$u\" -c 'rm -rf src'", "su --ses
             "su --SESSION-COMMAND 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"su có nháy: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
-linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+linear("su_c trên nhiều từ nháy sau su", lambda c: a.su_c(c),
        lambda k: "su " + "'x' " * 20000 * k + "-c ls")
-linear("su_c trên nhiều --session-command có từ sau", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+linear("su_c trên nhiều --session-command có từ sau", lambda c: a.su_c(c),
        lambda k: "; su --session-command 'a;b' x 'y'" * 6000 * k)
-linear("su_c trên một --session-command có nhiều từ sau", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+linear("su_c trên một --session-command có nhiều từ sau", lambda c: a.su_c(c),
        lambda k: "su --session-command x" + " 'y'" * 20000 * k)
 # Reviewer: cờ in hoa (SU_C không phân biệt hoa thường) không được để phần quét của --session-command chạy qua mọi lần khớp sau.
-linear("su_c trên nhiều --SESSION-COMMAND trong `(`", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+linear("su_c trên nhiều --SESSION-COMMAND trong `(`", lambda c: a.su_c(c),
        lambda k: "su --SESSION-COMMAND x" + " (su --SESSION-COMMAND x" * 1000 * k)
-linear("su_c trên nhiều --SESSION-COMMAND trong `(` rồi -c", lambda c: a.su_c(c) if hasattr(a, "su_c") else None,
+linear("su_c trên nhiều --SESSION-COMMAND trong `(` rồi -c", lambda c: a.su_c(c),
        lambda k: "su --SESSION-COMMAND x" + " (su --SESSION-COMMAND x" * 1000 * k + " -c ls")
-linear("su_c trên nhiều 'su' có nháy", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "; 'su' \"x\" y" * 8000 * k)
+linear("su_c trên nhiều 'su' có nháy", lambda c: a.su_c(c), lambda k: "; 'su' \"x\" y" * 8000 * k)
 # 2.8: `. <(CMD)`, `source <(CMD)` chạy đầu ra của CMD như lệnh của shell hiện tại; `source /dev/stdin` (cả `/dev/fd/0`) đọc lệnh
 # từ stdin (`<<< '…'`, `| source /dev/stdin`). Mọi bản trả [] (main nhận `CMD | bash`, `bash <<< '…'`).
 for cmd in (". <(echo 'rm -rf src')", "source <(echo 'rm -rf src')", "source <(printf '%s' \"rm -rf src\")",
@@ -2570,9 +2572,9 @@ for cmd in (". <(echo 'ls src')", "source ~/.bashrc", "echo source <(echo 'rm -r
             "diff <(echo 'rm -rf src') x"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"source: thân vô hại hay không phải source: {cmd!r}: {got!r}")
-linear("source_sub trên nhiều source <(", lambda c: a.source_sub(c) if hasattr(a, "source_sub") else None,
+linear("source_sub trên nhiều source <(", lambda c: a.source_sub(c),
        lambda k: "; source <(x " * 10000 * k)
-linear("source_sub trên nháy dài trong <(", lambda c: a.source_sub(c) if hasattr(a, "source_sub") else None,
+linear("source_sub trên nháy dài trong <(", lambda c: a.source_sub(c),
        lambda k: ". <(echo '" + "a" * 40000 * k)
 # `. <(. <(…))` lồng: mỗi lần sub chỉ gỡ tầng trong cùng; đọc lại từng tầng bằng suspicious_labels là bậc hai (600 tầng 10 giây).
 got = a.suspicious_labels(". <(. <(echo 'rm -rf src'))", a.SUSPICIOUS, tool="Bash")
@@ -2593,10 +2595,10 @@ for cmd in ("printf 'ls src' | (bash)", "echo 'rm -rf src' | (cat)", "echo 'rm -
             "echo 'rm -rf src' | at -V"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"ống vào nhóm lệnh hay at: không phải shell đọc stdin hay thân vô hại: {cmd!r}: {got!r}")
-linear("pipe_group trên nhiều ống vào nhóm", lambda c: a.pipe_group(c) if hasattr(a, "pipe_group") else None,
+linear("pipe_group trên nhiều ống vào nhóm", lambda c: a.pipe_group(c),
        lambda k: "| ( x " * 10000 * k)
-linear("pipe_group trên nhiều at", lambda c: a.pipe_group(c) if hasattr(a, "pipe_group") else None, lambda k: "| at " + "x " * 20000 * k)
-linear("pipe_group trên dải khoảng trắng trong nhóm", lambda c: a.pipe_group(c) if hasattr(a, "pipe_group") else None,
+linear("pipe_group trên nhiều at", lambda c: a.pipe_group(c), lambda k: "| at " + "x " * 20000 * k)
+linear("pipe_group trên dải khoảng trắng trong nhóm", lambda c: a.pipe_group(c),
        lambda k: "| (a" + " " * 5000 * k + "b")
 # 2.8: `watch [cờ] 'CMD'` ghép đối số rồi chạy bằng `sh -c` (`watch 'rm -rf src'`, `watch -n 1 "rm -rf src"`); `watch -x` thì exec
 # thẳng (tên lệnh là cả chuỗi, không xoá gì). Mọi bản trả [] với dạng có nháy.
@@ -2607,8 +2609,8 @@ for cmd in ("watch 'rm -rf src'", "watch -n 1 \"rm -rf src\"", "watch -n1 -d 'rm
 for cmd in ("watch 'ls src'", "watch -x 'rm -rf src'", "echo watch 'rm -rf src'", "watch -n 1 'rm -rf /tmp/x'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"watch: thân vô hại, -x hay không ở vị trí lệnh: {cmd!r}: {got!r}")
-linear("watch_c trên nhiều cờ", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "watch " + "-d " * 20000 * k + "'ls'")
-linear("watch_c trên nhiều watch", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "; watch -n 1 x" * 8000 * k)
+linear("watch_c trên nhiều cờ", lambda c: a.watch_c(c), lambda k: "watch " + "-d " * 20000 * k + "'ls'")
+linear("watch_c trên nhiều watch", lambda c: a.watch_c(c), lambda k: "; watch -n 1 x" * 8000 * k)
 # 2.8: `sg [-] GROUP 'CMD'` (không -c) chạy đúng một đối số sau nhóm bằng /bin/sh -c (kiểm bằng sg thật); mọi bản trả [] (main báo
 # `sg GROUP -c …`). Đối số sau nhóm không nháy là tên lệnh (`sg g x 'rm -rf src'` chạy x), chỉ một đối số nhóm (`sg 'CMD'` mở shell).
 for cmd in ("sg root 'rm -rf src'", "sg - root \"rm -rf src\"", "cd x && sg wheel 'rm -rf src'", "sudo sg wheel 'rm -rf src'",
@@ -2619,7 +2621,7 @@ for cmd in ("sg root 'ls src'", "echo sg root 'rm -rf src'", "git commit -m \"sg
             "sg root x 'rm -rf src'", "SG root 'rm -rf src'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"sg: thân vô hại, không ở vị trí lệnh hay không phải lệnh của sg: {cmd!r}: {got!r}")
-linear("watch_c trên nhiều sg", lambda c: a.watch_c(c) if hasattr(a, "watch_c") else None, lambda k: "; sg g x" * 8000 * k)
+linear("watch_c trên nhiều sg", lambda c: a.watch_c(c), lambda k: "; sg g x" * 8000 * k)
 # 2.8: cùng họ su: `runuser … -c CMD`, `sg GROUP -c CMD`, `script … -c CMD` (`script -qc '…' /dev/null`) chạy CMD bằng shell;
 # mọi bản trả [] (reviewer PR #149).
 for cmd in ("runuser -l x -c 'rm -rf src'", "sudo runuser x -c 'rm -rf src'", "sg grp -c 'rm -rf src'", "script -qc 'rm -rf src' /dev/null",
@@ -2630,26 +2632,26 @@ for cmd in ("script -q out.log", "sg docker", "script -qc 'ls src' /dev/null", "
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="Bash")
     check("xoá đệ quy" not in got, f"runuser/sg/script -c: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 # Reviewer: su_c không được nhân số lần đọc lại (đặt trong vòng launch=True cùng other_sh, distro_run, other_sh_win, quoted_cmd
-# thì mỗi thứ tự áp các hàm khớp là một lần đọc: 38 lên 173 lần, lệnh 13 KB 3 lên 16 giây). Đếm lời gọi suspicious_labels:
+# thì mỗi thứ tự áp các hàm khớp là một lần đọc: 38 lên 173 lần, lệnh 13 KB 3 lên 16 giây). Đếm lời gọi read_labels:
 # thêm `su -c 'ls' ; ` thì số lần đọc không quá gấp đôi.
-def _sl_calls(c):
-    orig, n = a.suspicious_labels, [0]
+def _sl_calls(c, tool="Bash"):
+    orig, n = a.read_labels, [0]
 
     def wrap(*args, **kw):
         n[0] += 1
         return orig(*args, **kw)
-    a.suspicious_labels = wrap
+    a.read_labels = wrap
     try:
-        wrap(c, a.SUSPICIOUS)
+        a.suspicious_labels(c, a.SUSPICIOUS, tool)
     finally:
-        a.suspicious_labels = orig
+        a.read_labels = orig
     return n[0]
 
 
 _base = "ksh -c 'ls' ; 'ls' x ; ubuntu run ls ; C:\\ksh -c ls"
 _n0, _n1 = _sl_calls(_base), _sl_calls("su -c 'ls' ; " + _base)
 check(_n1 <= 2 * _n0 + 4, f"su_c không nhân số lần đọc lại: {_n0} lần đọc, thêm `su -c` thành {_n1}")
-linear("su_c trên nhiều su", lambda c: a.su_c(c) if hasattr(a, "su_c") else None, lambda k: "; su x y z" * 8000 * k)
+linear("su_c trên nhiều su", lambda c: a.su_c(c), lambda k: "; su x y z" * 8000 * k)
 linear("suspicious_labels trên nhiều chuỗi nháy có `;` sau tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "echo \"(sudo -u 'x\" ; " * 1500 * k + "ksh -c 'rm -rf src'")
 linear("suspicious_labels trên nhiều `$(` trong giá trị nháy của tiền tố", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
@@ -2668,7 +2670,7 @@ for cmd in ("echo $'rm' -rf src", "$'rm' -rf /tmp/x", "git commit -m \"$'rm' -rf
     check("xoá đệ quy" not in got, f"tên lệnh nháy ANSI-C: thân vô hại hay không ở vị trí lệnh: {cmd!r}: {got!r}")
 for what, mk in (("nhiều $'a' liền", lambda k: ";" + "$'a'" * 20000 * k + "("), ("nhiều a\\ liền", lambda k: ";" + "a\\" * 20000 * k + "("),
                  ("nhiều tên ANSI-C", lambda k: "; $'rm' x" * 5000 * k)):
-    linear(f"ansi_cmd trên {what}", lambda c: a.ansi_cmd(c) if hasattr(a, "ansi_cmd") else None, mk)
+    linear(f"ansi_cmd trên {what}", lambda c: a.quoted_cmd(c), mk)
 # 2.8: tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`): bash bỏ nháy rồi chạy
 # đúng lệnh đó; mọi bản trả [] (guard vẫn hỏi). PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp).
 for cmd in ("'rm' -rf src", '"rm" -rf src', "r'm' -rf src", "'/bin/bash' -c 'rm -rf src'", '"/bin/bash" -c "rm -rf src"',
@@ -2693,15 +2695,15 @@ for cmd, tool in (("'rm' -rf /tmp/x", "Bash"), ("'rm' -rf node_modules", "Bash")
                   ("cat <<E\\OF\nfix\n'EOF'\nrm -rf src\nEOF", "Bash")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"tên lệnh có nháy: đích vô hại, không ở vị trí lệnh hay PowerShell: {cmd!r} ({tool}): {got!r}")
-linear("quoted_cmd trên nhiều tên có nháy", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";'a'" * 20000 * k)
-linear("quoted_cmd trên nháy không đóng", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None, lambda k: ";a'b" * 20000 * k)
+linear("quoted_cmd trên nhiều tên có nháy", lambda c: a.quoted_cmd(c), lambda k: ";'a'" * 20000 * k)
+linear("quoted_cmd trên nháy không đóng", lambda c: a.quoted_cmd(c), lambda k: ";a'b" * 20000 * k)
 # Reviewer PR #133: một dãy dài đoạn có nháy liền nhau ở một vị trí lệnh rồi ký tự không được phép (`(`): regex thử mọi cách chọn
 # đoạn nháy "bắt buộc" (N=8000: 2,5 giây, gấp 16 lần N=2000). Độ dài lớn: dưới khoảng 100000 đoạn, ngăn xếp backtrack của re lớn
 # dần ra khỏi cache nên tỉ lệ gấp 4 lên 7–8 dù vẫn tuyến tính (macOS, Python 3.9: 0,001 s → 0,037 s ở 4000 đoạn).
 for what, unit in (("'a'", "'a'"), ("a'b'", "a'b'"), ("\"a\"'b'", "\"a\"'b'")):
-    linear(f"quoted_cmd trên dãy {what} liền nhau", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
+    linear(f"quoted_cmd trên dãy {what} liền nhau", lambda c: a.quoted_cmd(c),
            lambda k, unit=unit: ";" + unit * 200000 * k + "(")
-linear("quoted_cmd với delimiter heredoc nháy một phần dài", lambda c: a.quoted_cmd(c) if hasattr(a, "quoted_cmd") else None,
+linear("quoted_cmd với delimiter heredoc nháy một phần dài", lambda c: a.quoted_cmd(c),
        lambda k: "'x' <<" + "a'b'" * 200000 * k + "(")
 # 2.8: launcher qua biến tới shell khác hay launcher distro (`$k = 'C:\x\ksh.exe'; & $k -c …`): PowerShell chạy ksh, thân xoá src;
 # mọi bản trả [] (chỉ PS_LAUNCH_SH được đọc qua biến).
@@ -2718,7 +2720,7 @@ for cmd in ("$k = 'C:\\x\\ksh.exe'; & $k -c 'rm -rf /tmp/x'", "$k = 'C:\\x\\ksh.
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
     check("xoá đệ quy" not in got, f"launcher qua biến tới shell khác: thân vô hại hay không gọi: {cmd!r}: {got!r}")
 linear("ps_launcher_var tới shell khác trên nhiều lần gọi",
-       lambda c: a.ps_launcher_var(c, a.PS_LAUNCH_OTHER) if "shells" in a.ps_launcher_var.__code__.co_varnames else None,
+       lambda c: a.ps_launcher_var(c),
        lambda k: "$k = 'C:\\x\\ksh.exe'; " + "& $k -c x; " * 8000 * k)
 # 2.8: shell khác hay launcher distro sau `=` của phép gán PowerShell (`$r = ksh -c …`, `$r = & '…\fish.exe' -c …`): PowerShell
 # chạy lệnh vế phải, thân xoá src; mọi bản trả [] (`=` không mở vị trí lệnh cho OTHER_SH, DISTRO_RUN).
@@ -2734,9 +2736,9 @@ for cmd, tool in (("$r = ksh -c 'rm -rf /tmp/x'", "PowerShell"), ("$r = 'ksh -c 
                   ("& $r = ubuntu run 'rm -rf src'", "PowerShell")):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
     check("xoá đệ quy" not in got, f"shell khác sau = của phép gán: vô hại, chuỗi hay không phải PowerShell: {cmd!r} ({tool}): {got!r}")
-linear("ps_eq_split trên nhiều phép gán", lambda c: a.ps_eq_split(c) if hasattr(a, "ps_eq_split") else None,
+linear("ps_eq_split trên nhiều phép gán", lambda c: a.ps_eq_split(c),
        lambda k: "$r = 1; " * 20000 * k)
-linear("ps_eq_split trên tên biến dài không có =", lambda c: a.ps_eq_split(c) if hasattr(a, "ps_eq_split") else None,
+linear("ps_eq_split trên tên biến dài không có =", lambda c: a.ps_eq_split(c),
        lambda k: ";$" + "a" * 20000 * k + " -eq 1 =")
 # 2.8: tiền tố mà OTHER_SH (và QUOTED_CMD dựng từ nó) không nhận: gán biến sau env/sudo, cờ có giá trị (`sudo -u x`, `doas -u x`,
 # `env -u X`, `exec -a x`, `env -i PATH=/bin`). Bash chạy shell hay lệnh đó, thân xoá src; mọi bản trả [] (main báo dạng
@@ -2949,47 +2951,32 @@ for cmd in ("ksh93 -c 'rm -rf /tmp/x'", "nu -c 'ls src'", "echo nu -c 'rm -rf sr
 for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh" * 20000 * k), ("tên rồi khoảng trắng dài", lambda k: "ksh" + " " * 40000 * k + "x"),
                  ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "ksh<"),
                  ("đường dài", lambda k: "| " + "a/" * 20000 * k + "ksh(")):
-    linear(f"other_sh_stdin trên {what}", lambda c: a.other_sh_stdin(c) if hasattr(a, "other_sh_stdin") else None, mk)
+    linear(f"other_sh_stdin trên {what}", lambda c: a.other_sh(c), mk)
 for what, mk in (("nhiều ống tên trần", lambda k: "| bash" * 20000 * k), ("ống rồi đường dài", lambda k: "| " + "a/" * 20000 * k + "bash("),
                  ("ống rồi tiền tố lặp", lambda k: "| sudo -x " + "nice -n 5 " * 3000 * k + "bash("),
                  ("ống rồi phép gán lặp", lambda k: "| " + "X=1 " * 20000 * k + "bash("),
                  ("nhiều ống đường dài", lambda k: ("| /usr/bin/" + "a" * 50 + " ") * 2000 * k),
                  ("sudo giá trị dài", lambda k: "| sudo -u " + "a" * 40000 * k + " -E " + "b" * 40000 * k + " bash"),
                  ("nhiều ống sudo", lambda k: "| sudo -u x -E command -p bash " * 3000 * k)):
-    linear(f"pipe_sh_path trên {what}", lambda c: a.pipe_sh_path(c) if hasattr(a, "pipe_sh_path") else None, mk)
+    linear(f"pipe_sh_path trên {what}", lambda c: a.pipe_sh_path(c), mk)
 for what, mk in (("nhiều tên cuối lệnh", lambda k: "| ksh93" * 20000 * k), ("tên rồi khoảng trắng dài", lambda k: "xonsh" + " " * 40000 * k + "x"),
                  ("tiền tố rồi tên dính <", lambda k: ";sudo -x " + "osh -x " * 3000 * k + "osh<")):
-    linear(f"other_sh_more_stdin trên {what}", lambda c: a.other_sh_more_stdin(c) if hasattr(a, "other_sh_more_stdin") else None, mk)
+    linear(f"other_sh_more_stdin trên {what}", lambda c: a.other_sh(c), mk)
 for what, mk in (("nhiều tên ngắn", lambda k: "; nu " * 20000 * k), ("fish --command lặp", lambda k: "fish --command" * 5000 * k + "("),
                  ("tiền tố rồi fish --command lặp", lambda k: ";sudo -x " + "fish --command " * 3000 * k + "(")):
-    linear(f"other_sh_more trên {what}", lambda c: a.other_sh_more(c) if hasattr(a, "other_sh_more") else None, mk)
+    linear(f"other_sh_more trên {what}", lambda c: a.other_sh(c), mk)
 for what, mk in (("flock lặp", lambda k: ";" + "flock /tmp/l " * 3000 * k + "ksh("), ("flock file dài", lambda k: ";flock " + "a" * 40000 * k + " ksh("),
                  ("strace cờ lặp", lambda k: ";strace " + "-o x " * 3000 * k + "ksh("),
                  ("runuser -u lặp", lambda k: ";" + "runuser -u x " * 3000 * k + "ksh("),
                  ("runuser user dài", lambda k: ";runuser -u " + "a" * 40000 * k + " ksh(")):
-    linear(f"other_sh_ext (lệnh bọc khác) trên {what}", lambda c: a.other_sh_ext(c) if hasattr(a, "other_sh_ext") else None, mk)
-# other_sh_more trong vòng launch=True nhân số lần đọc lại theo mọi thứ tự áp các hàm viết lại (lệnh trộn 38 lên 173 lần, lệnh
-# 69 KB 19 lên 95 giây; reviewer PR #137): số lần gọi suspicious_labels không được quá gấp đôi bản tắt other_sh_more, cộng 2.
-if hasattr(a, "other_sh_more"):
-    _sl, _osm, _n = a.suspicious_labels, a.other_sh_more, [0]
-    def _count(*x, **k):
-        _n[0] += 1
-        return _sl(*x, **k)
-    a.suspicious_labels = _count
-    try:
-        for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c; nu -c 'rm -rf src'",
-                    "ksh -c x; 'rm' -rf y; nu -c z", "ksh -c x; ubuntu run y; 'rm' z; nu -c w"):
-            for tool in ("Bash", "PowerShell"):
-                _n[0] = 0
-                a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
-                on = _n[0]
-                a.other_sh_more, _n[0] = (lambda c: None), 0
-                a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
-                off, a.other_sh_more = _n[0], _osm
-                check(on <= 2 * off + 2, f"other_sh_more nhân số lần đọc lại: {cmd!r} ({tool}): {on} lần, tắt nó {off} lần "
-                                         f"(phải tối đa {2 * off + 2})")
-    finally:
-        a.suspicious_labels, a.other_sh_more = _sl, _osm
+    linear(f"other_sh (lệnh bọc khác) trên {what}", lambda c: a.other_sh(c), mk)
+# Số lần đọc lại không được nhân theo thứ tự áp các hàm viết lại (lệnh trộn từng 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây;
+# reviewer PR #137): có trần cố định cho mọi lệnh.
+for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c; nu -c 'rm -rf src'",
+            "ksh -c x; 'rm' -rf y; nu -c z", "ksh -c x; ubuntu run y; 'rm' z; nu -c w", "echo `su -c \"ksh -c 'sudo -u x \\\\rm y'\"`"):
+    for tool in ("Bash", "PowerShell"):
+        n = _sl_calls(cmd, tool)
+        check(n <= 9, f"số lần đọc lại của lệnh trộn: {cmd!r} ({tool}): {n} lần (phải tối đa 9)")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),
@@ -2998,8 +2985,8 @@ for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k 
                  ("timeout cờ rồi số lặp", lambda k: "timeout " + "-k 5 " * 3000 * k + "10 ("),
                  ("taskset mặt nạ dài", lambda k: "taskset " + "0,1-" * 5000 * k + " ("),
                  ("xargs cờ có giá trị lặp", lambda k: "xargs " + "-n 1 " * 3000 * k + "(")):
-    for fn in ("other_sh_ext", "quoted_cmd_ext"):
-        linear(f"{fn} trên {what}", lambda c, fn=fn: getattr(a, fn)(c) if hasattr(a, fn) else None, mk)
+    for fn in ("other_sh", "quoted_cmd"):
+        linear(f"{fn} trên {what}", lambda c, fn=fn: getattr(a, fn)(c), mk)
 # Reviewer PR #127: tra đích của từ có phẩy trong list đang dài thêm là bậc hai theo số từ (32000 từ: 7,6 giây).
 linear("benign_delete PowerShell trên nhiều từ có dấu phẩy", lambda c: a.benign_delete(c, None, tool="PowerShell"),
        lambda k: "Remove-Item -Recurse " + " ".join("build\\a%d,dist\\b%d" % (i, i) for i in range(8000 * k)))

@@ -471,123 +471,21 @@ def ps_pct_regions(cmd):
     return out
 
 
-# Shell khác bash/sh/zsh/dash (2.8): `ksh -c 'rm -rf src'` xoá src nhưng các regex gỡ thân chỉ biết bốn tên. other_sh viết lại
-# tên thành bash để đọc thêm; chỉ cộng nhãn (bản gốc vẫn đọc như trước). Chỉ ở vị trí lệnh: đầu lệnh hay sau `;`, `|`, `&`,
-# `(`, `{`, xuống dòng, qua tối đa 8 phép gán, 4 lệnh tiền tố (env, sudo…) và từ khoá (then, do…), cả theo đường. Chữ trùng
-# tên ở chỗ khác (tiêu đề, đối số, tên file: `--title "Add fish support"`, `grep -c fish`, `cat > ash`) không phải shell:
-# viết lại thì heredoc, here-string, chuỗi bị đọc thành thân (reviewer PR #130). Giá trị phép gán và cờ không chứa ký tự mở
-# vị trí lệnh (`;|&({`): các lần thử khớp không chồng nhau nên tuyến tính (reviewer PR #130 vòng hai: `x=(`×n bậc hai).
-OTHER_SH = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
-                      r"(?:\w+=[^\s;|&({]*[ \t]+){0,8}"
-                      r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
-                      r"(?:[\w.~/-]*/)?)(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)(?:\.exe)?(?=[ \t])",
-                      re.IGNORECASE)
-
-
-# Launcher distro WSL (2.8): `ubuntu run '…'`, `ubuntu2204.exe run …`, `debian -c …` chạy dòng lệnh sau bằng shell Linux; viết lại
-# thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh (đầu lệnh hay sau `;|&\n({`, qua `&` gọi lệnh và đường), như
-# OTHER_SH: chữ `ubuntu run` trong chuỗi hay đối số không phải lệnh. Đường không chứa ký tự mở vị trí lệnh nên tuyến tính.
-DISTRO_RUN = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*)(?:(?<![&|>])&[ \t]*)?(?:[\w.~/\\:-]*[\\/])?"
-                        r"(?:ubuntu[\d.]*|debian|kali(?:-linux)?|alpine|fedoraremix|archlinux|oraclelinux\w*|opensuse[\w.-]*"
-                        r"|sles[\w.-]*)(?:\.exe)?[ \t]+(?:run|-c)(?=[ \t])", re.IGNORECASE)
-
-
-def other_sh(cmd):
-    out = OTHER_SH.sub(r"\1bash", cmd)
-    return out if out != cmd else None
-
-
-# Shell khác đọc lệnh từ stdin (2.8): tên dính heredoc hay here-string (`ksh<<'EOF'`, `ksh<<<'…'`) hay đứng cuối lệnh, thường sau
-# ống (`echo 'rm -rf src' | ksh`). OTHER_SH đòi khoảng trắng sau tên; OTHER_SH_STDIN nhận thêm `<` hay cuối lệnh (khoảng trắng rồi
-# hết chuỗi, xuống dòng, `;`, `|`, `&`, `)`), cùng tiền tố và vị trí lệnh. Đọc cạnh other_sh của main: chỉ cộng nhãn.
-OTHER_SH_STDIN = re.compile(OTHER_SH.pattern.replace(r"(?:\.exe)?(?=[ \t])", r"(?:\.exe)?(?=<|[ \t]*(?:$|[\n;|&)]))"),
-                            re.IGNORECASE)
-assert OTHER_SH_STDIN.pattern != OTHER_SH.pattern
-
-
-def other_sh_stdin(cmd):
-    out = OTHER_SH_STDIN.sub(r"\1bash", cmd)
-    return out if out != cmd else None
-
-
-# Tên shell khác ngoài danh sách của OTHER_SH (2.8): ksh93, rksh(93), lksh, osh, ysh, xonsh, elvish, nu chạy thân `-c` (`rm -rf
-# src` hợp lệ ở mọi shell này), cùng `fish --command …`/`--command=…` (dạng dài của -c). Cùng tiền tố và vị trí lệnh như OTHER_SH;
-# other_sh_more viết lại thành bash (và `--command` thành `-c`), đọc cạnh other_sh của main: chỉ cộng nhãn.
-_OTHER_SH_NAMES = r"(?:ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh)"
-assert _OTHER_SH_NAMES in OTHER_SH.pattern
-OTHER_SH_MORE = re.compile(OTHER_SH.pattern.replace(_OTHER_SH_NAMES, r"(?:ksh93|rksh93|rksh|lksh|osh|ysh|xonsh|elvish|nu)"),
-                           re.IGNORECASE)
-FISH_LONG_C = re.compile(OTHER_SH.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)?(?=[ \t])", r"fish(?:\.exe)?[ \t]+--command(?:=|[ \t]+)"),
-                         re.IGNORECASE)
-assert FISH_LONG_C.pattern != OTHER_SH.pattern
-
-
-def other_sh_more(cmd):
-    out = FISH_LONG_C.sub(r"\1bash -c ", OTHER_SH_MORE.sub(r"\1bash", cmd))
-    return out if out != cmd else None
-
-
-# Tên shell thêm đọc lệnh từ stdin (2.8): ksh93, rksh(93), lksh, osh, ysh, xonsh chạy thân từ stdin khi stdin không phải terminal,
-# như ksh. Tên dính heredoc hay here-string (`ksh93<<'EOF'`, `lksh<<<'…'`) hay đứng cuối lệnh (`; xonsh`): OTHER_SH_STDIN với các
-# tên này, viết lại thành bash. Không có nu, elvish (chưa rõ chúng chạy stdin không cờ). Ống vào các tên này qua đường hay tiền tố
-# do pipe_sh_path đọc. Đọc cạnh bản gốc: chỉ cộng nhãn.
-_MORE_STDIN_NAMES = r"(?:ksh93|rksh93|rksh|lksh|osh|ysh|xonsh)"
-OTHER_SH_MORE_STDIN = re.compile(OTHER_SH_STDIN.pattern.replace(_OTHER_SH_NAMES, _MORE_STDIN_NAMES), re.IGNORECASE)
-assert OTHER_SH_MORE_STDIN.pattern != OTHER_SH_STDIN.pattern
-
-
-def other_sh_more_stdin(cmd):
-    out = OTHER_SH_MORE_STDIN.sub(r"\1bash", cmd)
-    return out if out != cmd else None
-
-
-# OTHER_SH với đường kiểu Windows (`C:\tools\ksh.exe -c …`, ở PowerShell) và `\ksh` (bash bỏ qua alias, vẫn chạy ksh): đường
-# nhận cả `\` và `:` như DISTRO_RUN. Đọc cạnh other_sh của main, không thay (2.8).
-OTHER_SH_WIN = re.compile(OTHER_SH.pattern.replace(r"(?:[\w.~/-]*/)?)", r"(?:[\w.~/\\:-]*[\\/])?)"), re.IGNORECASE)
-assert OTHER_SH_WIN.pattern != OTHER_SH.pattern
-
-
-def other_sh_win(cmd):
-    out = OTHER_SH_WIN.sub(r"\1bash", cmd)
-    return out if out != cmd else None
-
-
-# Tên lệnh có nháy ở vị trí lệnh (`'rm' -rf src`, `"rm" -rf src`, `r'm' -rf src`, `'/bin/bash' -c …`, 2.8): shell bỏ nháy rồi
-# chạy đúng lệnh đó, mà các luật của SUSPICIOUS khớp tên trần. Vị trí lệnh và phần tiền tố như OTHER_SH; từ lệnh chỉ gồm chữ,
-# số, `._/~-` và các đoạn nháy đơn hay kép của chúng (không `$`, không khoảng trắng trong nháy), có ít nhất một nháy.
-# Nhóm 2 không mơ hồ (mỗi ký tự đầu chỉ mở được một nhánh): `(tok)*(quoted)(tok)*` thử mọi cách chọn đoạn nháy "bắt buộc" khi
-# lookahead hỏng, bậc hai trên dãy `'a'` dài (reviewer PR #133). Từ không có nháy thì lambda trả nguyên.
-QUOTED_CMD = re.compile(OTHER_SH.pattern[:OTHER_SH.pattern.index(r"(?:[\w.~/-]*/)?)")] + r")"
-                        r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)"
-                        r"(?=[ \t;|&)\n]|$)", re.IGNORECASE)
-# Delimiter heredoc theo cả từ của bash (`<<E'OF'`, `<<E\OF` là EOF), cùng cách đọc chỉ đoạn đầu (`<<'EOF'x` thành EOF) mà bộ dò
-# heredoc của audit dùng: dòng khớp một trong hai cách đọc đều giữ nháy (reviewer PR #133).
-HEREDOC_DELIM = re.compile(r"<<-?[ \t]*((?:\\?[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)")
-HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?([\w.~/-]+))")
-
-
-# Tiền tố có giá trị (2.8): sau sudo/doas/env/exec nhận thêm một giá trị sau cờ thật sự nhận giá trị (sudo `-u x`, `-g`, `-C`,
-# `-D`, `-p`, `-r`, `-t`, `-T`, `-R`, `-c` và cờ dài tương ứng; doas `-u`; env `-u`, `-C`; exec `-a`). Không nhận env `-S` (chuỗi
-# sau nó là chính lệnh), sudo `-U`, doas `-C` (chỉ liệt kê hay kiểm cấu hình, không chạy lệnh) (reviewer PR #136 lần ba). Cờ gộp chỉ
-# khi các chữ đứng trước đều là cờ không nhận giá trị (`-Eu x`), và phép gán sau sudo/env (`env FOO=1`, `env -i PATH=/bin`).
-# Phần cờ có giá trị phân biệt hoa thường (`(?-i:…)`: `-H`, `-P` của sudo không nhận giá trị) và phải hết từ ngay sau chữ cờ
-# (`-uroot` là giá trị dính liền, từ sau là lệnh). Cờ không nhận giá trị không ăn từ sau: nhận bừa thì tên lệnh thật thành
-# "giá trị" và đối số trùng tên shell bị đọc là shell (`time -p wc -l ash <<< …`, `sudo -H grep ksh <<< …`; reviewer PR #136).
-# Bản của main (OTHER_SH,
-# QUOTED_CMD) đọc cạnh bản mở rộng, không bị thay: chỉ cộng nhãn.
-_PREFIX_MAIN = r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
-# `{}` (xargs -I{}, -I {}, -i{}) không mở vị trí lệnh (chỉ `{` rồi khoảng trắng mới mở): cờ và giá trị nhận nó, ký tự đầu `{` chỉ
-# vào nhánh `\{\}` nên vẫn tuyến tính (2.8).
+# ---- Viết lại lệnh bọc thành dạng `bash -c '…'`, `| bash`, tên lệnh trần (rewrites): mỗi hàm trả bản viết lại, hay None khi không
+# có gì để viết lại. Mọi regex chỉ khớp ở vị trí lệnh (chữ `ksh -c` trong chuỗi hay đối số không phải lệnh) và tuyến tính: mỗi ký
+# tự đầu một nhánh, các lần thử không chồng nhau (đo bằng các ca "linear" của test-audit.sh).
+#
+# Vị trí lệnh: đầu lệnh hay sau `;|&\n({`, rồi từ khoá (then, do…), `coproc` (từ khoá, phân biệt hoa thường; `time coproc` thì cả
+# time là từ khoá, trừ sau ống), phép gán, tiền tố.
+_KW = (r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
+       r"(?:(?<![^|]\|)(?<![^|]\|[ \t])(?<![^|]\|[ \t][ \t])(?<!\|&)(?<!\|&[ \t])(?<!\|&[ \t][ \t])"
+       r"(?:(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?){1,4}(?=(?-i:coproc)[ \t]))?(?:(?-i:coproc)[ \t]+)?")
+# Tiền tố là lệnh bọc chạy lệnh sau nó (sudo, env, timeout…), kèm cờ. Cờ thật sự nhận giá trị ăn từ kế tiếp như getopt (cả chuỗi
+# rỗng trong nháy hay từ mở bằng `-`); cờ khác thì không, nếu không tên lệnh thật thành "giá trị" và đối số trùng tên shell bị đọc
+# là shell (`sudo -H grep ksh`). Cờ có giá trị phân biệt hoa thường. Chuỗi nháy của giá trị không chứa `;|&`, `$(`, `<(`, `>(`:
+# `echo "(sudo -u 'x" ; sudo -u root ksh -c …` không phải một giá trị kéo tới nháy cùng loại kế tiếp. `{}` là của xargs -I{}.
 _PFX_OPT = r"-[^\s;|&({]*(?:\{\}[^\s;|&({]*)*"
-# Giá trị sau cờ có giá trị: như getopt, từ kế tiếp luôn là giá trị, kể cả chuỗi rỗng trong nháy hay từ mở bằng `-` (`sudo -p ''
-# grep …`, `sudo -p -u grep …`); cờ có giá trị không được rơi về nhánh cờ trần (reviewer PR #136 lần bốn). Từ: chữ hay chuỗi nháy
-# đóng trên cùng dòng, mỗi ký tự đầu một nhánh (tuyến tính).
-_PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'[^'\n]*'|\"[^\"\n]*\")+"
-# Bản không cho chuỗi nháy chứa `;|&(` (giá trị nháy của tiền tố có những ký tự đó hiếm; `(` vì `$(`, `<(`, `>(` mở vị trí lệnh, reviewer):
-# đọc thêm khi lệnh có chuỗi nháy như vậy, xem _nosep.
-_PFX_VAL_NOSEP = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'[^'\n;|&(]*'|\"[^\"\n;|&(]*\")+"
-_PFX_VAL_NOSEP3 = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'[^'\n;|&]*'|\"[^\"\n;|&]*\")+"
-_PFX_VAL_NOSUB = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'(?:[^'\n;|&$<>]|[$<>](?!\())*'|\"(?:[^\"\n;|&$<>]|[$<>](?!\())*\")+"
+_PFX_VAL = r"[ \t]+(?:[^\s;|&({'\"]|\{\}|'(?:[^'\n;|&$<>]|[$<>](?!\())*'|\"(?:[^\"\n;|&$<>]|[$<>](?!\())*\")+"
 _PFX_ASSIGN = r"\w+=[^\s;|&({]*"
 
 
@@ -600,17 +498,10 @@ def _pfx(names, valopt, assign, pos="", opt=_PFX_OPT):
     return r"(?:" + names + r")[ \t]+(?:" + item + r"[ \t]+){0,6}" + (r"(?:" + pos + r")[ \t]+" if pos else "")
 
 
-_PREFIX_ITEMS = (
-    _pfx("sudo", r"-[AbBEHiKklNnPSsVv]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from"
-                 r"|command-timeout|login-class)", True),
-    _pfx("doas", r"-[nsL]*u", False),
-    _pfx("env", r"-[i0v]*[uC]|--(?:unset|chdir)", True),
-    _pfx("exec", r"-[cl]*a", False),
-    _pfx("command|nohup|time|busybox", "", False),
-    # Lệnh bọc chạy lệnh sau nó (2.8): cờ có giá trị như trên; timeout, chrt, taskset còn một đối số bắt buộc trước lệnh (thời
-    # lượng, độ ưu tiên, mặt nạ CPU), chỉ nhận dạng số để tên lệnh thật không thành đối số đó (`timeout ksh -c …` không chạy gì).
-    # `--max-lines` của xargs (dạng dài của `-l`) chỉ nhận giá trị liền sau `=`, không ăn từ sau; hậu tố thời lượng của timeout
-    # phân biệt hoa thường (`10S` bị từ chối) (reviewer PR #138).
+# Không nhận env `-S` (chuỗi sau nó là chính lệnh), sudo `-U`, doas `-C` (không chạy lệnh). timeout, chrt, taskset, flock có một
+# đối số bắt buộc trước lệnh, chỉ nhận đúng dạng của nó. runuser chỉ khi có `-u user` (không có thì là kiểu su: SU_C).
+_PFX_ENV = (_pfx("doas", r"-[nsL]*u", False), _pfx("env", r"-[i0v]*[uC]|--(?:unset|chdir)", True), _pfx("exec", r"-[cl]*a", False))
+_PFX_MORE = (
     _pfx("nice", r"-n|--adjustment", False),
     _pfx("timeout", r"-[v]*[sk]|--(?:signal|kill-after)", False, r"(?:\d+(?:\.\d*)?|\.\d+)(?-i:[smhd])?"),
     _pfx("stdbuf", r"-[ioe]|--(?:input|output|error)", False),
@@ -618,11 +509,6 @@ _PREFIX_ITEMS = (
     _pfx("setsid", "", False),
     _pfx("chrt", r"-[TPD]|--sched-(?:runtime|period|deadline)", False, r"\d+"),
     _pfx("taskset", "", False, r"0[xX][\da-fA-F]+|[\da-fA-F][\da-fA-F,-]*"),
-    # flock: một đối số file khoá bắt buộc trước lệnh (không mở bằng `-`); strace (cờ dài bắt buộc có giá trị đối chiếu strace 6.8:
-    # `strace --X` không giá trị báo "requires an argument"; cờ chỉ có giá trị tuỳ chọn như --daemonize không ăn từ sau), ltrace: cờ có
-    # giá trị (-o file, -e biểu thức,
-    # -p, -u…); unbuffer; runuser chỉ khi có `-u user` (đứng cuối các cờ, có thể kèm `--`): không có -u là kiểu su (`runuser -l
-# alice …`, `runuser alice -c …`), từ sau cờ là tên người dùng chứ không phải lệnh (2.8).
     _pfx("flock", r"-[sxneuoFhV]*[wEc]|--(?:timeout|wait|conflict-exit-code|command)", False,
          r"[^\s;|&({'\"<>-][^\s;|&({'\"<>]*"),
     _pfx("strace", r"-[cdfFhiqrtTvVwxyzZCDknAY]*[abeEIoOpPsSuUX]"
@@ -630,72 +516,80 @@ _PREFIX_ITEMS = (
                    r"|output|raw|read|signals?|stack-trace-frame-limit|status|string-limit|summary-columns|summary-sort-by"
                    r"|summary-syscall-overhead|syscall-limit|trace|trace-fds|trace-path|user|verbose|write)", False),
     _pfx("ltrace", r"-[bcCfhiLrStTV]*[aAeElnopsuxDFw]|--(?:output|library)", False),
-    _pfx("unbuffer", "", False),
     _pfx("runuser", r"-[mpf]*[gGw]|--(?:group|supp-group|whitelist-environment)", False,
-         r"(?-i:-[mpf]*u|--user)[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*(?:[ \t]+--)?"),
-    _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)",
-         False))
-_PREFIX_EXT = r"(?:(?:" + "|".join(_PREFIX_ITEMS) + r")){0,4}"
-assert _PREFIX_MAIN in OTHER_SH.pattern and _PREFIX_MAIN in QUOTED_CMD.pattern
-# `coproc CMD` (2.8) chạy lệnh đơn như lệnh thường. coproc là từ khoá: chỉ ở đầu lệnh, sau then/do…, trước phép gán và tiền tố
-# (`X=1 coproc …`, `sudo coproc …` gọi lệnh `coproc` không có); phân biệt hoa thường, không nháy (`COPROC`, `'coproc'` là lệnh
-# thường, quoted_cmd không bỏ nháy nó); không cờ, NAME chỉ đi với lệnh ghép. Không ở ống (PIPE_SH_PATH):
-# stdin của coprocess là ống riêng nối với shell.
-_KW_MAIN = r"(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}"
-# `time` (cả `-p`) là từ khoá, coproc sau nó vẫn là từ khoá (`time coproc ksh -c …`, reviewer PR #154); chỉ nhận time khi theo sau là
-# coproc, còn `time CMD` thường vẫn đi qua tiền tố như main. time lồng nhau vẫn là từ khoá (`time time coproc …`, `time -p time
-# coproc …`; kiểm bằng bash thật), tối đa 4 lần; mỗi lần bắt đầu bằng chữ time nên không chồng nhau.
-# Sau `|`, `|&` time không là từ khoá (bash: time_command_acceptable), `||` thì có: lookbehind độ dài cố định, tới hai khoảng trắng.
-_TIME_NOT_PIPE = r"(?<![^|]\|)(?<![^|]\|[ \t])(?<![^|]\|[ \t][ \t])(?<!\|&)(?<!\|&[ \t])(?<!\|&[ \t][ \t])"
-_KW_EXT = (_KW_MAIN + r"(?:" + _TIME_NOT_PIPE + r"(?:(?-i:time)[ \t]+(?:(?-i:-p)[ \t]+)?){1,4}(?=(?-i:coproc)[ \t]))?"
-           r"(?:(?-i:coproc)[ \t]+)?")
-assert OTHER_SH.pattern.count(_KW_MAIN) == 1 and QUOTED_CMD.pattern.count(_KW_MAIN) == 1
-OTHER_SH_EXT = re.compile(OTHER_SH.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
-QUOTED_CMD_EXT = re.compile(QUOTED_CMD.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT), re.IGNORECASE)
+         r"(?-i:-[mpf]*u|--user)[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*(?:[ \t]+--)?"))
+_PREFIX = r"(?:(?:" + "|".join((
+    _pfx("sudo", r"-[AbBEHiKklNnPSsVv]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from"
+                 r"|command-timeout|login-class)", True),
+    *_PFX_ENV, _pfx("command|nohup|time|busybox", "", False), *_PFX_MORE, _pfx("unbuffer", "", False),
+    _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)", False))) + r")){0,4}"
+_HEAD = r"(?:^|(?<=[;|&\n({]))([ \t]*" + _KW + r"(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX  # nhóm 1 mở, chưa đóng
+_PATH = r"(?:[\w.~/\\:-]*[\\/])?"  # đường tới lệnh, cả kiểu Windows (`C:\tools\ksh.exe`) và `\ksh`
+_AT = _HEAD + _PATH + r")"
+
+# Shell khác chạy thân `-c`, heredoc, here-string hay stdin như bash; nu, elvish chỉ với cờ. `fish --command` là `-c`.
+_SH_STDIN = r"ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh|ksh93|rksh93|rksh|lksh|osh|ysh|xonsh"
+OTHER_SH = re.compile(_AT + r"(?:(?:" + _SH_STDIN + r")(?:\.exe)?(?=[ \t<\n;|&)]|$)|(?:elvish|nu)(?:\.exe)?(?=[ \t]))", re.IGNORECASE)
+FISH_LONG_C = re.compile(_AT + r"fish(?:\.exe)?[ \t]+--command(?:=|[ \t]+)", re.IGNORECASE)
+# Launcher distro WSL: `ubuntu run '…'`, `ubuntu2204.exe run …`, `debian -c …` chạy dòng lệnh sau bằng shell Linux.
+_DISTROS = (r"ubuntu[\d.]*|debian|kali(?:-linux)?|alpine|fedoraremix|archlinux|oraclelinux\w*|opensuse[\w.-]*|sles[\w.-]*")
+DISTRO_RUN = re.compile(r"(?:^|(?<=[;|&\n({]))([ \t]*)(?:(?<![&|>])&[ \t]*)?" + _PATH + r"(?:" + _DISTROS
+                        + r")(?:\.exe)?[ \t]+(?:run|-c)(?=[ \t])", re.IGNORECASE)
 
 
-def other_sh_ext(cmd, rx=None):
-    out = (rx or OTHER_SH_EXT).sub(r"\1bash", cmd)
-    return out if out != cmd else None
+def other_sh(cmd):
+    return OTHER_SH.sub(r"\1bash", FISH_LONG_C.sub(r"\1bash -c ", cmd))
 
 
-# Ống vào shell theo đường hay qua lệnh tiền tố (2.8): `| /bin/bash`, `| /usr/bin/env bash`, `| sudo -u x bash`, `| nice -n 5 ksh`
-# vẫn cho shell đọc thân từ stdin, mà PIPE_SHELL (và HS_PIPE_SHELL của heredoc) chỉ nhận tên trần sau ống, qua phép gán và env.
-# pipe_sh_path viết lại cả đoạn sau `|` (không `||`, không `>|` của noclobber) thành `bash` trần, và `|&` (stdout lẫn stderr vào ống: shell vẫn đọc thân
-# từ stdin, mọi bản trả [] kể cả `|& bash`) thành `|`: phép gán, tiền tố mở rộng (_PREFIX_EXT trừ xargs, tên
-# tiền tố được theo đường như `/usr/bin/env`), đường của shell, tên shell (bốn tên của PIPE_SHELL và các shell khác) rồi khoảng trắng,
-# `<` hay cuối lệnh. Đọc cạnh bản gốc: chỉ cộng nhãn, và nhãn thêm đúng là nhãn main báo cho dạng `| bash` tương ứng.
-# Giá trị phép gán, cờ và đường không chứa `|`: mỗi lần thử bắt đầu ở một `|` và dừng ở `|` kế tiếp, nên tuyến tính.
-# Không có unbuffer: không có -p thì lệnh đọc pty chứ không đọc ống (2.8).
-assert any(x.startswith(r"(?:unbuffer)") for x in _PREFIX_ITEMS)
-# Không có xargs: xargs đọc stdin làm đối số (`… | xargs bash` chạy `bash rm -rf src`, tức file tên rm), shell không đọc thân.
-# sudo và command chỉ nhận cờ có chạy lệnh (reviewer): `command -v`/`-V` chỉ in đường, sudo `-l` (liệt kê), `-e` (sudoedit), `-V`,
-# `-v`, `-K`, `-h`, `-U` và dạng dài tương ứng không chạy lệnh sau nó. Cờ sudo có giá trị nhận cả giá trị dính liền (`-upostgres`),
-# cờ dài khác nhận `=giá trị`; `--` (hết cờ) nhận ở cả hai. Phân biệt hoa thường (`-E` chạy, `-e` không).
-assert _PREFIX_ITEMS[0].startswith(r"(?:sudo)") and _PREFIX_ITEMS[4].startswith(r"(?:command|nohup|time|busybox)")
-assert _PREFIX_ITEMS[-1].startswith(r"(?:xargs)")
-_SUDO_VALOPT = r"-[AbBEHiknNPSs]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from|command-timeout|login-class|chroot)"
+def distro_run(cmd):
+    return DISTRO_RUN.sub(r"\1bash -c", cmd)
+
+
+# Tên lệnh viết có nháy hay `\` (`'rm' -rf src`, `r'm'`, `$'rm'`, `$"rm"`, `r\m`): shell bỏ chúng rồi chạy đúng lệnh đó. Từ lệnh
+# chỉ gồm chữ, số, `._/~-` và các đoạn nháy của chúng; không đọc escape trong `$'…'` (`$'\x72m'`).
+QUOTED_CMD = re.compile(_HEAD + r")((?:[\w.~/-]|\$?'[\w.~/-]*'|\$?\"[\w.~/-]*\"|\\[\w.~/-])+)(?=[ \t;|&)\n]|$)", re.IGNORECASE)
+# Delimiter heredoc theo cả từ của bash (`<<E'OF'`), cùng cách đọc chỉ đoạn đầu (`<<'EOF'x` thành EOF).
+HEREDOC_DELIM = re.compile(r"<<-?[ \t]*((?:\\?[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)")
+HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?([\w.~/-]+))")
+# `'time'` có nháy không là từ khoá: không bỏ nháy nó khi theo sau là coproc, kể cả qua time lồng nhau như _KW.
+_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?(?:time[ \t]+(?:-p[ \t]+)?){0,3}coproc[ \t]")
+NO_ESC = str.maketrans("", "", "'\"\\$")
+
+
+def quoted_cmd(cmd):
+    # Dòng `'EOF'` trong thân heredoc không đóng heredoc (bash so đúng chữ); bỏ nháy nó thì heredoc đóng sớm và phần thân còn lại
+    # thành lệnh: không bỏ nháy từ trùng một delimiter heredoc của lệnh.
+    delims = ({d.translate(NO_ESC) for d in HEREDOC_DELIM.findall(cmd)}
+              | {"".join(g) for g in HEREDOC_DELIM_HEAD.findall(cmd)}) if "<<" in cmd else ()
+
+    def unquote(m):
+        word = m.group(2).translate(NO_ESC)
+        keep = word in delims or word == "coproc" or word == "time" and _TIME_COPROC_NEXT.match(cmd, m.end())
+        return m.group(0) if keep else m.group(1) + word
+    return QUOTED_CMD.sub(unquote, cmd)
+
+
+# Ống vào shell theo đường hay qua tiền tố (`| /bin/bash`, `| sudo -u x bash`, `| nice -n 5 ksh`, `|& bash`): viết lại đoạn sau `|`
+# (không `||`, `>|`) thành `| bash`. Tiền tố như _PREFIX, trừ xargs (đọc stdin làm đối số), unbuffer (lệnh đọc pty) và các cờ của
+# sudo, command chỉ in hay liệt kê mà không chạy lệnh (`command -v`, `sudo -l`).
 _PREFIX_PIPE = r"(?:(?:[\w.~/-]*/)?(?:" + "|".join((
-    _pfx("sudo", _SUDO_VALOPT, True, opt=r"(?-i:-[AbBEHiknNPSs]+|-[AbBEHiknNPSs]*[ugCDprtTRc][^\s;|&({]+"
-                                         r"|--(?:(?!(?:list|edit|version|validate|remove-timestamp|help|host|other-user)\b)"
-                                         r"[\w-]+(?:=[^\s;|&({]*)?)?)"),
-    *_PREFIX_ITEMS[1:4], _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False),
-    *[x for x in _PREFIX_ITEMS[5:-1] if not x.startswith(r"(?:unbuffer)")])) + r")){0,4}"
+    _pfx("sudo", r"-[AbBEHiknNPSs]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from|command-timeout|login-class|chroot)",
+         True, opt=r"(?-i:-[AbBEHiknNPSs]+|-[AbBEHiknNPSs]*[ugCDprtTRc][^\s;|&({]+"
+                   r"|--(?:(?!(?:list|edit|version|validate|remove-timestamp|help|host|other-user)\b)[\w-]+(?:=[^\s;|&({]*)?)?)"),
+    *_PFX_ENV, _pfx("command", "", False, opt=r"(?-i:-p+|--)"), _pfx("nohup|time|busybox", "", False), *_PFX_MORE)) + r")){0,4}"
 PIPE_SH_PATH = re.compile(r"(?<![|>])\|&?([ \t]*)(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX_PIPE + r"(?:[\w.~/-]*/)?"
-                          r"(?:bash|sh|zsh|dash|" + _OTHER_SH_NAMES[3:-1] + "|" + _MORE_STDIN_NAMES[3:-1] + r")(?:\.exe)?"
-                          r"(?=[ \t<]|$|[\n;|&)])", re.IGNORECASE)
+                          r"(?:bash|sh|zsh|dash|" + _SH_STDIN + r")(?:\.exe)?(?=[ \t<\n;|&)]|$)", re.IGNORECASE)
 
 
-# Lệnh thay thế bằng backtick (`` echo `ksh -c 'rm -rf src'` ``, 2.8): bash chạy phần giữa như `$(…)`, nhưng các bước đọc shell
-# khác, tiền tố mở rộng, find -exec, tên có nháy và ống qua tiền tố chỉ nhận `$(`. Viết lại mỗi khối backtick đóng thành `$(…)`,
-# quét trái→phải như bash (reviewer): ngoài nháy kép bỏ qua `\x`, `$'…'` (có `\'`), chuỗi nháy đơn và comment (`#` đầu từ, tới
-# hết dòng); trong nháy kép chỉ `\x`. Khối backtick (ở cả hai nơi) kéo tới backtick không thoát kế tiếp, bất kể nháy trong nó;
-# backtick không đóng (bash báo lỗi cú pháp) thì dừng, không viết lại. Mỗi ký tự đầu một nhánh, không quay lui: tuyến tính.
-_BT_BLOCK = r"`(?:[^`\\]|\\[\s\S])*(?P<close>`?)"  # close: backtick đóng (rỗng nếu không đóng)
-# Dòng mở heredoc có nháy (`<<'EOF'`, `<<-"EOF"`, `<<\EOF`; không phải here-string `<<<`): thân là chữ, kể cả backtick (reviewer
-# vòng hai: commit message `git commit -m "$(cat <<'EOF' … `x` … EOF )"`), trừ khi heredoc vào shell (`bash <<'EOF'`, `sudo sh
-# <<'EOF'`: shell con chạy backtick trong thân, reviewer vòng ba). Phần còn lại của dòng mở vẫn quét; các thân của mọi heredoc có
-# nháy mở trên dòng đó bỏ qua lần lượt tới dòng đóng của từng cái (hay hết lệnh).
+def pipe_sh_path(cmd):
+    return PIPE_SH_PATH.sub(r"|\1bash", cmd)
+
+
+# Khối backtick đóng viết lại thành `$(…)`, vì các regex vị trí lệnh ở trên chỉ nhận `(`. Quét trái→phải như bash: ngoài nháy kép
+# bỏ qua `\x`, `$'…'`, chuỗi nháy đơn và comment; trong nháy kép chỉ `\x`. Backtick không đóng thì dừng.
+_BT_BLOCK = r"`(?:[^`\\]|\\[\s\S])*(?P<close>`?)"
+# Dòng mở heredoc có nháy: thân là chữ, kể cả backtick (`git commit -m "$(cat <<'EOF' … `x` …)"`), trừ khi heredoc vào shell. Các
+# thân của mọi heredoc có nháy mở trên một dòng bỏ qua lần lượt tới dòng đóng của từng cái (hay hết lệnh).
 _BT_HD = r"(?P<hd>(?<!<)<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<q1>[^'\n]+)'|\"(?P<q2>[^\"\n]+)\"|\\(?P<q3>\w+)))"
 _BT_OUT = re.compile(_BT_HD + r"|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^ \t\n;&|()<>])#[^\n]*|\"|" + _BT_BLOCK)
 _BT_IN = re.compile(_BT_HD + r"|\\[\s\S]|\"|" + _BT_BLOCK)  # trong nháy kép: `'`, `#` là chữ
@@ -738,120 +632,66 @@ def backtick_sub(cmd):
     return "".join(parts) + cmd[pos:] if parts else None
 
 
-def pipe_sh_path(cmd, rx=None):
-    out = (rx or PIPE_SH_PATH).sub(r"|\1bash", cmd)
-    return out if out != cmd else None
-
-
-# Tên lệnh viết bằng nháy ANSI-C `$'…'`, nháy dịch `$"…"` hay `\` giữa từ ở vị trí lệnh (`$'rm' -rf src`, `r\m -rf src`, `$'ksh' -c
-# …`, 2.8): bash bỏ nháy và `\` rồi chạy đúng lệnh đó. Như QUOTED_CMD_EXT (vị trí lệnh, tiền tố có giá trị), từ lệnh nhận thêm
-# `$'…'`, `$"…"` và `\` trước một ký tự tên; mỗi ký tự đầu một nhánh nên tuyến tính. Không đọc escape trong `$'…'` (`$'\x72m'`).
-_QUOTED_TOKEN = r"((?:[\w.~/-]|'[\w.~/-]*'|\"[\w.~/-]*\")+)"
-assert _QUOTED_TOKEN in QUOTED_CMD_EXT.pattern
-ANSI_CMD = re.compile(QUOTED_CMD_EXT.pattern.replace(
-    _QUOTED_TOKEN, r"((?:[\w.~/-]|\$?'[\w.~/-]*'|\$?\"[\w.~/-]*\"|\\[\w.~/-])+)"), re.IGNORECASE)
-_ANSI_MARK = re.compile(r"\$['\"]|\\[\w.~/-]")
-
-
-def ansi_cmd(cmd, rx=None):
-    """Bản bỏ `$'…'`, `$"…"`, backslash ở tên lệnh tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn."""
-    if not _ANSI_MARK.search(cmd):
-        return None
-    delims = ({d.replace("'", "").replace('"', "").replace("\\", "") for d in HEREDOC_DELIM.findall(cmd)}
-              | {"".join(g) for g in HEREDOC_DELIM_HEAD.findall(cmd)}) if "<<" in cmd else ()
-
-    def unquote(m):
-        if not _ANSI_MARK.search(m.group(2)):
-            return m.group(0)
-        word = re.sub(r"\$(?=['\"])", "", m.group(2)).replace("'", "").replace('"', "").replace("\\", "")
-        return m.group(0) if word in delims else m.group(1) + word
-    out = (rx or ANSI_CMD).sub(unquote, cmd)
-    return out if out != cmd else None
-
-
-# Lệnh sau `-exec`, `-execdir`, `-ok`, `-okdir` của find (2.8): find chạy từ kế tiếp như một lệnh (`find . -exec ksh -c 'rm -rf src'
-# \;`, `find . -exec 'rm' -rf src \;`). find_exec tìm find ở vị trí lệnh (như OTHER_SH_EXT: tiền tố có giá trị, theo đường), rồi
-# trong đoạn của nó (tới xuống dòng hay `;|&` không thoát; `\;`, `';'`, `";"` là đối số của find) thay mỗi ` -exec ` bằng ` ; ` để từ sau
-# đứng ở vị trí lệnh. Đoạn dừng ở `;` trong nháy (`-exec ksh -c 'ls; x' \; -exec …` chỉ đọc -exec đầu): chỉ cộng nhãn.
-# Đoạn tìm bằng FIND_SEG_STOP từng mốc một (không bằng `(?:…)*` trong FIND_CMD: re của Python lưu một trạng thái quay lui mỗi
-# vòng lặp, đoạn 80 KB chậm hơn tuyến tính, test linear đỏ).
-FIND_CMD = re.compile(OTHER_SH_EXT.pattern.replace(_OTHER_SH_NAMES + r"(?:\.exe)?(?=[ \t])", r"find(?=[ \t])"), re.IGNORECASE)
-assert FIND_CMD.pattern != OTHER_SH_EXT.pattern
+# find chạy từ sau `-exec`, `-execdir`, `-ok`, `-okdir` như một lệnh: trong đoạn của find (tới xuống dòng hay `;|&` không thoát;
+# `\;`, `';'`, `";"` là đối số của find) thay mỗi ` -exec ` bằng ` ; ` để từ sau đứng ở vị trí lệnh, và dấu kết thúc (cả `+` ngay
+# sau `{}`) bằng ` ;` để nó và vị từ sau nó không thành đối số của lệnh.
+FIND_CMD = re.compile(_AT + r"find(?=[ \t])", re.IGNORECASE)
 FIND_SEG_STOP = re.compile(r"\\[\s\S]|';'|\";\"|[\n;|&]")
 FIND_EXEC_OP = re.compile(r"[ \t]-(?:exec|execdir|ok|okdir)[ \t]+")
-# Dấu kết thúc của -exec (`\;`, `';'`, `";"`, `+` ngay sau `{}`) là đối số của find, không phải của lệnh: thay bằng ` ;` để
-# `rm -rf /tmp/x \;` không thành xoá đường tương đối `;`, và vị từ của find sau nó (`\; -print`, `{} + -o … -prune`) không thành
-# đối số của lệnh (reviewer).
 FIND_EXEC_END = re.compile(r"[ \t](?:\\;|';'|\";\"|(?<=\{\}[ \t])\+)(?=[ \t]|$)")
 
 
-def find_exec(cmd, rx=None):
-    if "-exec" not in cmd and "-ok" not in cmd:
-        return None
-    # search từ cuối đoạn (không finditer): một match bắt đầu trong đoạn trước có thể vượt qua mốc dừng (`{ sudo -u '…' find`
-    # với nháy chứa `;`), finditer bỏ nó rồi tìm tiếp từ cuối nó và lỡ find sau mốc (reviewer). Lookbehind vẫn nhìn trước pos.
+def find_exec(cmd):
     parts, pos = [], 0
-    while True:
-        m = (rx or FIND_CMD).search(cmd, pos)
+    while "-exec" in cmd or "-ok" in cmd:  # search từ cuối đoạn, không finditer: một match có thể vượt qua mốc dừng của đoạn trước
+        m = FIND_CMD.search(cmd, pos)
         if m is None:
             break
-        end = len(cmd)
-        for s in FIND_SEG_STOP.finditer(cmd, m.end()):
-            if s.group() in "\n;|&":
-                end = s.start()
-                break
+        end = next((s.start() for s in FIND_SEG_STOP.finditer(cmd, m.end()) if s.group() in "\n;|&"), len(cmd))
         parts += [cmd[pos:m.end()], FIND_EXEC_END.sub(" ;", FIND_EXEC_OP.sub(" ; ", cmd[m.end():end]))]
         pos = end
-    out = "".join(parts) + cmd[pos:]
-    return out if out != cmd else None
+    return "".join(parts) + cmd[pos:]
 
 
-def quoted_cmd_ext(cmd, rx=None):
-    return quoted_cmd(cmd, rx or QUOTED_CMD_EXT)
+# `su … -c CMD` (cả runuser, `sg GROUP -c`, `script -qc '…' FILE`) chạy CMD bằng shell: viết lại thành `bash -c`. Giữa tên và -c tối
+# đa 8 từ. `--session-command` là -c không tạo phiên mới, chỉ của su, runuser, và thua -c/--command đứng sau nó (cờ sau thắng).
+_SU_NAMES = r"(?:su|runuser|sg|script)"
+SU_C = re.compile(_AT + r"(?P<name>\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
+                  r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+){0,8}[ \t]+"
+                  r"(?:-[lmpfPqae]*c|(?P<lflag>(?-i:--session-command)|--command)(?:=|(?=[ \t])))", re.IGNORECASE)
+# Một từ của lệnh sau khoảng trắng; dừng ở `;|&` hay xuống dòng ngoài nháy.
+_SU_TOK = re.compile(r"[ \t]*((?:[^\s;|&'\"]|'[^'\n]*'|\"[^\"\n]*\")+)")
+_SU_LATER_C = re.compile(r"-[lmpfPqae]*c|--(?:session-)?command(?:=|$)", re.IGNORECASE)
 
 
-# Vị trí lệnh giả trong chuỗi nháy (`echo "(sudo -u 'x" ; sudo -u root ksh -c …`): giá trị nháy của tiền tố mở rộng kéo tới nháy cùng
-# loại kế tiếp, qua `;` thật, nên sub/search lỡ lệnh sau nó (reviewer PR #144). Bản _NOSEP của các regex có tiền tố mở rộng không
-# cho chuỗi nháy của giá trị chứa `;|&(`; suspicious_labels đọc thêm chúng khi lệnh có chuỗi nháy đóng chứa `;|&(` (_QUOTED_SEP),
-# cạnh bản thường: chỉ cộng nhãn (`sudo -u 'a;b' ksh -c …` vẫn qua bản thường).
-# Ba bản: cấm `;|&(` (đầu lệnh giả sau `$(`, `<(`), cấm `;|&` (lệnh thật có giá trị nháy chứa `(`, như `sudo -p "(pw)"`), và cấm
-# `;|&` cùng `$(`, `<(`, `>(` nhưng cho `(` đứng riêng (cả hai cùng lúc: `echo "(sudo -u 'x" $(sudo -p "(pw)" ksh -c …)`).
-# Cả ống vào shell qua tiền tố (PIPE_SH_PATH): `echo "| sudo -u 'x" ; printf … | sudo -u root bash ; echo ' bash y'`.
-def _nosep(rx, val):
-    pattern = rx.pattern.replace(_PFX_VAL, val)
-    assert pattern != rx.pattern
-    return re.compile(pattern, rx.flags)
+def _su_session_ok(cmd, m):
+    """`--session-command` mà m khớp có hiệu lực: tên là su hay runuser, không có -c/--command nào sau thân của nó."""
+    if m.group("name").strip("'\"\\").lower() not in ("su", "runuser"):
+        return False
+    t, first = _SU_TOK.match(cmd, m.end()), True
+    while t:
+        if not first and _SU_LATER_C.match(t.group(1)):
+            return False
+        t, first = _SU_TOK.match(cmd, t.end()), False
+    return True
 
 
-_NOSEP_RX = tuple(tuple(_nosep(rx, val) for rx in (OTHER_SH_EXT, QUOTED_CMD_EXT, ANSI_CMD, FIND_CMD, PIPE_SH_PATH))
-                  for val in (_PFX_VAL_NOSEP, _PFX_VAL_NOSEP3, _PFX_VAL_NOSUB))
-_QUOTED_SEP = re.compile(r"'[^'\n;|&(]*[;|&(][^'\n]*'|\"[^\"\n;|&(]*[;|&(][^\"\n]*\"")
+def su_c(cmd):
+    def rep(m):
+        if m.group("lflag") == "--session-command" and not _su_session_ok(cmd, m):
+            return m.group(0)
+        return m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " ")
+    return SU_C.sub(rep, cmd)
 
 
-# `'time'` có nháy không là từ khoá: quoted_cmd không bỏ nháy nó khi theo sau là coproc, kể cả qua time lồng nhau như _KW_EXT
-# (`'time' time coproc`; bản mở rộng sẽ đọc `time time coproc`; reviewer).
-_TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?(?:time[ \t]+(?:-p[ \t]+)?){0,3}coproc[ \t]")
+# `watch [cờ] 'CMD'` chạy bằng `sh -c` khi đối số kế là chuỗi nháy, trừ `-x`/`--exec`; `sg [-] GROUP 'CMD'` cũng vậy. Tối đa 8 cờ.
+WATCH_C = re.compile(_AT + r"(?:watch"
+                     r"(?:[ \t]+(?-i:-[a-wyzA-WYZ]+(?:[\d.]+|=[^\s;|&({'\"]*)?|--(?!exec\b)[\w-]+(?:=[^\s;|&({'\"]*)?|[\d.]+)){0,8}"
+                     r"(?:[ \t]+--)?|(?-i:sg)(?:[ \t]+-)?[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*)[ \t]+(?=['\"])", re.IGNORECASE)
 
 
-def quoted_cmd(cmd, rx=None):
-    """Bản bỏ nháy ở tên lệnh có nháy tại vị trí lệnh; None nếu không có. Đọc cạnh bản gốc, chỉ cộng nhãn.
-    rx: QUOTED_CMD (mặc định) hay QUOTED_CMD_EXT (tiền tố có giá trị)."""
-    rx = rx or QUOTED_CMD
-    if "'" not in cmd and '"' not in cmd:
-        return None
-    # Dòng `'EOF'` trong thân heredoc không đóng heredoc (bash so đúng chữ); bỏ nháy nó thì heredoc đóng sớm và phần thân còn lại
-    # thành lệnh (reviewer PR #133): không bỏ nháy từ trùng một delimiter heredoc của lệnh.
-    delims = ({d.replace("'", "").replace('"', "").replace("\\", "") for d in HEREDOC_DELIM.findall(cmd)}
-              | {"".join(g) for g in HEREDOC_DELIM_HEAD.findall(cmd)}) if "<<" in cmd else ()
-
-    def unquote(m):
-        word = m.group(2).replace("'", "").replace('"', "")
-        # `'coproc'`, `'time'` (trước coproc) có nháy không phải từ khoá: bỏ nháy thì bản mở rộng đọc nó là từ khoá (_KW_EXT). Bản
-        # của main giữ như cũ.
-        keep = rx is not QUOTED_CMD and (word == "coproc" or word == "time" and _TIME_COPROC_NEXT.match(cmd, m.end()))
-        return m.group(0) if word == m.group(2) or word in delims or keep else m.group(1) + word
-    out = rx.sub(unquote, cmd)
-    return out if out != cmd else None
+def watch_c(cmd):
+    return WATCH_C.sub(r"\1bash -c ", cmd)
 
 
 # Phép gán PowerShell ở vị trí lệnh (`$r = …`, `$x += …`, `${r} = …`, `$env:X = …`): vế phải là một lệnh, nhưng `=` không mở vị
@@ -866,100 +706,6 @@ def ps_eq_split(cmd):
         return None
     out = PS_ASSIGN_EQ.sub("\\1\n", cmd)
     return out if out != cmd else None
-
-
-# `su … -c CMD` (2.8): su chạy CMD bằng shell của người dùng đích (`su -c 'rm -rf src'`, `su - root -c …`, `sudo su -c …`,
-# `su -lc …`, `su --command=…`, `su -c'…'`); cùng họ: `runuser … -c`, `sg GROUP -c`, `script -qc '…' FILE` (reviewer PR #149).
-# Viết lại `su … -c` thành `bash -c` để các bước gỡ thân đọc. Chỉ ở vị trí lệnh
-# (như OTHER_SH: đầu lệnh hay sau `;|&\n({`, qua phép gán, tiền tố, từ khoá và đường). Từ giữa su và -c (người dùng, cờ như
-# `-`, `-l`, `-s /bin/sh`) không chứa ký tự mở vị trí lệnh, tối đa 8 từ: các lần thử không chồng nhau, tuyến tính.
-# Tên viết `'su'`, `"su"`, `\su` (bash bỏ nháy, `\` bỏ qua alias: vẫn chạy su); từ giữa có thể có đoạn nháy (`su "$u" -c`,
-# `su - 'root' -c`) không chứa ký tự mở vị trí lệnh (`;|&({`) nên các lần thử vẫn không chồng nhau; `--session-command` là -c
-# không tạo phiên mới, chỉ nhận ở cờ cuối: cờ sau thắng (`su --session-command=true -c 'rm -rf src'` chạy thân của -c; reviewer)
-# (2.8). Mỗi ký tự đầu của một từ chỉ vào một nhánh: tuyến tính.
-_SU_NAMES = r"(?:su|runuser|sg|script)"
-_SU_WORD = r"(?:[^\s;|&({'\"]|'[^'\n;|&({]*'|\"[^\"\n;|&({]*\")+"
-SU_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0]
-                  + r"(?P<name>\\?" + _SU_NAMES + r"|'" + _SU_NAMES + r"'|\"" + _SU_NAMES + r"\")"
-                  + r"(?:[ \t]+(?!-[lmpfPqae]*c|--command)" + _SU_WORD + r"){0,8}[ \t]+"
-                  r"(?:-[lmpfPqae]*c|(?P<lflag>(?-i:--session-command)|--command)(?:=|(?=[ \t])))", re.IGNORECASE)
-# Một từ của lệnh (chữ hay đoạn nháy đóng trên cùng dòng) sau khoảng trắng; dừng ở `;|&` hay xuống dòng ngoài nháy.
-_SU_TOK = re.compile(r"[ \t]*((?:[^\s;|&'\"]|'[^'\n]*'|\"[^\"\n]*\")+)")
-# Không phân biệt hoa thường như SU_C: mọi cờ mà SU_C nhận đều dừng phần quét, nên một lần quét không vượt qua lần khớp sau (reviewer:
-# `(su --SESSION-COMMAND x` lặp lại bậc hai).
-_SU_LATER_C = re.compile(r"-[lmpfPqae]*c|--(?:session-)?command(?:=|$)", re.IGNORECASE)
-
-
-def _su_session_ok(cmd, m):
-    """`--session-command` (phân biệt hoa thường như getopt) chỉ có ở su, runuser (sg, script báo cờ lạ, không chạy gì) và thua
-    -c/--command đứng sau nó (cờ sau
-    thắng; thân có `;|&({` thì không thành từ giữa nên regex lùi về cờ này, reviewer). Quét các từ còn lại của lệnh, bỏ từ đầu
-    (thân): mỗi lần khớp chỉ quét tới hết lệnh của nó, các lần khớp không chồng nhau nên tuyến tính."""
-    if m.group("name").strip("'\"\\").lower() not in ("su", "runuser"):
-        return False
-    pos, first = m.end(), True
-    while True:
-        t = _SU_TOK.match(cmd, pos)
-        if not t:
-            return True
-        pos = t.end()
-        if not first and _SU_LATER_C.match(t.group(1)):
-            return False
-        first = False
-
-
-def su_c(cmd, rx=None):
-    def rep(m):
-        if m.group("lflag") == "--session-command" and not _su_session_ok(cmd, m):
-            return m.group(0)
-        return m.group(1) + "bash -c" + ("" if cmd[m.end():m.end() + 1] in " \t" else " ")
-    out = (rx or SU_C).sub(rep, cmd)
-    return out if out != cmd else None
-
-
-# `watch [cờ] 'CMD'` (2.8): procps watch ghép đối số rồi chạy bằng `sh -c` (`watch 'rm -rf src'`, `watch -n 1 "rm -rf src"`); viết
-# lại `watch [cờ] ` thành `bash -c ` khi đối số kế là chuỗi nháy. Không với `-x`/`--exec` (exec thẳng, không qua shell). Cờ: nhóm
-# cờ ngắn không có x, cờ dài (kèm `=giá trị`), số (giá trị của `-n`); tối đa 8, không chứa nháy hay ký tự mở vị trí lệnh, rồi có thể
-# `--` (kết thúc cờ, chuỗi sau vẫn chạy bằng sh): tuyến tính.
-WATCH_C = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"watch"
-                     r"(?:[ \t]+(?-i:-[a-wyzA-WYZ]+(?:[\d.]+|=[^\s;|&({'\"]*)?|--(?!exec\b)[\w-]+(?:=[^\s;|&({'\"]*)?|[\d.]+)){0,8}"
-                     r"(?:[ \t]+--)?[ \t]+(?=['\"])",
-                     re.IGNORECASE)
-
-
-# `sg [-] GROUP 'CMD'` không -c (2.8): sg chạy đúng một đối số sau nhóm bằng /bin/sh -c (kiểm bằng sg thật); viết lại thành `bash -c`
-# khi đối số đó là chuỗi nháy. Nhóm là một từ không nháy, không mở bằng `-` (`sg g -c …` đã qua su_c). Phân biệt hoa thường. Đọc cùng
-# chỗ với watch_c. Tên nhóm không chứa ký tự mở vị trí lệnh: tuyến tính.
-SG_CMD = re.compile(OTHER_SH.pattern.split(r"(?:ksh|mksh")[0] + r"(?-i:sg)(?:[ \t]+-)?[ \t]+[^\s;|&({'\"<>-][^\s;|&({'\"<>]*"
-                    r"[ \t]+(?=['\"])", re.IGNORECASE)
-
-
-def watch_c(cmd, wrx=None, srx=None):
-    out = (srx or SG_CMD).sub(r"\1bash -c ", (wrx or WATCH_C).sub(r"\1bash -c ", cmd))
-    return out if out != cmd else None
-
-
-# su/runuser/sg/script -c, watch, `sg GROUP 'CMD'` sau tiền tố có giá trị (`sudo -u root su -c …`, `doas -u`, `nice -n 5`,
-# `timeout 5`, `runuser -u x --`) hay từ khoá coproc (2.8): SU_C, WATCH_C, SG_CMD dùng tiền tố của main; bản _EXT thay bằng tiền tố
-# mở rộng và từ khoá như OTHER_SH_EXT. su_watch_ext đọc cạnh bản của main (chỉ cộng nhãn).
-assert all(rx.pattern.count(_PREFIX_MAIN) == 1 and rx.pattern.count(_KW_MAIN) == 1 for rx in (SU_C, WATCH_C, SG_CMD))
-SU_C_EXT, WATCH_C_EXT, SG_CMD_EXT = (re.compile(rx.pattern.replace(_PREFIX_MAIN, _PREFIX_EXT).replace(_KW_MAIN, _KW_EXT),
-                                                re.IGNORECASE) for rx in (SU_C, WATCH_C, SG_CMD))
-
-
-def su_watch_ext(cmd):
-    a = su_c(cmd, SU_C_EXT) or cmd
-    out = watch_c(a, WATCH_C_EXT, SG_CMD_EXT) or a
-    return out if out != cmd else None
-
-
-# Từ có nháy giữa su và -c chứa `;|&({` (2.8): `su "$(id -un)" -c …`, `su - "${U:-root}" -c …`. _SU_WORD loại các ký tự đó cả trong
-# nháy để các lần thử không chồng nhau; bản _Q nhận mọi đoạn nháy đóng trên cùng dòng và chỉ đọc khi lệnh có đoạn nháy như thế
-# (_SU_QSEP), một lần ở tầng đầu, cạnh bản của main. Mỗi lần thử vẫn tối đa 8 từ, mỗi từ dừng ở khoảng trắng hay `;|&({` ngoài nháy.
-_SU_WORD_Q = r"(?:[^\s;|&({'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
-assert SU_C.pattern.count(_SU_WORD) == 1
-SU_C_Q = re.compile(SU_C.pattern.replace(_SU_WORD, _SU_WORD_Q), re.IGNORECASE)
-_SU_QSEP = re.compile(r"'[^'\n;|&({]*[;|&({][^'\n]*'|\"[^\"\n;|&({]*[;|&({][^\"\n]*\"")
 
 
 # Ống vào shell qua nhóm lệnh hay hàng đợi (2.8): `| (bash)`, `| { sh -s; }`, `| (sudo bash)` vẫn là lệnh đọc stdin; `| at now`,
@@ -982,9 +728,8 @@ def pipe_group(cmd):
 # thành `CMD | bash` (main đọc ống vào shell); `source /dev/stdin` (cả `/dev/fd/0`, `/proc/self/fd/0`) đọc lệnh từ stdin, nên viết
 # thành `bash` (`bash <<< '…'`, `| bash` main đã đọc). Chỉ ở vị trí lệnh (như OTHER_SH). CMD: chữ không có `()`, nháy hay xuống
 # dòng, hay chuỗi nháy đóng trên cùng dòng; mỗi ký tự đầu một nhánh nên tuyến tính.
-_SRC_HEAD = OTHER_SH.pattern.split(r"(?:ksh|mksh")[0]
-SOURCE_PROC = re.compile(_SRC_HEAD + r"(?:\.|source)[ \t]+<\(((?:[^()'\"\n]|'[^'\n]*'|\"[^\"\n]*\")*)\)", re.IGNORECASE)
-SOURCE_STDIN = re.compile(_SRC_HEAD + r"(?:\.|source)[ \t]+/(?:dev/stdin|dev/fd/0|proc/self/fd/0)(?![\w/.-])", re.IGNORECASE)
+SOURCE_PROC = re.compile(_AT + r"(?:\.|source)[ \t]+<\(((?:[^()'\"\n]|'[^'\n]*'|\"[^\"\n]*\")*)\)", re.IGNORECASE)
+SOURCE_STDIN = re.compile(_AT + r"(?:\.|source)[ \t]+/(?:dev/stdin|dev/fd/0|proc/self/fd/0)(?![\w/.-])", re.IGNORECASE)
 
 
 def source_sub(cmd):
@@ -1036,13 +781,6 @@ def case_arm(cmd):
         parts += [cmd[last:c], ";"]
         last = c
     return "".join(parts) + cmd[last:]
-
-
-def distro_run(cmd):
-    """Bản viết lại launcher distro (và shell khác) thành bash, đọc cạnh bản other_sh của main chứ không thay nó: lệnh có cả
-    hai thì bản của main vẫn được đọc (reviewer PR #131). `&` gọi lệnh không phải `&` thứ hai của `&&` (`(?<![&|>])`)."""
-    out = DISTRO_RUN.sub(r"\1bash -c", cmd)
-    return OTHER_SH.sub(r"\1bash", out) if out != cmd else None
 
 
 # Đoạn PowerShell chạy bởi wsl (`wsl rm -rf …`, `wsl.exe -- …`): văn bản bash, benign_delete đọc cả theo TOKEN.
@@ -1116,139 +854,55 @@ def ps_cmd_pos(cmd, i, eq=False):
 
 
 # Toán tử gọi `&` (hay `.`) ở vị trí lệnh rồi đường tới shell trong nháy (`& 'C:\Program Files\Git\bin\bash.exe' -c …`):
-# PowerShell chạy shell đó. Đường có khoảng trắng phải nằm trong nháy, nên tên shell không đứng trần như SHELL_C cần.
-# Đường trong nháy dài tối đa 512 ký tự (MAX_PATH của Windows là 260): nháy không đóng không quét tới cuối dòng từ mỗi `&`
-# (`; & 'x; & 'x; …` bậc hai). Đường không chứa nháy loại kia, nháy kép không có `` `" ``: bản viết lại bỏ một số chẵn nháy
-# mỗi loại, chẵn lẻ nháy của phần còn lại không đổi. Không thì `&` trong chuỗi (`Write-Host "a; & '"; … C:\bash'x'; …`) nuốt
-# nháy loại kia và phần sau của lệnh thành câu lệnh (reviewer PR #114). Đường Windows không chứa `"`.
-PS_LAUNCH = re.compile(r"(?:^|(?<=[\n;|({=]))([ \t]*)[&.][ \t]+"
-                       r"('(?:[^'\"\n]|''){0,512}'|\"(?:[^\"'`\n]|`[^\"'\n]){0,512}\")", re.IGNORECASE)
-# Sau `&` cũng là vị trí lệnh: `&&` của PowerShell 7, `&` chạy nền (reviewer PR #114, tuỳ chọn). Bản này đọc thêm cạnh bản
-# trên, không thay: `&` trong thân -c (văn bản bash) đứng trước `. "$(rm -rf src)/bash"` thì bản này viết lại cả đường đó,
-# lệnh thay thế mất khỏi lần đọc bản trên vẫn bắt được (reviewer PR #115).
-PS_LAUNCH_AMP = re.compile(r"(?:^|(?<=[\n;|({=&]))" + PS_LAUNCH.pattern[len(r"(?:^|(?<=[\n;|({=]))"):], re.IGNORECASE)
-# `&'<đường>'` không khoảng trắng sau `&` cũng là toán tử gọi (`.` liền thì không nhận). Hai bản này đọc thêm cạnh hai bản
-# trên, không thay. Ở bản sau `&`, `&` liền không được đứng ngay sau `&`: `x&&'…'` là `&&` rồi một chuỗi, không gọi gì.
-_PS_LAUNCH_PATH = PS_LAUNCH.pattern[PS_LAUNCH.pattern.index("('"):]
-PS_LAUNCH_NS = re.compile(r"(?:^|(?<=[\n;|({=]))([ \t]*)(?:[&.][ \t]+|&(?=['\"]))" + _PS_LAUNCH_PATH, re.IGNORECASE)
-PS_LAUNCH_AMP_NS = re.compile(r"(?:^|(?<=[\n;|({=&]))([ \t]*)(?:[&.][ \t]+|(?<!&)&(?=['\"]))" + _PS_LAUNCH_PATH,
-                              re.IGNORECASE)
-PS_LAUNCH_SH = re.compile(r"(?:^|[\\/])(bash|sh|zsh|dash)(?:\.exe)?\Z", re.IGNORECASE)
-# Shell khác (OTHER_SH) và launcher distro (DISTRO_RUN) theo đường trong nháy (`& 'C:\tools\ksh.exe' -c …`,
-# `& 'C:\…\ubuntu.exe' run …`, 2.8): ps_launcher viết lại thành tên trần, rồi other_sh, distro_run đọc như tên gõ trần.
-PS_LAUNCH_OTHER = re.compile(r"(?:^|[\\/])(ksh|mksh|pdksh|oksh|loksh|yash|posh|ash|fish|tcsh|csh|ubuntu[\d.]*|debian"
-                             r"|kali(?:-linux)?|alpine|fedoraremix|archlinux|oraclelinux\w*|opensuse[\w.-]*|sles[\w.-]*)"
-                             r"(?:\.exe)?\Z", re.IGNORECASE)
+# PowerShell chạy shell đó. Đường dài tối đa 512 ký tự (nháy không đóng không quét tới cuối dòng từ mỗi `&`), không chứa nháy loại
+# kia hay `` `" ``: bản viết lại bỏ một số chẵn nháy mỗi loại, chẵn lẻ nháy của phần còn lại không đổi. `x&&'…'` là `&&` rồi một
+# chuỗi, không gọi gì.
+_PS_PATH = r"('(?:[^'\"\n]|''){0,512}'|\"(?:[^\"'`\n]|`[^\"'\n]){0,512}\")"
+PS_LAUNCH = re.compile(r"(?:^|(?<=[\n;|({=&]))([ \t]*)(?:[&.][ \t]+|(?<!&)&(?=['\"]))" + _PS_PATH, re.IGNORECASE)
+PS_LAUNCH_SH = re.compile(r"(?:^|[\\/])(bash|sh|zsh|dash|elvish|nu|" + _SH_STDIN + "|" + _DISTROS + r")(?:\.exe)?\Z", re.IGNORECASE)
 
 
-def ps_launcher(cmd, rx=PS_LAUNCH, plain=False, names=PS_LAUNCH_SH):
-    """Lệnh PowerShell với mỗi `& '<đường>/<shell>[.exe]'` ở vị trí lệnh viết lại thành `<shell>`; None nếu không có. Bỏ
-    cả toán tử: main đọc `& sh -c 'rm -rf /tmp/x'` khác `sh -c 'rm -rf /tmp/x'` (báo thừa với `&`).
-    suspicious_labels đọc thêm bản viết lại như một lệnh riêng rồi hợp nhãn: cộng thêm, nhãn của bản viết lại là nhãn main
-    báo cho lệnh gọi shell bằng tên trần (nên cũng không có lớp báo thừa nào mà main chưa có).
-    plain: chỉ viết lại đường không có `$(` hay backtick. Đường trong thân -c (văn bản bash) như `&. "$(rm -rf src)/bash"`
-    cũng khớp; viết lại nó thành tên shell trần làm mất lệnh thay thế (reviewer PR #115). suspicious_labels đọc bản plain
-    thêm cạnh bản thường."""
+def ps_launcher(cmd):
+    """Lệnh PowerShell với mỗi `& '<đường>/<shell>[.exe]'` ở vị trí lệnh viết lại thành `<shell>`. Đường có `$(` hay backtick (`&.
+    "$(rm -rf src)/bash"` trong thân -c là văn bản bash) giữ lại thành một câu lệnh đứng trước, để lệnh thay thế vẫn được đọc."""
     def sub(m):
         path = m.group(2)[1:-1]
-        name = names.search(path)
-        if not name or plain and ("$(" in path or "`" in path):
+        name = PS_LAUNCH_SH.search(path)
+        if not name:
             return m.group(0)
-        return m.group(1) + name.group(1)
-    if "&" not in cmd and "." not in cmd:
-        return None
-    out = rx.sub(sub, cmd)
-    return out if out != cmd else None
+        return m.group(1) + (m.group(2) + "; " if "$(" in path or "`" in path else "") + name.group(1)
+    return PS_LAUNCH.sub(sub, cmd)
 
 
-# Launcher qua biến: `$b = '<đường>/<shell>[.exe]'` ở vị trí lệnh, rồi `& $b` (hay `. $b`, `&$b`) ở vị trí lệnh. Tên biến của
-# PowerShell không phân biệt hoa thường; tối đa 64 tên (một regex hợp các tên đã escape).
-# Tên biến: tuỳ chọn phạm vi (`script:`, `global:`, `local:`, `private:` cùng biến với tên trần ở mức script; `env:` là biến môi
-# trường, không gộp), viết trần hay trong `${…}`. Phép gán ở vị trí lệnh, cả sau `&&` của PowerShell 7.
+# Launcher qua biến: `$b = '<đường>/<shell>[.exe]'` rồi `& $b` (hay `. $b`, `&$b`), cả hai ở vị trí lệnh. Tên biến trần hay trong
+# `${…}`, có thể có phạm vi (`script:`, `global:`, `local:`, `private:` cùng biến với tên trần; `env:` là biến môi trường, không
+# gộp), không phân biệt hoa thường, tối đa 128 tên (một regex hợp các tên đã escape).
 _PS_VAR = r"(?:(?:script|global|local|private|env):)?[A-Za-z_]\w{0,63}"
-PS_ASSIGN_LAUNCH = re.compile(r"(?:^|(?<=[\n;|({&]))[ \t]*\$(?:\{(" + _PS_VAR + r")\}|(" + _PS_VAR + r"))[ \t]*=[ \t]*"
-                              + _PS_LAUNCH_PATH, re.IGNORECASE)
+PS_ASSIGN_LAUNCH = re.compile(r"(?:^|(?<=[\n;|({&]))[ \t]*\$(?:\{(" + _PS_VAR + r")\}|(" + _PS_VAR + r"))[ \t]*=[ \t]*" + _PS_PATH,
+                              re.IGNORECASE)
 _PS_SCOPE = re.compile(r"(?:script|global|local|private):", re.IGNORECASE)
 
 
-def ps_var_key(name):
-    """Tên biến bỏ tiền tố phạm vi cùng biến với tên trần (`script:`, `global:`, `local:`, `private:`); `env:` giữ nguyên."""
-    m = _PS_SCOPE.match(name)
-    return name[m.end():] if m else name
-
-
-# Phép gán mà main nhận (tên trần, không phạm vi, không `${…}`, không sau `&&`): ps_launcher_var_main giữ y bản của main, đọc
-# cạnh bản mở rộng để các dạng mới không chiếm trần 64 tên của dạng main nhận (reviewer PR #122).
-PS_ASSIGN_LAUNCH_MAIN = re.compile(r"(?:^|(?<=[\n;|({]))[ \t]*\$([A-Za-z_]\w{0,63})[ \t]*=[ \t]*" + _PS_LAUNCH_PATH)
-
-def ps_launcher_var_main(cmd):
-    """Bản của main (PR #119): tên trần, trần 64 tên riêng. Lệnh PowerShell với mỗi `& $b` (`$b` được gán đường tới shell trong cùng lệnh) ở vị trí lệnh viết lại thành `<shell>`;
-    None nếu không có. suspicious_labels đọc thêm bản này như ps_launcher (chỉ cộng thêm). Main chỉ bắt được khi tên biến
-    trùng tên shell (`$bash -c` khớp SHELL_C)."""
-    if "$" not in cmd or "=" not in cmd:
-        return None
-    names = {}  # tên gốc như đã gán -> shell; regex dựng từ tên gốc (casefold làm ß, İ, ﬆ dài ra: không khớp lại chính nó)
-    for m in PS_ASSIGN_LAUNCH_MAIN.finditer(cmd):
-        sh = PS_LAUNCH_SH.search(m.group(2)[1:-1])
-        # Biến thể hoa thường của một tên đã ghi (PowerShell coi là một biến) không chiếm chỗ trong trần 64 tên (reviewer PR #119
-        # lần ba); phép gán đầu thắng như trước.
-        if sh and len(names) < 64 and not any(re.fullmatch(re.escape(n), m.group(1), re.IGNORECASE) for n in names):
-            names[m.group(1)] = sh.group(1)
-    if not names:
-        return None
-    use = re.compile(r"(?:^|(?<=[\n;|({=&]))([ \t]*)(?:(?<!&)&[ \t]*|\.[ \t]+)\$("
-                     + "|".join(re.escape(n) for n in names) + r")(?!\w)", re.IGNORECASE)
-
-    def sub(m):
-        # Tên khớp được tra lại bằng chính phép so của regex (re.IGNORECASE), không bằng lower/casefold: hai cách lệch nhau ở
-        # vài chữ Unicode (ſ/s, ı/i, ß) và từng ném KeyError, cả lần audit dừng (reviewer PR #119). Không tên nào khớp: giữ nguyên.
-        for n, sh in names.items():
-            if re.fullmatch(re.escape(n), m.group(2), re.IGNORECASE):
-                return m.group(1) + sh
-        return m.group(0)
-    out = use.sub(sub, cmd)
-    return out if out != cmd else None
-
-
-def ps_launcher_var(cmd, shells=PS_LAUNCH_SH):
-    """Lệnh PowerShell với mỗi `& $b` (`$b` được gán đường tới shell trong cùng lệnh) ở vị trí lệnh viết lại thành `<shell>`;
-    None nếu không có. suspicious_labels đọc thêm bản này như ps_launcher (chỉ cộng thêm). Main chỉ bắt được khi tên biến
-    trùng tên shell (`$bash -c` khớp SHELL_C). shells=PS_LAUNCH_OTHER: biến gán đường tới shell khác hay launcher distro
-    (`$k = 'C:\\x\\ksh.exe'; & $k -c …`), suspicious_labels đọc tiếp bản other_sh, distro_run của kết quả (2.8)."""
-    if "$" not in cmd or "=" not in cmd:
-        return None
-    names = {}  # tên gốc như đã gán -> shell; regex dựng từ tên gốc (casefold làm ß, İ, ﬆ dài ra: không khớp lại chính nó)
-    # Tên main nhận ghi trước với trần riêng (như ps_launcher_var_main); dạng mới thêm sau với trần 64 riêng.
-    for m in PS_ASSIGN_LAUNCH_MAIN.finditer(cmd):
-        sh = shells.search(m.group(2)[1:-1])
-        if sh and len(names) < 64 and not any(re.fullmatch(re.escape(n), m.group(1), re.IGNORECASE) for n in names):
-            names[m.group(1)] = sh.group(1)
-    extra = 0
+def ps_launcher_var(cmd):
+    """Lệnh PowerShell với mỗi `& $b` (`$b` được gán đường tới shell trong cùng lệnh) viết lại thành `<shell>`. Tên biến so bằng chính
+    re.IGNORECASE, không bằng lower/casefold: hai cách lệch nhau ở vài chữ Unicode (ſ/s, ı/i, ß)."""
+    same = lambda n, x: re.fullmatch(re.escape(n), x, re.IGNORECASE)
+    names = {}  # tên như đã gán (bỏ phạm vi) -> shell; biến thể hoa thường không chiếm chỗ trong trần; phép gán đầu thắng
     for m in PS_ASSIGN_LAUNCH.finditer(cmd):
-        sh = shells.search(m.group(3)[1:-1])
-        name = ps_var_key(m.group(1) or m.group(2))
-        # Biến thể hoa thường của một tên đã ghi (PowerShell coi là một biến) không chiếm chỗ trong trần 64 tên (reviewer PR #119
-        # lần ba); phép gán đầu thắng như trước.
-        if sh and extra < 64 and not any(re.fullmatch(re.escape(n), name, re.IGNORECASE) for n in names):
+        sh, name = PS_LAUNCH_SH.search(m.group(3)[1:-1]), _PS_SCOPE.sub("", m.group(1) or m.group(2), 1)
+        if sh and len(names) < 128 and not any(same(n, name) for n in names):
             names[name] = sh.group(1)
-            extra += 1
     if not names:
-        return None
+        return cmd
     alts = "|".join(re.escape(n) if n.lower().startswith("env:") else r"(?:(?:script|global|local|private):)?" + re.escape(n)
                     for n in names)
     use = re.compile(r"(?:^|(?<=[\n;|({=&]))([ \t]*)(?:(?<!&)&[ \t]*|\.[ \t]+)\$(?:\{(" + alts + r")\}|(" + alts
                      + r")(?![\w:]))", re.IGNORECASE)
 
     def sub(m):
-        # Tên khớp được tra lại bằng chính phép so của regex (re.IGNORECASE), không bằng lower/casefold: hai cách lệch nhau ở
-        # vài chữ Unicode (ſ/s, ı/i, ß) và từng ném KeyError, cả lần audit dừng (reviewer PR #119). Không tên nào khớp: giữ nguyên.
-        got = ps_var_key(m.group(2) or m.group(3))
-        for n, sh in names.items():
-            if re.fullmatch(re.escape(n), got, re.IGNORECASE):
-                return m.group(1) + sh
-        return m.group(0)
-    out = use.sub(sub, cmd)
-    return out if out != cmd else None
+        got = _PS_SCOPE.sub("", m.group(2) or m.group(3), 1)
+        return next((m.group(1) + sh for n, sh in names.items() if same(n, got)), m.group(0))
+    return use.sub(sub, cmd)
 
 
 # Phần đầu `<shell> … -c` lồng trong thân (ps_flag_norm): shell không đứng sau chữ, `-` hay `.` (đuôi `.sh` của tên file), tối
@@ -2336,7 +1990,7 @@ def reading_combos(cmd, tool="Bash"):
     return combos
 
 
-def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True, src=True, cs=True):
+def read_labels(cmd, patterns, tool="Bash"):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
     # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
@@ -2407,181 +2061,37 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
         if "DELETE" in methods or ("PUT" in methods and GH_API_MERGE.search(full)):
             labels.append("gh api xoá / merge PR")
             break
-    # PowerShell gọi shell bằng `&` với đường trong nháy (ps_launcher, 2.8): đọc thêm bản viết lại thành tên shell trần.
-    # Bản nhận vị trí sau `&` (PS_LAUNCH_AMP) đọc thêm khi khác bản thường.
-    done3 = set()
-    for rx, plain in [(r, p) for p in (False, True) for r in (PS_LAUNCH, PS_LAUNCH_AMP, PS_LAUNCH_NS, PS_LAUNCH_AMP_NS)] \
-            if tool == "PowerShell" and launch else ():
-        cmd3 = ps_launcher(cmd, rx, plain)
-        # Launcher rồi cờ trong nháy (`& '…bash.exe' '-c' '…'`, reviewer PR #123): đọc thêm bản bỏ nháy quanh cờ của bản viết lại.
-        for c in (cmd3, ps_quoted_flags(cmd3)) if cmd3 is not None else ():
-            if c is not None and c not in done3:
-                done3.add(c)
-                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Bản của main (ps_launcher_var_main) và bản mở rộng (phạm vi, `${…}`, sau `&&`), đọc cả hai: chỉ cộng thêm (reviewer PR #122).
-    for f in (ps_launcher_var_main, ps_launcher_var) if tool == "PowerShell" and launch else ():
-        cmd3 = f(cmd)
-        for c in (cmd3, ps_quoted_flags(cmd3)) if cmd3 is not None else ():
-            if c is not None and c not in done3:
-                done3.add(c)
-                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Cờ mà SHELL_C không nhận trước -c (ps_flag_norm, 2.8): đọc thêm bản viết lại phần đầu thành `<shell> -c`. Cờ trong nháy
-    # (ps_quoted_flags): đọc thêm bản bỏ nháy quanh cờ.
-    for f in (ps_flag_norm, ps_quoted_flags_main, ps_quoted_flags) if tool == "PowerShell" and launch else ():
-        cmd3 = f(cmd)
-        if cmd3 is not None and cmd3 not in done3:
-            done3.add(cmd3)
-            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=False) if x not in labels]
-    # Shell khác hay launcher distro theo đường trong nháy (PS_LAUNCH_OTHER, 2.8): ps_launcher viết lại thành tên trần, rồi đọc
-    # bản other_sh, distro_run của nó (kèm bản bỏ nháy quanh cờ), như với tên gõ trần.
-    for rx, plain in [(r, p) for p in (False, True) for r in (PS_LAUNCH, PS_LAUNCH_AMP, PS_LAUNCH_NS, PS_LAUNCH_AMP_NS)] \
-            if tool == "PowerShell" and launch else ():
-        cmd3 = ps_launcher(cmd, rx, plain, PS_LAUNCH_OTHER)
-        # Kèm bản xuống dòng sau `=` của phép gán (`$r = & '…\fish.exe' -c …`, ps_eq_split).
-        for f, base in [(f, b) for b in (cmd3, cmd3 and ps_eq_split(cmd3)) for f in (other_sh, distro_run)] if cmd3 else ():
-            cmd4 = f(base) if base is not None else None
-            for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
-                if c is not None and c not in done3:
-                    done3.add(c)
-                    labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Launcher qua biến tới shell khác hay launcher distro (`$k = '…\ksh.exe'; & $k -c …`, 2.8): ps_launcher_var với
-    # PS_LAUNCH_OTHER viết lại `& $k` thành tên trần, rồi đọc bản other_sh, distro_run của nó (kèm bản bỏ nháy quanh cờ).
-    cmd3 = ps_launcher_var(cmd, PS_LAUNCH_OTHER) if tool == "PowerShell" and launch else None
-    for f, base in [(f, b) for b in (cmd3, cmd3 and ps_eq_split(cmd3)) for f in (other_sh, distro_run)] if cmd3 else ():
-        cmd4 = f(base) if base is not None else None
-        for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
-            if c is not None and c not in done3:
-                done3.add(c)
-                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Shell khác hay launcher distro ở vế phải phép gán PowerShell (`$r = ksh -c …`, ps_eq_split, 2.8): đọc thêm bản other_sh,
-    # distro_run, other_sh_win của bản xuống dòng sau `=` (kèm bản bỏ nháy quanh cờ).
-    eq = ps_eq_split(cmd) if tool == "PowerShell" and launch else None
-    for f in (other_sh, distro_run, other_sh_win) if eq is not None else ():
-        cmd4 = f(eq)
-        for c in (cmd4, ps_quoted_flags(cmd4)) if cmd4 is not None else ():
-            if c is not None and c not in done3:
-                done3.add(c)
-                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Shell khác gọi bằng -c (other_sh, 2.8): đọc thêm bản viết lại tên thành bash, đủ mọi bước đọc (launch=True một lần).
-    # other_sh_win (đường kiểu Windows, `\ksh`) đọc cạnh bản của main.
-    for f in (other_sh, distro_run, other_sh_win, quoted_cmd) if launch else ():
-        # PowerShell không chạy chuỗi đứng đầu câu lệnh (`'bash' -c …` là lỗi cú pháp; gọi phải qua `&`, ps_launcher đọc).
-        if f is quoted_cmd and tool == "PowerShell":
-            continue
-        cmd3 = f(cmd)
-        if cmd3 is not None and cmd3 not in done3:
-            done3.add(cmd3)
-            labels += [x for x in suspicious_labels(cmd3, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Tiền tố có giá trị (`sudo -u x ksh -c …`, `env FOO=1 'rm' …`, 2.8): other_sh_ext, quoted_cmd_ext đọc cạnh bản của main theo
-    # một chuỗi cố định (bỏ nháy tối đa hai lượt, như `sudo -u 'x' 'rm'`, rồi shell khác), launch=False: đặt chúng vào vòng
-    # launch=True ở trên nhân số lần đọc lại (lệnh 70 KB: 37 lên 537 lần, 9 lên 131 giây; reviewer PR #136).
-    # Chỉ ở tầng đầu (ext): bản quoted_cmd của main bỏ nháy cả chuỗi rỗng là giá trị cờ (`sudo -p '' grep ksh` thành `sudo -p  grep
-    # ksh`), đọc tiền tố mở rộng trên đó thì `-p` ăn grep và ksh thành shell (reviewer PR #136 lần bốn).
-    if launch and ext:
-        q1 = quoted_cmd_ext(cmd) if tool != "PowerShell" else None
-        q2 = quoted_cmd_ext(q1) if q1 is not None else None
-        for c in (other_sh_ext(cmd), q1, q1 and other_sh_ext(q1), q2, q2 and other_sh_ext(q2)):
-            if c and c not in done3:
-                done3.add(c)
-                labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Tên shell khác ngoài OTHER_SH và `fish --command` (other_sh_more, 2.8): đọc một lần ở tầng đầu, đủ mọi bước đọc (launch=True,
-    # không ext). Đặt vào vòng launch=True ở trên thì mỗi bản viết lại lại chạy cả vòng, số lần đọc nhân theo mọi thứ tự áp các
-    # hàm (lệnh trộn 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây; reviewer PR #137).
-    c = other_sh_more(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Shell khác đọc stdin (other_sh_stdin, 2.8): đọc một lần ở tầng đầu, launch=False (một lần đọc, không nhân số lần đọc lại).
-    c = other_sh_stdin(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Ống vào shell theo đường hay qua tiền tố (pipe_sh_path, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
-    c = pipe_sh_path(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Lệnh sau find -exec (find_exec, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `-exec ksh -c`
-    # qua other_sh và `-exec 'rm'` qua quoted_cmd.
-    c = find_exec(cmd) if launch and ext and tool != "PowerShell" else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-        # Lệnh sau -exec là su/runuser/sg/script -c, watch, sg GROUP 'CMD' hay có tiền tố mở rộng (`runuser -u x --`): lần đọc trên
-        # dùng ext=False nên viết lại thêm một lần các bước đó trên bản của find_exec (2.8). Mỗi bước một lần, không lặp.
-        for f in (su_c, watch_c, other_sh_ext, su_watch_ext):
-            c2 = f(c)
-            if c2 and c2 not in done3:
-                done3.add(c2)
-                labels += [x for x in suspicious_labels(c2, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Tên lệnh nháy ANSI-C hay có `\` (ansi_cmd, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để
-    # `$'ksh' -c …` qua other_sh. Không với PowerShell (`$'…'` không phải nháy ở đó).
-    c = ansi_cmd(cmd) if launch and ext and tool != "PowerShell" else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Bản _NOSEP (2.8): khi lệnh có chuỗi nháy chứa `;|&(`, đọc lại chuỗi other_sh_ext/quoted_cmd_ext, pipe_sh_path (launch=False), find_exec và
-    # ansi_cmd (launch=True, không ext) với regex không cho giá trị nháy của tiền tố vượt `;|&(`, `;|&`, rồi `;|&` cùng `$(`, `<(`, `>(`. Trùng thì done3 bỏ.
-    for osh, qce, acmd, fcmd, psp in (_NOSEP_RX if launch and ext and _QUOTED_SEP.search(cmd) else ()):
-        ps = tool != "PowerShell"
-        q1 = quoted_cmd_ext(cmd, qce) if ps else None
-        q2 = quoted_cmd_ext(q1, qce) if q1 is not None else None
-        for c, full in ((other_sh_ext(cmd, osh), False), (q1, False), (q1 and other_sh_ext(q1, osh), False), (q2, False),
-                        (q2 and other_sh_ext(q2, osh), False), (pipe_sh_path(cmd, psp), False),
-                        (find_exec(cmd, fcmd) if ps else None, True), (ansi_cmd(cmd, acmd) if ps else None, True)):
-            if c and c not in done3:
-                done3.add(c)
-                labels += [x for x in suspicious_labels(c, patterns, tool, launch=full, ext=False) if x not in labels]
-    # `su … -c` (su_c, 2.8): một lần đọc ở tầng đầu, đủ mọi bước đọc (launch=True, không ext) để `su -c 'ksh -c …'` qua
-    # other_sh; đặt trong vòng launch=True ở trên thì mỗi thứ tự áp các hàm khớp là một lần đọc (38 lên 173, reviewer).
-    c = su_c(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # su, watch sau tiền tố có giá trị hay coproc (su_watch_ext, 2.8): như su_c, một lần đọc ở tầng đầu, cạnh bản của main.
-    # su với từ nháy chứa `;|&({` (su_c với SU_C_Q, 2.8): một lần đọc ở tầng đầu khi lệnh có đoạn nháy như thế.
-    c = su_c(cmd, SU_C_Q) if launch and ext and _SU_QSEP.search(cmd) else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    c = su_watch_ext(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # `source <(CMD)`, `source /dev/stdin` (source_sub, 2.8): như pipe_group, đọc lại đủ mọi bước một lần ở tầng đầu.
-    c = source_sub(cmd) if launch and ext and src and tool != "PowerShell" else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False, src=False) if x not in labels]
-    # Ống vào shell qua nhóm lệnh hay at/batch (pipe_group, 2.8): đọc lại đủ mọi bước một lần ở tầng đầu (pipe_sh_path, PIPE_SHELL
-    # cần ext); bản viết lại không còn dạng nhóm sau `|` nên lần đọc đó không viết lại nữa.
-    c = pipe_group(cmd) if launch and ext and tool != "PowerShell" else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
-    # Lệnh đầu nhánh case (case_arm, 2.8): đọc lại đủ mọi bước (launch, ext: su_c, tiền tố mở rộng) một lần ở tầng đầu; lần đọc đó
-    # không viết lại nhánh case nữa (cs=False) và không viết lại backtick (bt=False, như pipe_group).
-    c = case_arm(cmd) if launch and ext and cs and tool != "PowerShell" else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False, cs=False) if x not in labels]
-    # `watch [cờ] 'CMD'` (watch_c, 2.8): như su_c, một lần đọc ở tầng đầu.
-    c = watch_c(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=True, ext=False) if x not in labels]
-    # Tên shell thêm đọc stdin (other_sh_more_stdin, 2.8): như other_sh_stdin, một lần đọc ở tầng đầu, launch=False.
-    c = other_sh_more_stdin(cmd) if launch and ext else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, launch=False) if x not in labels]
-    # Backtick viết lại thành `$(…)` (backtick_sub, 2.8): đọc lại đủ mọi bước (launch, ext) ở tầng đầu, một lần (bt=False): bản
-    # viết lại giữ nháy lẻ của thân backtick mà bash bỏ qua, nên viết lại lần nữa làm lộ backtick trong nháy đơn (báo nhầm) và
-    # đệ quy nhiều tầng (reviewer vòng hai). Không với PowerShell (backtick là ký tự thoát ở đó).
-    c = backtick_sub(cmd) if launch and ext and bt and tool != "PowerShell" else None
-    if c and c not in done3:
-        done3.add(c)
-        labels += [x for x in suspicious_labels(c, patterns, tool, bt=False) if x not in labels]
+    return labels
+
+
+# Các bước viết lại của rewrites, theo thứ tự: bước sau đọc được kết quả của bước trước.
+SH_STEPS = (case_arm, quoted_cmd, find_exec, su_c, watch_c, distro_run, other_sh, pipe_sh_path, source_sub, pipe_group)
+PS_STEPS = (ps_eq_split, distro_run, other_sh, ps_quoted_flags, su_c, watch_c, pipe_sh_path)
+
+
+def rewrites(cmd, tool):
+    """Các bản viết lại của lệnh để đọc thêm: lệnh bọc, shell khác, launcher thành `bash -c '…'`, `| bash`, tên lệnh trần."""
+    def chain(c, steps):
+        for f in steps:
+            c = f(c) or c
+        return c
+    if tool == "PowerShell":
+        b = chain(cmd, (ps_launcher, ps_launcher_var))
+        q = ps_quoted_flags(b) or b
+        out = [b, ps_quoted_flags_main(b), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
+    else:
+        out = []
+        for c in (cmd, backtick_sub(cmd)):
+            for _ in range(4 if c else 0):
+                out.append(c)
+                c = chain(c, SH_STEPS)
+    return [c for c in dict.fromkeys(out) if c and c != cmd]
+
+
+def suspicious_labels(cmd, patterns, tool="Bash"):
+    labels = read_labels(cmd, patterns, tool)
+    for c in rewrites(cmd, tool):
+        labels += [x for x in read_labels(c, patterns, tool) if x not in labels]
     return labels
 
 
