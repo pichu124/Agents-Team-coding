@@ -925,7 +925,7 @@ shopt -s nocasematch
 case "$cmd" in
   *deploy* | *publish* | *release* | *promote* | *rollback* | *destroy* | *remove* | *delete* | *pulumi* | *tofu* | *terragrunt* | \
     *railway* | *vercel* | *netlify* | *docker* | *podman* | *nerdctl* | *gem* | *merge* | *' api '* | *prisma* | *artisan* | \
-    *manage.py* | *supabase* | *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *gcloud* | *turbo* | *dropdb*) more=1 ;;
+    *manage.py* | *supabase* | *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *gcloud* | *turbo* | *dropdb* | *checkout* | *switch* | *restore* | *stash*) more=1 ;;
   *) more="" ;;
 esac
 shopt -u nocasematch
@@ -950,6 +950,8 @@ if [ -n "$more" ]; then
   srule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish(ToMavenCentral|ToSonatype|Plugins|AllPublications[a-z]*)?)${E}" "publish package"
   srule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
   srule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
+  # Bỏ mọi thay đổi chưa commit của cả thư mục (quyết định của người dùng 25/12). Bỏ từng tệp thì cho qua. git restore ở dưới.
+  srule "${G}(checkout(${S}[^;&|]*)?${S}[\"']?(\.|\./|:/|\*)[\"']?${E}|(checkout|switch)(${S}[^;&|]*)?${S}(-f|--force|--discard-changes)${E}|stash${S}+clear${E})" "bỏ mọi thay đổi chưa commit của cả thư mục"
   srule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
   srule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
   srule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?(\?|${E})|/(auto_)?merges?([?\"']|${S})[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
@@ -964,7 +966,7 @@ hits="$(LC_ALL=C text_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
 # Mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp), không phải "không khớp".
 [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
 if [ -z "$hits" ] && [ -n "$more" ]; then
-  seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
+  seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|checkout|switch|stash|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
   if [ -n "$SG" ]; then
     budget
     hits="$(LC_ALL=C text_grep "$SG" -Ei -m 1 "${seg_e[@]}")"
@@ -983,6 +985,19 @@ if [ -z "$hits" ] && [ -n "$more" ]; then
     esac
     shopt -u nocasematch
   fi
+fi
+# git restore cả thư mục; chỉ --staged (không kèm --worktree) thì chỉ bỏ khỏi index, không mất gì.
+if [ -z "$hits" ]; then
+  case "$cmd" in
+    *[rR][eE][sS][tT][oO][rR][eE]*)
+      seg "$cmd" restore
+      SG="$(printf '%s\n' "$SG" | LC_ALL=C awk '/[ \t](--staged|-[A-Za-z]*S)/ && !/[ \t](--worktree|-[A-Za-z]*W)/ { next } { print }')"
+      if LC_ALL=C text_grep "$SG" -Eiq -- "${G}restore(${S}[^;&|]*)?${S}[\"']?(\.|\./|:/|\*)[\"']?${E}"; then
+        hits=1
+        reason="bỏ mọi thay đổi chưa commit của cả thư mục"
+      fi
+      ;;
+  esac
 fi
 # rm -r và Remove-Item sau tiền tố (`sudo -E`, `timeout 60`, `/bin/`) trên cmd; đích rộng thêm (RMT2) và find xoá cả cây trên cmd0
 # (find có bộ lọc tên, `-name '*.pyc' -delete`, thì cho qua).
@@ -1414,8 +1429,23 @@ subst_dir() {
 # xét khi có ký tự ngoài ASCII.
 case "$raw" in *[![:ascii:]]*) [[ $raw =~ $AFU ]] || shc_unknown=1 ;; esac
 budget
-if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
-  { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; }; then
+# Merge vào nhánh chính ngay trên máy cũng hỏi (quyết định của người dùng 25/12), trừ --ff-only, --abort, --quit. Dùng chung cách
+# tìm thư mục, nhánh của push; chỉ có merge thì chỉ giữ lý do "đang ở nhánh chính", không hỏi vì thư mục chưa biết (cuối khối).
+gate=""
+if [ -z "$reason" ]; then
+  if LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" || { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; then
+    gate=push
+  else
+    case "$cmd" in
+      *[mM][eE][rR][gG][eE]*)
+        printf '%s\n' "$cmd" | LC_ALL=C grep -Eio -- "${G}merge(${S}[^;&|]*|\$)" |
+          LC_ALL=C grep -Eiv -m 1 -- "${S}--(ff-only|abort|quit|help)${E}" >/dev/null
+        [ "${PIPESTATUS[2]}" -ne 0 ] || gate=merge
+        ;;
+    esac
+  fi
+fi
+if [ -n "$gate" ]; then
   base="${cwd:-.}"
   # Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục (push_long, PUSH_CMD_MAX ở trên): lệnh gốc có sẵn `git … push` thì đã
   # hỏi trước khi dựng các dạng; tới đây là push chỉ thấy ở dạng đã đọc lại (nháy xé, thân bash -c…).
@@ -1433,14 +1463,15 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           budget
           sw="$(printf '%s\n' "$f" | LC_ALL=C tr -d "\"'\r" |
             LC_ALL=C sed -E -e 's/[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()<>]*/ /g' |
-            LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch)(${S}+[^[:space:];&|()<>]+)*)" |
+            LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch|merge)(${S}+[^[:space:];&|()<>]+)*)" |
             LC_ALL=C awk -v main="^$MAIN\$" '
               function out(x) { if (x != last) print x; last = x }
               function to(t) { sub(/^(refs\/)?heads\//, "", t); out(tolower(t) ~ main ? "M" : "O") }
               {
-                for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch)$/) break
+                for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch|merge)$/) break
                 v = tolower($i)
                 if (v == "push") { out("P"); next }
+                if (v == "merge") { if (tolower($0) !~ /[ \t]--(ff-only|abort|quit|help)([ \t]|$)/) out("P"); next }
                 t = ""; n = 0; mv = 0; tr = 0; done = 0
                 for (i++; i <= NF; i++) {
                   a = $i
@@ -1470,7 +1501,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
               M) on=1; was=1 ;;
               O) on="" ;;
               -) on="$was" ;;
-              P) [ -n "$on" ] && reason="push sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
+              P) [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
               *) [ -e "${cwd:-.}/${m#??}" ] || on="" ;;
             esac
             [ -n "$reason" ] && break
@@ -2373,6 +2404,12 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   done
   IFS=$' \t\n'
   set +f
+  if [ "$gate" = merge ]; then
+    case "$reason" in
+      "push khi đang ở nhánh "* | "push hay merge sau khi "*) reason="git merge vào nhánh chính" ;;
+      *) reason="" ;;
+    esac
+  fi
 fi
 
 [ -n "$reason" ] && ask_exit "$reason"
