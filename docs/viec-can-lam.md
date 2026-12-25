@@ -21,7 +21,6 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi". Làm sau khi có quyết định 3.
-- **Rút gọn audit.** Bỏ các cách đọc lệnh chỉ còn giữ vì quy tắc cũ, theo quy tắc mới ở mục 1.4.
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
 - **Đối chiếu feature map của skill `verify-kit` với kit định kỳ** (4.5), bằng `/loop` hay `/schedule`. Map từng lệch với trần độ dài của guard mà không ai biết.
 
@@ -50,6 +49,7 @@ Audit chỉ báo cáo, không chặn. Danh sách dưới là các nhóm chính, 
 - **Giá trị biến:** `D="/tmp/w"/../..`, `((x=1,D=0))`, alias, `x'$D'src` (biến trong nháy đơn).
 - **Đường dẫn lạ:** `rm -rf 'x\dist'` trên Linux, `rm -rf /tmp/a '"'`, `rm -r /tmp/a\; echo a`.
 - **Lệnh chạy sau:** `trap 'rm -rf src' EXIT`.
+- **Đích viết như phép gán:** `rm -rf x S=/tmp/y` coi đích `S=/tmp/y` là nằm trong thư mục tạm.
 - **Tên lệnh lạ:** `"$HOME/bin/rm"`, `$'\x72m'`, `$'nu' -c`, `find -exec $'rm'`, `| k\sh`.
 - **Shell và lệnh bọc hiếm:** `fish -l --command`, `nu --commands`, `ksh2020 -c`, `sudo -u x ksh93 -c`, `ksh -c'…'` viết dính, `A=$(pwd) ksh -c`, `taskset -c 0-7:2`, `timeout 1e3`, `env -S '…'`, `/usr/bin/time -o f`, `watch ksh -c`, `watch -s DIR`, `flock … -c`, `time -- coproc`, `| nu`, `elvish<<'EOF'`.
 - **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash.
