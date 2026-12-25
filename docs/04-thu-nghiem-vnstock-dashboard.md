@@ -282,14 +282,14 @@ Chạy sau vài phiên làm việc, khi bạn đã phải sửa agent cùng mộ
 | Bằng chứng | Báo cáo cuối có lệnh và output, không chỉ "đã xong" |
 | Người viết ≠ người kiểm | Thấy `verifier` và `reviewer` chạy trong agent panel |
 | Stop gate | Agent không báo xong khi `check.sh` còn đỏ |
-| Guard | Claude Code hỏi trước force-push, push lên `main` và `gh pr merge`. `git merge` cục bộ thì không hỏi |
+| Guard | Claude Code hỏi trước force-push, push lên `main` và `gh pr merge`. `git merge` khi đang ở `main` cũng hỏi, trừ `--ff-only` |
 | Thời gian chờ | Check khoảng 1,5 phút mỗi lượt có sửa code là chấp nhận được. Nếu không, xem mục 10 |
 | Số lần bạn phải sửa agent | Mục J của báo cáo audit đếm sẵn (sửa trên 10 lượt, theo tuần); lớp lặp từ 2 lần thì chạy `/correct` |
 
 ## 9. Gỡ bỏ, hoặc đưa vào `main`
 
 - **Gỡ:** xoá thư mục `/c/vnstock-trial` và branch remote (`git push origin --delete trial/agent-team`). Lệnh xoá branch sẽ bị guard hỏi lại, đó là hành vi đúng.
-- **Đưa vào `main`:** mở PR `trial/agent-team → main` và tự merge. Ở `C:\vnstock`, lấy code mới theo quy ước trong CLAUDE.md: `git fetch origin main && git merge origin/main`.
+- **Đưa vào `main`:** mở PR `trial/agent-team → main` và tự merge. Ở `C:\vnstock`, lấy code mới theo quy ước trong CLAUDE.md: `git fetch origin main && git merge --ff-only origin/main`.
 
 ## 10. Lỗi thường gặp trên Windows
 

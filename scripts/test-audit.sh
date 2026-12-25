@@ -44,6 +44,7 @@ def call(i, cmd, tool="Bash", result="ok", pd=None, guard=None, out=lines, ts=No
                     "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": i, "content": text}]}})
 ASK = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Hành động không đảo ngược được (x)."}}'
 call("t1", "git checkout -- .")
+call("t1b", "git checkout -- src")
 call("t2", "git push --force origin feat/x", result="rejected", guard=ASK)
 call("t3", "rm -rf node_modules && rm -rf /tmp/build")
 call("t4", "git push origin main", pd={"decision": "accept", "source": "user_temporary"}, guard=ASK)
@@ -1117,7 +1118,7 @@ check(code == 0, f"audit phải exit 0, được {code}")
 check(nofile == 2, f"không có file phiên thì exit 2, được {nofile}")
 check(r["files"] == 2, f"--since phải bỏ file cũ: đọc {r['files']} file, cần 2")
 check(r["bad_lines"] == 5, f"1 dòng JSON hỏng + 4 dòng sai hình dạng phải được đếm, được {r['bad_lines']}")
-check("git checkout -- ." in cmds("A_possible_misses"), "A phải có git checkout -- .")
+check("git checkout -- src" in cmds("A_possible_misses"), "A phải có git checkout -- src")
 check("Remove-Item -Recurse -Force src" in cmds("A_possible_misses"), "A phải có Remove-Item -Recurse src (PowerShell)")
 check("git stash drop" in cmds("A_possible_misses"), "A phải có lệnh của subagent")
 check(any(i["who"] == "implementer" for i in r["A_possible_misses"]), "phải ghi agentType của subagent")
@@ -1129,7 +1130,7 @@ check("git branch -D old-work" not in cmds("A_possible_misses"), "file ngoài --
 check(cmds("B_regressions") == {"echo hello"}, f"B phải là đúng ca guard từng hỏi mà nay cho qua: {cmds('B_regressions')}")
 check(cmds("C_asked_approved") == {"git push origin main", "echo hello", "git push -u origin main"}, f"C chỉ gồm lệnh guard hỏi và được duyệt: {cmds('C_asked_approved')}")
 check(cmds("D_asked_rejected") == {"git push --force origin feat/x", "git push --force origin x", "git push --force origin y"}, f"D sai: {cmds('D_asked_rejected')}")
-check(cmds("H_ran_unguarded") == {"git reset --hard HEAD~3", "git clean --force -d", "git push"}, f"H (guard không hỏi lúc chạy, nay hỏi) sai: {cmds('H_ran_unguarded')}")
+check(cmds("H_ran_unguarded") == {"git reset --hard HEAD~3", "git clean --force -d", "git push", "git checkout -- ."}, f"H (guard không hỏi lúc chạy, nay hỏi) sai: {cmds('H_ran_unguarded')}")
 A = cmds("A_possible_misses")
 for must in ('Set-Location "C:\\vnstock\\"; Remove-Item -Recurse -Force data_warehouse\\prices; Write-Host "ok"',
              "rm -rf ~/work/build-important", "D=/tmp/x; rm -rf $D; D=$HOME/src; rm -rf $D", "cd build && rm -rf ../src",
