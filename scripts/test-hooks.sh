@@ -2468,6 +2468,8 @@ case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh �
 new_repo "$tmp/dec main" main
 mkdir -p "$tmp/dec main/sub"
 new_repo "$tmp/dec feat" feat/z
+new_repo "$tmp/decb" feat/z
+new_repo "$tmp/decb2" main
 git -C "$tmp/dec main" branch feat/x
 git -C "$tmp/dec main" branch feat/q
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
@@ -2520,6 +2522,10 @@ git checkout feat/q | cat && git merge feat/x
 git checkout feat/q & git merge feat/x
 git merge --ff-only --no-ff feat/x
 git merge feat/x -m "sau git merge --abort x"
+git merge feat/x # --ff-only không được nên merge thường
+git merge --no-edit feat/x  # thay cho git merge --abort
+cd ../decb2>/dev/null && git merge feat/x
+cd ../decb2>&1 && git merge feat/x
 git checkout feat/x && cd "../dec main" && git merge feat/x
 echo "a; cd ../dec\ feat ; b" && git merge feat/x
 echo 'a; cd .. ; b' && git merge feat/x
@@ -2955,6 +2961,13 @@ for mode in $modes; do
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
 done
+git -C "$tmp/dec main" update-ref refs/remotes/origin/HEAD HEAD
+expect_guard ask 'git checkout HEAD && git merge feat/x' "$tmp/dec main"
+git -C "$tmp/dec main" update-ref -d refs/remotes/origin/HEAD
+# Xuống dòng sau && là cùng một chuỗi; nối dòng giữa git và merge thì không đếm được số lần merge.
+expect_guard allow "cd \"../dec feat\" && \\${nl}  git merge main" "$tmp/dec main"
+expect_guard allow "cd \"../dec feat\" &&${nl}git merge main" "$tmp/dec main"
+expect_guard ask "git checkout feat/q && git merge main && git checkout main && git -c user.name=x \\${nl}  merge --no-ff feat/q" "$tmp/dec main"
 # Lệnh cd, checkout có điều kiện, chữ trong comment: merge vẫn chạy trên nhánh chính.
 for c in "if [ -f nofile ]; then${nl}  cd \"../dec feat\"${nl}fi${nl}git merge feat/x" "npm test && cd \"../dec feat\"${nl}git merge feat/x" \
   "if true; then${nl}git checkout feat/q${nl}fi${nl}git merge feat/x" "# sau khi git checkout feat/q${nl}git merge feat/x"; do
