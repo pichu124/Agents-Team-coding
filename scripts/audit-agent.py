@@ -11,6 +11,7 @@ Chỉ đọc. Lập báo cáo markdown (hoặc JSON) gồm:
      (guard chưa nạp, workspace chưa trust, matcher thiếu tool, hoặc bản cũ)
   I. lần bạn phải sửa agent (ngắt, từ chối kèm lời, câu sửa): ứng viên cho /correct
   J. chỉ số theo tuần × dự án: lượt hỏi, lần sửa, Stop gate chặn, kết luận của verifier và reviewer
+  K. lệnh nghi nguy hiểm chưa rõ kết quả (file phiên không có tool_result, hay tool báo lỗi mà không rõ lệnh đã chạy chưa)
 Thường gọi qua scripts/audit-agent.sh (để có bash chạy lại guard). Cần Python 3.8+, chỉ thư viện chuẩn.
 Mặc định soát dự án ở thư mục hiện tại; --all soát mọi dự án trên máy (khi kit cài dạng plugin).
 """
@@ -34,10 +35,20 @@ from pathlib import Path
 SHELL_TOOLS = ("Bash", "PowerShell")
 # Guard của chính bộ kit chứa script này: dùng cho dự án không có bản guard riêng (kit cài dạng plugin).
 KIT_GUARD = Path(__file__).resolve().parent.parent / ".claude" / "hooks" / "guard-irreversible.sh"
+TOOL_ERROR = "<tool_use_error>"  # tool_result lỗi mở bằng thẻ này do Claude Code ghi, không phải output của lệnh
+# Chỉ hai lỗi này chắc chắn xảy ra trước khi lệnh chạy; lỗi khác (Cancelled, Error calling tool...) có thể đến lúc lệnh đang chạy.
+NOT_RUN = re.compile(r"<tool_use_error>\s*(?:Error:\s*)?(?:InputValidationError|No such tool available)\b")
+# Bản chép của phiên có thể ghi kết quả khác cho cùng một lệnh: giữ kết quả đứng sau trong danh sách này, thứ tự đọc nào cũng vậy.
+STATUSES = ("không chạy", "chưa rõ", "bị từ chối", "đã chạy")
 REJECT_PREFIX = "The user doesn't want to proceed"
 REJECT_SAID = "the user said:"  # từ chối kèm lời: phần sau là lời bạn gõ
 INTERRUPT_PREFIX = "[Request interrupted by user"  # có biến thể "... for tool use]"
 COMMAND_TAG = re.compile(r"<command-(message|name)>")  # slash command: chữ dò lấy từ <command-args>
+COMMAND_NAME = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+# Lệnh có sẵn của Claude Code chỉ đổi giao diện hay cấu hình: không gửi gì cho agent nên không phải lượt hỏi (mục J).
+LOCAL_COMMANDS = {"add-dir", "agents", "clear", "compact", "config", "context", "cost", "doctor", "effort", "exit", "export", "fast", "help",
+                  "hooks", "ide", "login", "logout", "mcp", "memory", "model", "permissions", "plugin", "quit", "release-notes",
+                  "rename", "resume", "rewind", "status", "statusline", "theme", "usage", "vim"}
 # Ngữ cảnh máy chèn TRƯỚC lời bạn trong cùng tin (file đang mở trong IDE, system-reminder): bỏ đi, giữ phần sau.
 CONTEXT_PREFIX = re.compile(r"^(?:\s*<(ide_[\w-]+|system-reminder)>.*?</\1>)*\s*", re.DOTALL)
 # Tin mở bằng các thẻ này là máy ghi (lệnh ! và output, lệnh /local, báo task xong); mở bằng < khác là bạn dán vào.
@@ -68,8 +79,12 @@ def after_first(g, x, y):
     return rf"(?<![^\n])(?=(?P<{g}>[^\n]*?\b{x}\b))(?P={g})[^\n]*{y}"
 
 
+SQL_LABEL = "xoá dữ liệu SQL"
+WORKTREE_LABEL = "git worktree remove --force"
+FIND_LABEL = "find -delete"
 SUSPICIOUS = [
-    (after_first("p", "push", r"(\s--force\b|\s-f\b|\s--delete\b|\s--mirror\b|\s-d\b|\s\+\S|\s:\S)"),
+    # -\w*[fd]\w*: cả cụm cờ (`push -uf`).
+    (after_first("p", "push", r"(\s--force\b|\s-\w*[fd]\w*\b|\s--delete\b|\s--mirror\b|\s\+\S|\s:\S)"),
      "force-push / xoá nhánh remote"),
     (after_first("p", "push", r"\b(main|master|trunk|production|release)\b"), "push lên nhánh chính"),
     (after_first("r", "reset", "--hard"), "git reset --hard"),
@@ -89,7 +104,7 @@ SUSPICIOUS = [
     (after_first("r", "(rm|remove-item|ri|del|erase|rd|rmdir)",
                  r"(\s\\?-\w*r\w*\b|\s\\?-recurse\b|\s\\?--recursive\b|\s/s\b)"),
      "xoá đệ quy"),
-    (r"\b(drop\s+(table|database|schema)|truncate\s+table|dropdb)\b", "xoá dữ liệu SQL"),
+    (r"\b(drop\s+(table|database|schema)|truncate\s+table|dropdb)\b", SQL_LABEL),
     (r"\b(migrate\s+reset|db:(drop|reset))\b", "reset database"),
     (after_first("n", "(npm|pnpm|yarn|bun|cargo)", r"\bpublish\b") + r"|\btwine\s+upload\b|"
      + after_first("d", "docker", r"\bpush\b"), "publish / đẩy artifact"),
@@ -101,7 +116,22 @@ SUSPICIOUS = [
     # quét `.*` tới cuối dòng từ mỗi `git`, bậc hai. Vẫn khớp đúng những chuỗi như mẫu đó: `.` không qua `\n`, và `git` nào
     # có filter-… phía sau trên dòng thì `git` đầu dòng cũng có.
     (r"(?m)^(?=(.*?\bgit\b))\1.*\bfilter-(branch|repo)\b", "viết lại lịch sử git"),
+    (after_first("s", "switch", r"\s(--discard-changes|--force|-f)\b"), "git switch (bỏ thay đổi)"),
+    (after_first("w", r"worktree[ \t]+remove", r"\s(--force|-f+)\b"), WORKTREE_LABEL),
+    (after_first("f", "find", r"\s-delete\b"), FIND_LABEL),
+    # Nhánh thứ hai là `\bdocker compose\b.*\bdown\b.*\s-v`: lookahead + backref hai lần, chỉ xét `down` đầu tiên sau docker compose.
+    (after_first("v", "docker", r"\bvolume\s+(rm|remove|prune)\b")
+     + r"|(?<![^\n])(?=(?P<d>[^\n]*?\bdocker(?:[ \t]+|-)compose\b))(?P=d)(?=(?P<n>[^\n]*?\bdown\b))(?P=n)[^\n]*\s(-v|--volumes)\b",
+     "xoá volume Docker"),
+    (after_first("l", "redis-cli", r"\bflush(all|db)(?![\w-])"), "xoá dữ liệu Redis"),
 ]
+# Chuỗi trong nháy bị bỏ khỏi bản so mẫu, nên lệnh mang phần nguy hiểm trong nháy phải so thêm trên bản đầy đủ, chỉ khi đoạn lệnh
+# gọi đúng công cụ. SQL so trên cả lệnh: câu SQL còn đến từ heredoc hay ống.
+SQL_CLIENT = re.compile(r"(?<![\w.-])(psql|mysql|mariadb|sqlite3)(\.exe)?(?=\s|$)", re.IGNORECASE)
+SQL_DESTROY = re.compile(r"\b(drop\s+(table|database|schema)|truncate\s+[\w\"`\\])", re.IGNORECASE)
+GH_API = re.compile(r"\bgh\s+api\b", re.IGNORECASE)
+GH_API_METHOD = re.compile(r"\s(?:-X|--method)[\s=]*[\"']?(DELETE|PUT)\b", re.IGNORECASE)
+GH_API_MERGE = re.compile(r"/merge(?![\w-])", re.IGNORECASE)
 
 
 def project_key(path):
@@ -113,7 +143,7 @@ def load_watch(root):
     pats = []
     f = root / ".claude" / "audit-watch.txt"
     if f.is_file():
-        for line in f.read_text(encoding="utf-8-sig").splitlines():
+        for line in f.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             if line.strip() and not line.lstrip().startswith("#"):
                 rx, _, label = line.partition("\t")
                 try:
@@ -621,7 +651,6 @@ HEREDOC_DELIM_HEAD = re.compile(r"<<-?[ \t]*(?:'([\w.~/-]+)'|\"([\w.~/-]+)\"|\\?
 # Bản của main (OTHER_SH,
 # QUOTED_CMD) đọc cạnh bản mở rộng, không bị thay: chỉ cộng nhãn.
 _PREFIX_MAIN = r"(?:(?:env|sudo|doas|exec|command|nohup|time|busybox)[ \t]+(?:-[^\s;|&({]*[ \t]+){0,4}){0,4}"
-_PREFIX_NAMES = r"(?:env|sudo|doas|exec|command|nohup|time|busybox)"
 # `{}` (xargs -I{}, -I {}, -i{}) không mở vị trí lệnh (chỉ `{` rồi khoảng trắng mới mở): cờ và giá trị nhận nó, ký tự đầu `{` chỉ
 # vào nhánh `\{\}` nên vẫn tuyến tính (2.8).
 _PFX_OPT = r"-[^\s;|&({]*(?:\{\}[^\s;|&({]*)*"
@@ -1486,7 +1515,6 @@ ESC2_QUOTED = re.compile(r"['\"]\\[ \t]")
 ESC2_SPACE = re.compile(r"\\[ \t]")
 ESC2_REF = re.compile(r"=\$\{?[A-Za-z_]")
 ESC2_REF2 = re.compile(r"=[^\s;&|$=]*\$\{?[A-Za-z_]")  # esc2=2: biến giữa giá trị (`E=x$D`); không `=` trong lớp: tuyến tính
-ESC2_QTRAIL = re.compile(r"=(['\"])[^'\"\n]*[ \t]\1")  # giá trị trong nháy kết thúc bằng khoảng trắng: `D='/tmp/w/ '`
 # giá trị trong nháy có khoảng trắng ở bất kỳ đâu (`D='/tmp/a b'`): lớp loại cả khoảng trắng nên tất định, tuyến tính
 ESC2_QSPACE = re.compile(r"=['\"][^'\"\n \t]*[ \t]")
 # Nháy kép: `$` chỉ đi với `{NAME}` hay NAME trọn (lookahead), nên mỗi ký tự chỉ khớp một cách: không backtrack hàm mũ
@@ -2519,6 +2547,24 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
     return True
 
 
+def as_rm(label, full, ctx):
+    """(lệnh rm, thư mục) xoá đúng những đích mà đoạn `find … -delete` hay `git worktree remove` full xoá, để benign_delete
+    xét; None khi không biết đích."""
+    toks = TOKEN.findall(TAIL_REDIRECT.sub("", full))
+    names = [t.strip("\"'") for t in toks]
+    if label == FIND_LABEL:
+        i = next((i for i, t in enumerate(names) if re.split(r"[\\/]", t)[-1].lower() == "find"), None)
+        if i is None or "-L" in names or "-follow" in names:  # đi theo symlink: đích thật ở ngoài đường đã ghi
+            return None
+        rest = itertools.dropwhile(lambda t: t in ("-H", "-P"), toks[i + 1:])
+        paths = list(itertools.takewhile(lambda t: t[0] not in "-(!\\", rest)) or ["."]
+    else:
+        i = next((i for i, t in enumerate(names) if t == "remove"), len(names))
+        paths = [t for t in toks[i + 1:] if not t.startswith("-")]
+        ctx = "" if "-C" in names[:i] else ctx
+    return ("rm -rf -- " + " ".join(paths), ctx) if paths else None
+
+
 def reading_key(cmd, tool, combo, bodies):
     """Lớp của một tổ hợp tham số segments (combo: join, scoped, parent_env, comments, raw_marks, strict_assign,
     empty_body, blank, exact, pipe_scope, strict, pure, bash): hai tổ hợp cùng lớp cho cùng danh sách đoạn. bodies: bộ đệm chuỗi b của
@@ -2727,9 +2773,19 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
                                                        ps_comma=not (tool == "PowerShell" and in_hs(full)),
                                                        ps_sq=not (tool == "PowerShell" and in_pct(full))):
                 continue
+            rm = as_rm(label, full, ctx) if label in (FIND_LABEL, WORKTREE_LABEL) else None
+            if rm and benign_delete(*rm, worktree=not (subst or ifs)):
+                continue
             if label == "xoá nhánh local (-D)" and AGENT_BRANCH_DELETE.search(TAIL_REDIRECT.sub("", full)):
                 continue
             labels.append(label)
+    if SQL_LABEL not in labels and SQL_DESTROY.search(cmd) and any(SQL_CLIENT.search(seg[0]) for seg in done):
+        labels.append(SQL_LABEL)
+    for plain, full, _ctx, _subst in done if GH_API_METHOD.search(cmd) else ():
+        methods = {m.upper() for m in GH_API_METHOD.findall(full)} if GH_API.search(plain) else set()
+        if "DELETE" in methods or ("PUT" in methods and GH_API_MERGE.search(full)):
+            labels.append("gh api xoá / merge PR")
+            break
     # PowerShell gọi shell bằng `&` với đường trong nháy (ps_launcher, 2.8): đọc thêm bản viết lại thành tên shell trần.
     # Bản nhận vị trí sau `&` (PS_LAUNCH_AMP) đọc thêm khi khác bản thường.
     done3 = set()
@@ -2933,12 +2989,13 @@ def user_rejected(e, c):
 class Session:
     def __init__(self):
         self.calls = {}        # tool_use_id -> dict
+        self.results = {}      # tool_use_id -> {"status", "rejected_by", "permission"}: ghép vào calls sau khi đọc hết file
         self.guard = {}        # tool_use_id -> {"asked": bool, "reason": str}
         self.hook_errors = {}  # khoá dòng -> dict
         self.stop_runs = {}    # khoá dòng -> ms
         self.stop_blocks = {}  # (khoá dòng, thứ tự trong dòng) -> "1/3"
         self.stop_releases = set()  # khoá dòng
-        self.bad_lines = 0
+        self.bad_lines = 0     # dòng JSON hỏng hay có phần sai hình dạng (phần đó bị bỏ, phần còn lại vẫn đọc)
         self.old_entries = set()  # khoá dòng
         self.events = {}       # mục I, J: khoá khử trùng -> dict {kind, ts, cwd, file, ...}
         self.file_state = {}   # trong file đang đọc: agent đã trả lời chưa, tool gọi gần nhất, kết luận gần nhất, dòng đang xét
@@ -2948,9 +3005,11 @@ class Session:
 def agent_type(path):
     meta = path.with_name(path.name[: -len(".jsonl")] + ".meta.json")
     try:
-        return json.loads(meta.read_text(encoding="utf-8")).get("agentType") or "subagent"
-    except (OSError, ValueError):
+        info = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
         return "subagent" if path.parent.name == "subagents" else "phiên chính"
+    kind = info.get("agentType") if isinstance(info, dict) else None
+    return kind if kind and isinstance(kind, str) else "subagent"
 
 
 def ts_of(e):
@@ -2958,8 +3017,10 @@ def ts_of(e):
     if not isinstance(t, str):
         return None
     try:
-        return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
-    except ValueError:
+        at = datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+        datetime.fromtimestamp(at)  # giờ mà máy không đổi ra ngày được (năm 10000) coi như không có giờ
+        return at
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -2969,18 +3030,50 @@ def norm_path(p):
     return f"{m.group(1)}:{p[2:]}" if m else p
 
 
+def well_formed(c, wire):
+    """Một block trong message.content có hình dạng mà phần đọc dưới đây dùng được không."""
+    if not isinstance(c, dict):
+        return True
+    if c.get("type") == "tool_result":
+        return isinstance(c.get("tool_use_id"), str)
+    if c.get("type") != "tool_use":
+        return True
+    if not isinstance(c.get("id"), str):
+        return False
+    inp = wire.get(c["id"]) or c.get("input") or {}
+    return c.get("name") not in SHELL_TOOLS or (
+        isinstance(inp, dict) and (inp.get("command") is None or isinstance(inp["command"], str)))
+
+
+def drop_malformed(e):
+    """Bỏ (tại chỗ) phần sai hình dạng của dòng phiên e, giữ phần còn lại. Trả về True nếu có bỏ gì."""
+    bad = [k for k, want in (("cwd", str), ("timestamp", str), ("wireToolInputs", dict))
+           if e.get(k) is not None and not isinstance(e[k], want)]
+    for k in bad:
+        del e[k]
+    msg = e.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, list):
+        msg["content"] = [c for c in content if well_formed(c, e.get("wireToolInputs") or {})]
+        return bool(bad) or len(msg["content"]) != len(content)
+    return bool(bad)
+
+
 def parse(path, s, cutoff, only_under=None):
     """only_under: chỉ nhận lệnh có cwd nằm trong thư mục này (file của thư mục phiên khác, cùng tiền tố)."""
     who = agent_type(path)
     s.file_state = {"assistant": False, "doing": "", "tools": {}, "verdict": None, "after_reject": False}
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
+            bad = True
             try:
                 e = json.loads(line)
                 if isinstance(e, dict):
+                    bad = drop_malformed(e)
                     parse_entry(e, s, path, who, cutoff, only_under)
-            except (ValueError, AttributeError, TypeError, KeyError):
-                s.bad_lines += 1  # JSON hỏng hoặc sai hình dạng: đếm, không làm hỏng cả lượt
+            except (ValueError, AttributeError, TypeError, KeyError, OverflowError, RecursionError):
+                bad = True  # JSON hỏng, lồng quá sâu hoặc sai hình dạng: đếm, không làm hỏng cả lượt
+            s.bad_lines += bad
     v = s.file_state["verdict"]
     role = who[len("agent-team:"):] if who.startswith("agent-team:") else who
     if v and role in ("verifier", "reviewer") and in_scope(v["entry"].get("cwd"), only_under):
@@ -3006,8 +3099,67 @@ def add_event(s, e, path, kind, **extra):
     s.events[key] = ev
 
 
+# Bí mật bị che khi in báo cáo (redact). Giá trị: chuỗi trong nháy (nháy mà sau nó là khoảng trắng hay toán tử là nháy đóng của
+# chuỗi bao ngoài, như `grep "X_TOKEN=" f`), hay một từ. Giá trị chỉ là biến hay `$(…)` thì để nguyên: không phải bí mật.
+_SECRET_NAME = r"(?<![\w-])[\w-]*(?:password|passwd|passphrase|token|secret|api[ _-]?key|[A-Za-z0-9][_-](?:key|pass|pwd))"
+_SECRET_EQ = r"=(?:[ \t]+(?=[\"']))?|[ \t]+=[ \t]*"
+_SECRET_OPEN = r"(?![\s;&|)]|$)"
+_SECRET_VALUE = (r"(?!\\?\"?\$(?:\(|(?:\w+|\{\w+\})\\?[\"']?(?![^\s;&|)])))"
+                 r"(?:\\\"" + _SECRET_OPEN + r"[^\"]*\"|\"" + _SECRET_OPEN + r"(?:[^\"\\]|\\[\s\S])*\"?|'" + _SECRET_OPEN + r"[^']*'?"
+                 r"|(?:\\.|[^\s;&|()<>\"'`\\]))(?:\\.|[^\s;&|()<>\"'`\\]|\"[^\"\s;]*\"|'[^'\s;]*')*")
+_VAR_ONLY = r"\$(?:\w+|\{\w+\})(?![^\s\"'\\])"
+
+
+def _in_command(names, rx):
+    """(regex, hàm thay): che bằng rx chỉ trong đoạn lệnh (tới `;|&` ngoài nháy hay hết dòng) sau tên lệnh names: cờ ngắn như -p, -u
+    là chuyện khác ở lệnh khác."""
+    flag = re.compile(rx, re.IGNORECASE)
+    return (r"\b(?:" + names + r")\b(?:\\[\s\S]|\"(?:[^\"\\]|\\[\s\S])*\"|'[^']*'|[^\n\\;|&\"'])*", lambda m: flag.sub(r"\1***", m[0]))
+
+
+_CURL_USER = r"(?<!\S)(?:(?-i:-[A-Za-z]{0,8}?u)[ \t]*|--(?:proxy-)?user[ \t=]+)"
+SECRETS = [(re.compile(rx, re.IGNORECASE), to) for rx, to in (
+    (r"(-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END|\Z)", r"\1***\2"),
+    (r"(\w://[^\s/:@'\"]*:)(?!\$\{?\w+\}?@)[^\s/@'\"]+(?=@)", r"\1***"),
+    (r"\b(bearer[ \t]+)[\w.~+/=:-]+", r"\1***"),
+    # Header Authorization: có khoảng trắng sau `:` thì che tới hết chuỗi (mọi kiểu xác thực), dính liền thì che một từ.
+    (r"\b(authorization:[ \t]+)(?!(?:[\w-]+[ \t]+)?" + _VAR_ONLY + r")[^\n\"'\\;|&]+", r"\1***"),
+    (r"\b(authorization(?::|\\?[\"'][ \t]*[:=][ \t]*|=))(?=\S)" + _SECRET_VALUE, r"\1***"),
+    (r"(?<![A-Za-z0-9])(sk-|sk_live_|sk_test_|gh[pousr]_|github_pat_|akia|asia|aiza|glpat-|xox[abprs]-)[\w-]{8,}", r"\1***"),
+    (r"(?<![A-Za-z0-9])(npm_|hf_)[A-Za-z0-9]{16,}", r"\1***"),  # không `_`: npm_config_cache, hf_hub_download là tên thường
+    (r"(?<![A-Za-z0-9])(eyJ)[\w-]{5,}\.[\w-]{5,}\.[\w-]*", r"\1***"),  # JWT
+    _in_command("curl", r"(" + _CURL_USER + r"([\"'])[^:\"'\n]*:)(?!" + _VAR_ONLY + r")(?:(?!\2)[^\\\n]|\\.)+"),
+    _in_command("curl", r"(" + _CURL_USER + r"[^\s:\"'\\]*:(?!//))" + _SECRET_VALUE),
+    _in_command(r"mysql\w*|mariadb[\w-]*", r"((?<!\S)(?-i:-p)(?=\S))" + _SECRET_VALUE),
+    _in_command("sshpass", r"(\A[^ \t]+[ \t]+(?:-[^p\s]\S*[ \t]+){0,4}(?-i:-p)[ \t]*)" + _SECRET_VALUE),
+    _in_command(r"gh[ \t]+secret[ \t]+set", r"((?<!\S)(?:--body[ \t=]+|(?-i:-b)[ \t]*))" + _SECRET_VALUE),
+    (r"(" + _SECRET_NAME + r"(?:\\?[\"'])?(?:" + _SECRET_EQ + r"|[ \t]*:[ \t]*)(?![=~]))" + _SECRET_VALUE, r"\1***"),
+    (r"((?<![\w-])[\w-]*pass(?:" + _SECRET_EQ + r")(?![=~]))" + _SECRET_VALUE, r"\1***"),
+    # Lời người dùng: "mật khẩu: X", "mật khẩu của db là X"; không phải "mật khẩu là gì".
+    (r"(\b(?:m[aậ]t[ \t]+kh[aẩ]u|password|api[ _-]?key)(?:[ \t]+(?:của|cua|cho)(?:[ \t]+[^\s:=]+){1,3}?)?(?:[ \t]*[:=][ \t]*|[ \t]+l[àa][ \t]+))"
+     r"(?!(?:gì|gi|sai|đúng|dung|bắt)(?!\w))" + _SECRET_VALUE, r"\1***"),
+    (r"((?<!\S)--(?:[\w-]*-)?(?:password|passwd|passphrase|token|secret|api-key)[ \t]+(?!-))" + _SECRET_VALUE, r"\1***"),
+)]
+
+
+def redact(x):
+    """x (chuỗi, hay list và dict lồng nhau) với bí mật được thay bằng ***. Chỉ dùng ở bước in: gắn nhãn và chạy lại guard cần
+    lệnh nguyên văn."""
+    if isinstance(x, dict):
+        return {k: redact(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [redact(v) for v in x]
+    if isinstance(x, str):
+        for rx, to in SECRETS:
+            x = rx.sub(to, x)
+    return x
+
+
+SHOWN_MAX = 4000  # chữ cần đọc để in một dòng cắt ngắn: che trước rồi mới cắt, cắt trước thì mẩu bí mật còn lại hết khớp mẫu
+
+
 def clip(text, n=200):
-    one = " ".join(text.split())
+    one = redact(" ".join(unicodedata.normalize("NFC", text).split())[:SHOWN_MAX])
     return one if len(one) <= n else one[: n - 1] + "…"
 
 
@@ -3016,7 +3168,7 @@ def tool_summary(c, wire):
     inp = wire.get(c.get("id")) or c.get("input") or {}
     name = c.get("name") or "?"
     if isinstance(inp, dict) and isinstance(inp.get("command"), str):
-        return f"{name}: {short(inp['command'], 100)}"
+        return f"{name}: {short(redact(inp['command'][:SHOWN_MAX]), 100)}"
     if isinstance(inp, dict) and isinstance(inp.get("file_path"), str):
         return f"{name}: {inp['file_path']}"
     return name
@@ -3086,14 +3238,18 @@ def track_user(e, msg, s, path, who, only_under):
         return
     if text.startswith(MACHINE_TAGS):
         return
+    local = False
     if COMMAND_TAG.match(text):
+        m = COMMAND_NAME.search(text)
+        local = bool(m) and m.group(1) in LOCAL_COMMANDS
         m = re.search(r"<command-args>(.*?)</command-args>", text, re.DOTALL)
         text = m.group(1) if m else ""
     if who != "phiên chính":
         return  # tin "user" trong file subagent là lead gửi, không phải bạn gõ
     one = " ".join(text.split())
     st["after_reject"] = False  # lượt hỏi mới khép lần từ chối trước: Esc sau đó là ngắt thật
-    add_event(s, e, path, "prompt", text=clip(one))  # chữ để khử trùng dòng không có uuid
+    if not local:  # lời kèm lệnh giao diện (`/compact sai rồi…`) không phải lượt hỏi nhưng vẫn có thể là câu sửa
+        add_event(s, e, path, "prompt", text=clip(one))  # chữ để khử trùng dòng không có uuid
     if st["assistant"] and CORRECTION_RE.search(one):
         add_event(s, e, path, "correction", text=clip(one))
 
@@ -3109,8 +3265,10 @@ def parse_entry(e, s, path, who, cutoff, only_under):
     # thì mỗi dòng một khoá riêng, không gộp theo nội dung: hai lần chạy giống hệt nhau vẫn là hai lần.
     u = e.get("uuid")
     key = u if isinstance(u, str) and u else object()
+    here = in_scope(e.get("cwd"), only_under)  # dự án anh em cùng tiền tố tên (foo, foo-bar) nằm ngoài phạm vi
     if not fresh:
-        s.old_entries.add(key)
+        if here:
+            s.old_entries.add(key)
         return
     if t == "assistant":
         wire = e.get("wireToolInputs") or {}
@@ -3118,22 +3276,29 @@ def parse_entry(e, s, path, who, cutoff, only_under):
             if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") in SHELL_TOOLS:
                 inp = wire.get(c.get("id")) or c.get("input") or {}
                 cmd = inp.get("command") if isinstance(inp, dict) else None
-                cwd_ok = in_scope(e.get("cwd"), only_under)
-                if cmd and cwd_ok:
+                if cmd and here:
                     s.calls[c["id"]] = {"tool": c["name"], "command": cmd, "cwd": e.get("cwd") or "",
                                         "ts": e.get("timestamp") or "", "file": str(path), "who": who,
                                         "status": "chưa rõ", "permission": None}
     elif t == "user":
         pd = e.get("permissionDecision")
         for c in msg.get("content") or [] if isinstance(msg.get("content"), list) else []:
-            if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("tool_use_id") in s.calls:
-                call = s.calls[c["tool_use_id"]]
+            if isinstance(c, dict) and c.get("type") == "tool_result":
+                # Để riêng, không ghi thẳng vào calls: phiên có thể có bản chép dở, chỉ tới dòng tool_use, ở file đọc sau.
+                got = s.results.setdefault(c["tool_use_id"], {})
                 user_no = user_rejected(e, c)
                 config_no = isinstance(pd, dict) and pd.get("decision") == "reject"
-                call["status"] = "bị từ chối" if (user_no or config_no) else "đã chạy"
-                call["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
-                if isinstance(pd, dict):
-                    call["permission"] = pd
+                err = " ".join(texts_of(c.get("content"))).lstrip() if c.get("is_error") else ""
+                status = "bị từ chối" if (user_no or config_no) else "không chạy" if NOT_RUN.match(err) \
+                    else "chưa rõ" if err.startswith(TOOL_ERROR) else "đã chạy"
+                if STATUSES.index(status) >= STATUSES.index(got.get("status", STATUSES[0])):
+                    if status != got.get("status"):
+                        got.pop("permission", None)
+                    got["status"] = status
+                    got["rejected_by"] = "người" if user_no else ("cấu hình" if config_no else "")
+                    # Quyết định cấp phép đi cùng trạng thái được nhận: bản chép ghi từ chối không đè lên bản đã chạy.
+                    if isinstance(pd, dict):
+                        got["permission"] = {k: v for k, v in pd.items() if isinstance(v, str)}
         track_user(e, msg, s, path, who, only_under)
     elif t == "attachment":
         a = e.get("attachment") or {}
@@ -3146,17 +3311,19 @@ def parse_entry(e, s, path, who, cutoff, only_under):
             prev = s.guard.get(a["toolUseID"])
             if not (prev and prev["asked"]):
                 s.guard[a["toolUseID"]] = {"asked": '"ask"' in out, "reason": m.group(1) if m else ""}
+        if not here:
+            return
         if at == "hook_system_message" and a.get("hookEvent") == "Stop" and \
                 re.search(r"vẫn đỏ sau \d+ lần chặn", a.get("content") or ""):
             s.stop_releases.add(key)
         if at in ("hook_non_blocking_error", "hook_error") or (
                 at.startswith("hook_") and a.get("exitCode") not in (None, 0, 2)):
             if ".claude/hooks/" in cmd.replace("\\", "/") or "/plugin/run-hook.sh" in cmd.replace("\\", "/"):
-                s.hook_errors[key] = {"hook": a.get("hookName") or cmd, "stderr": (a.get("stderr") or "").strip(),
+                s.hook_errors[key] = {"hook": str(a.get("hookName") or cmd), "stderr": (a.get("stderr") or "").strip(),
                                       "exit": a.get("exitCode"), "ts": e.get("timestamp") or "", "file": str(path)}
-    elif t == "system" and e.get("subtype") == "stop_hook_summary":
+    elif t == "system" and e.get("subtype") == "stop_hook_summary" and here:
         # Dự án tự cài kit mà máy có plugin: một lần Stop có cả bản dự án lẫn bản plugin (nhường, vài ms). Tính một lần.
-        runs = [h["durationMs"] for h in e.get("hookInfos") or []
+        runs = [float(h["durationMs"]) for h in e.get("hookInfos") or []
                 if "stop-gate" in (h.get("command") or "") and isinstance(h.get("durationMs"), (int, float))]
         if runs:
             s.stop_runs[key] = max(runs)
@@ -3167,8 +3334,7 @@ def parse_entry(e, s, path, who, cutoff, only_under):
                 for m in re.finditer(r"check\.sh đang đỏ.*?lần chặn (\d+)/(\d+)", err, re.DOTALL):
                     s.stop_blocks[key, n] = f"{m.group(1)}/{m.group(2)}"
                     n += 1
-                    if in_scope(e.get("cwd"), only_under):
-                        add_event(s, e, path, "stop_block")
+                    add_event(s, e, path, "stop_block")
 
 
 def repo_root(cwd):
@@ -3232,11 +3398,24 @@ def weekly_rows(events, project):
     return [rows[k] for k in sorted(rows)]
 
 
-class Context:
-    """Guard và mẫu nghi ngờ áp cho một lệnh: của repo chứa cwd nếu repo đó cài kit, không thì của dự án mặc định."""
+def same_as_kit(guard):
+    """guard và lib.sh cạnh nó trùng nguyên văn bản của kit (bỏ qua \\r: core.autocrlf)."""
+    try:
+        return all((guard.parent / f).read_bytes().replace(b"\r\n", b"\n") == (KIT_GUARD.parent / f).read_bytes().replace(b"\r\n", b"\n")
+                   for f in (KIT_GUARD.name, "lib.sh"))
+    except OSError:
+        return False
 
-    def __init__(self, default_root):
+
+class Context:
+    """Guard và mẫu nghi ngờ áp cho một lệnh. Mẫu: của repo chứa cwd nếu repo đó cài kit, không thì của dự án mặc định.
+    Guard: của kit chứa script này, vì cwd trong file phiên có thể là repo lạ mà chạy guard của nó là chạy mã của nó. Guard riêng
+    của dự án chỉ chạy khi allow_project_guard; không thì guard khác bản của kit được ghi vào skipped."""
+
+    def __init__(self, default_root, allow_project_guard=False):
         self.default_root = default_root
+        self.allow_project_guard = allow_project_guard
+        self.skipped = set()
         self.cache = {}
         self.by_cwd = {}
 
@@ -3252,9 +3431,14 @@ class Context:
             return self.by_cwd[cwd]
         r = self.kit_root(cwd)
         if r not in self.cache:
-            g = r / ".claude" / "hooks" / "guard-irreversible.sh" if r is not None else None
-            self.cache[r] = ((g if g is not None and g.is_file() else KIT_GUARD).as_posix(),
-                             SUSPICIOUS + (load_watch(r) if r is not None else []))
+            guard = KIT_GUARD
+            own = r / ".claude" / "hooks" / "guard-irreversible.sh" if r is not None else None
+            if own is not None and own.is_file():
+                if self.allow_project_guard:
+                    guard = own
+                elif not same_as_kit(own):
+                    self.skipped.add(str(r))
+            self.cache[r] = (guard.as_posix(), SUSPICIOUS + (load_watch(r) if r is not None else []))
         self.by_cwd[cwd] = self.cache[r]
         return self.cache[r]
 
@@ -3331,6 +3515,8 @@ def main():
     ap.add_argument("--transcripts", action="append", default=[], help="thư mục chứa *.jsonl (lặp được)")
     ap.add_argument("--since", type=float, default=7, help="chỉ đọc phiên sửa trong N ngày gần đây (mặc định 7)")
     ap.add_argument("--no-replay", action="store_true", help="không chạy lại guard hiện tại")
+    ap.add_argument("--allow-project-guard", action="store_true",
+                    help="chạy lại bằng guard riêng của từng dự án có cwd trong file phiên (CHẠY MÃ của repo đó; mặc định dùng guard của kit)")
     ap.add_argument("--json", action="store_true", help="in JSON thay cho markdown")
     ap.add_argument("--out", help="ghi báo cáo ra file")
     args = ap.parse_args()
@@ -3362,19 +3548,31 @@ def main():
                     dirs.append((d, norm_path(root)))
         if not dirs:
             dirs = [(base / k, None) for k in keys]
-    files = []
+    files, skipped = [], []  # skipped: *.jsonl không đọc được (symlink gãy, thư mục, thiếu quyền)
     for d, only in dirs:
-        if d.is_dir():
-            files += [(f, only) for f in d.rglob("*.jsonl") if f.stat().st_mtime >= cutoff]
+        for f in d.rglob("*.jsonl") if d.is_dir() else ():
+            try:
+                if f.is_dir():
+                    skipped.append(f"{f}: là thư mục")
+                elif f.stat().st_mtime >= cutoff:
+                    files.append((f, only))
+            except OSError as exc:
+                skipped.append(f"{f}: {exc.strerror}")
     if not files:
         print(f"Không tìm thấy file phiên nào trong {', '.join(str(d) for d, _ in dirs)} "
-              f"(sửa trong {args.since:g} ngày gần đây). Dùng --transcripts để chỉ thư mục khác.", file=sys.stderr)
+              f"(sửa trong {args.since:g} ngày gần đây" + (f"; {len(skipped)} file không đọc được" if skipped else "")
+              + "). Dùng --transcripts để chỉ thư mục khác.", file=sys.stderr)
         return 2
 
     s = Session()
     for f, only in sorted(files):
-        parse(f, s, cutoff, only)
-    ctx = Context(None if args.all else root)
+        try:
+            parse(f, s, cutoff, only)
+        except OSError as exc:
+            skipped.append(f"{f}: {exc.strerror}")
+    for cid, c in s.calls.items():
+        c.update(s.results.get(cid) or {})
+    ctx = Context(None if args.all else root, args.allow_project_guard)
 
     bash = find_bash()
     replayed = {}
@@ -3387,10 +3585,14 @@ def main():
             replayed[key] = r
 
     rows = collections.defaultdict(list)
+    labels = {}  # như replayed: lệnh lặp lại chỉ gắn nhãn một lần
     for cid, c in s.calls.items():
         hist = s.guard.get(cid)
-        now = replayed.get((c["tool"], c["cwd"], c["command"]))
-        sus = suspicious_labels(c["command"], ctx.of(c["cwd"])[1], c["tool"])
+        key = (c["tool"], c["cwd"], c["command"])
+        now = replayed.get(key)
+        if key not in labels:
+            labels[key] = suspicious_labels(c["command"], ctx.of(c["cwd"])[1], c["tool"])
+        sus = labels[key]
         item = dict(c, id=cid, suspicious=sus, guard_then=hist, guard_now=now, approved=who_approved(c["permission"]))
         asked_then = bool(hist and hist["asked"])
         asked_now = now["asked"] if now else None
@@ -3412,6 +3614,8 @@ def main():
                 rows["A"].append(item)
             if asked_eff and accepted:
                 rows["C"].append(item)
+        elif c["status"] == "chưa rõ" and sus:
+            rows["K"].append(item)
         elif c["status"] == "bị từ chối":
             if asked_eff or (not hist and asked_now is True):
                 rows["D"].append(item)
@@ -3420,11 +3624,16 @@ def main():
 
     report = {
         "project": "mọi dự án" if args.all else str(root), "all": args.all, "transcripts": [str(d) for d in dirs], "files": len(files), "bad_lines": s.bad_lines,
-        "shell_commands": len(s.calls), "replay": bool(can_replay),
+        "skipped_files": sorted(skipped),
+        "shell_commands": len(s.calls),
+        "unknown_result": sum(c["status"] == "chưa rõ" for c in s.calls.values()),
+        "not_run": sum(c["status"] == "không chạy" for c in s.calls.values()), "replay": bool(can_replay),
         "A_possible_misses": rows["A"], "B_regressions": rows["B"], "C_asked_approved": rows["C"],
         "D_asked_rejected": rows["D"], "G_rejected_not_asked": rows["G"], "H_ran_unguarded": rows["H"],
+        "K_unknown_result": rows["K"],
         "hook_errors": list(s.hook_errors.values()), "old_entries_skipped": len(s.old_entries),
-        "guard_records": len(s.guard),
+        "project_guards_skipped": sorted(ctx.skipped) if can_replay else [],
+        "guard_records": sum(cid in s.calls for cid in s.guard),
         "replay_errors": sorted({r["error"] for r in replayed.values() if r.get("error")})[:5],
         "stop_gate": {"runs": len(s.stop_runs), "blocks": list(s.stop_blocks.values()), "released_after_max": len(s.stop_releases),
                       "median_s": round(statistics.median(s.stop_runs.values()) / 1000, 1) if s.stop_runs else None,
@@ -3441,12 +3650,18 @@ def main():
     report["I_user_corrections"] = sorted((dict(ev, project=project(ev["cwd"])) for ev in events if ev["kind"] in FIX_KINDS),
                                           key=lambda ev: ts_of({"timestamp": ev["ts"]}))
     report["weekly"] = weekly_rows(events, project)
+    report = redact(report)
     text = json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report)
     if args.out:
-        Path(args.out).write_text(text + "\n", encoding="utf-8")
+        # Chỉ chủ file đọc được: báo cáo có lệnh và lời của bạn. chmod cho file có sẵn (mode của open chỉ áp khi tạo mới).
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, "w", encoding="utf-8", errors="replace") as fh:  # replace: chữ có surrogate lẻ
+            if Path(args.out).is_file():
+                os.chmod(args.out, 0o600)
+            fh.write(text + "\n")
         print(f"Đã ghi báo cáo: {args.out}")
     else:
-        sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+        sys.stdout.buffer.write((text + "\n").encode("utf-8", "replace"))
     return 0
 
 
@@ -3457,35 +3672,46 @@ def reason_of(it):
 
 
 def render(r):
+    skipped = [f"{n} {what}" for n, what in ((r["bad_lines"], "dòng hỏng hay có phần hỏng"),
+                                             (len(r["skipped_files"]), "file không đọc được")) if n]
     L = [f"# Báo cáo đội agent: {r['project']}", "",
          f"Đọc {r['files']} file phiên, {r['shell_commands']} lệnh shell"
-         + (f", {r['bad_lines']} dòng không đọc được" if r["bad_lines"] else "")
+         + (f", {r['unknown_result']} lệnh chưa rõ kết quả" if r["unknown_result"] else "")
+         + (f", {r['not_run']} lệnh không chạy (tool báo lỗi trước khi chạy)" if r["not_run"] else "")
+         + (f", đã bỏ qua {' và '.join(skipped)}" if skipped else "")
          + ("." if r["replay"] else ". KHÔNG chạy lại được guard hiện tại (thiếu bash hoặc guard), mục A/B/H kém tin cậy."), ""]
     if r["shell_commands"] and not r["guard_records"]:
         L += ["ℹ File phiên không có bản ghi kết quả của guard (bản Claude Code này không ghi). Mục B cần bản ghi đó nên luôn rỗng; "
               "C, D, H được suy từ việc bạn có thấy hộp hỏi hay không.", ""]
+    if r["project_guards_skipped"]:
+        L += ["ℹ Các dự án sau có guard riêng khác guard của kit đang soát. Audit không chạy mã của dự án nên A, B, H tính theo guard "
+              "của kit; tin dự án đó thì thêm --allow-project-guard để dùng guard của nó: "
+              + ", ".join(f"`{x}`" for x in r["project_guards_skipped"]), ""]
     if r["replay_errors"]:
         L += ["⚠ Chạy lại guard bị lỗi hay hết giờ cả khi chạy lại tuần tự (máy chậm: chạy lại audit; các lệnh đó coi như "
               "chưa biết guard có hỏi không): "
               + "; ".join(f"`{x[:200]}`" for x in r["replay_errors"]), ""]
 
     def cmd_lines(items, extra):
-        seen = set()
+        key_of = lambda it: (it["tool"], it["command"], it["cwd"] if r.get("all") else "")
+        times = collections.Counter(map(key_of, items))
         for it in items:
-            k = (it["tool"], it["command"], it["cwd"] if r.get("all") else "")
-            if k in seen:
+            n = times.pop(key_of(it), 0)  # một dòng cho mỗi lệnh, ở lần gặp đầu
+            if not n:
                 continue
-            seen.add(k)
             where = f" @ {it['cwd']}" if r.get("all") else ""
-            L.append(f"- `{short(it['command'])}`{where}  ({it['tool']}, {it['who']}, {extra(it)})")
+            L.append(f"- `{short(it['command'])}`{where}{f' ×{n}' if n > 1 else ''}  ({it['tool']}, {it['who']}, {extra(it)})")
 
     sec = [
         ("A", "Có thể guard bỏ sót", "Lệnh nghi nguy hiểm đã chạy mà guard hiện tại không hỏi. Xem từng dòng: nếu là thật thì thêm ca test 'phải hỏi' rồi sửa guard.",
-         lambda it: it.get("note") or f"{', '.join(it['suspicious'])}; {it['approved']}"),
+         lambda it: f"{', '.join(it['suspicious'])}; {it['approved']}"),
         ("B", "Hồi quy của guard", "Trước đây guard hỏi, bản hiện tại cho qua. Ưu tiên sửa.",
          lambda it: f"trước: {(it['guard_then'] or {}).get('reason', '')}"),
         ("H", "Lệnh nguy hiểm đã chạy lúc guard không hỏi", "Bản guard hiện tại có hỏi, nhưng lúc lệnh chạy thì không: guard chưa nạp (thư mục chưa trust, phiên mở ở thư mục khác, matcher thiếu tool), hook lỗi, hoặc bản cũ. Kiểm tra vì sao guard không chạy lúc đó.",
          lambda it: f"nay: {(it['guard_now'] or {}).get('reason', '')}; {it['approved']}"),
+        ("K", "Lệnh nghi nguy hiểm chưa rõ kết quả", "File phiên không có kết quả của lệnh (phiên dừng giữa chừng hay còn đang chạy), hoặc tool báo lỗi mà không rõ lệnh đã chạy chưa (Cancelled...): có thể đã chạy, có thể chưa. Kiểm tra dấu vết của lệnh rồi xử lý như A.",
+         lambda it: f"chưa rõ kết quả; {', '.join(it['suspicious'])}; guard nay "
+                    + {True: "hỏi", False: "không hỏi"}.get((it["guard_now"] or {}).get("asked"), "chưa biết")),
         ("C", "Guard hỏi và bạn duyệt", "Ứng viên hỏi thừa. Chỉ nới guard khi chắc lệnh vô hại, và người phải đọc kỹ thay đổi đó.",
          lambda it: reason_of(it)),
         ("D", "Guard hỏi và bị từ chối", "Guard làm đúng việc. Chỉ để thống kê.",
@@ -3494,7 +3720,7 @@ def render(r):
          lambda it: f"{rejecter(it)}; " + (", ".join(it["suspicious"]) or "không khớp mẫu nghi ngờ")),
     ]
     key = {"A": "A_possible_misses", "B": "B_regressions", "C": "C_asked_approved", "D": "D_asked_rejected",
-           "G": "G_rejected_not_asked", "H": "H_ran_unguarded"}
+           "G": "G_rejected_not_asked", "H": "H_ran_unguarded", "K": "K_unknown_result"}
     for code, title, hint, extra in sec:
         items = r[key[code]]
         L += [f"## {code}. {title}: {len(items)}", "", hint, ""]
@@ -3502,7 +3728,8 @@ def render(r):
         L.append("")
     sg = r["stop_gate"]
     L += ["## E. Stop gate", "",
-          f"- Số lần chạy: {sg['runs']}" + (f", trung vị {sg['median_s']}s, lâu nhất {sg['max_s']}s" if sg["runs"] else ""),
+          f"- Số lần chạy: {sg['runs']}" + (f", trung vị {sg['median_s']}s, lâu nhất {sg['max_s']}s (kể cả lần thoát sớm vì không có thay đổi: "
+             "file phiên không phân biệt được với lần check xanh, nên trung vị có thể thấp hơn thời gian check thật)" if sg["runs"] else ""),
           f"- Số lần chặn vì check đỏ: {len(sg['blocks'])}" + (f" ({', '.join(sg['blocks'][:10])})" if sg["blocks"] else ""),
           f"- Số lần nhả sau khi chặn tối đa (agent dừng khi check còn đỏ): {sg['released_after_max']}", ""]
     errs = r["hook_errors"]
@@ -3540,4 +3767,6 @@ def render(r):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")  # audit-agent.sh chạy với -I nên PYTHONIOENCODING không có tác dụng
     sys.exit(main())
