@@ -1034,6 +1034,9 @@ SHAPES = {
     "sh -ec echo 'a'": lambda c: "sh -ec " + sq("echo 'a'; " + c),
     "bash -xc 'a'\"$X\"'b'": lambda c: "bash -xc 'echo '\"$X\"'; '" + sq(c),
     "docker exec bash -lc heredoc": lambda c: "docker exec web bash -lc " + sq("cat > f <<'EOF'\n# don't\nEOF\n" + c),
+    "ssh h -- '…'": lambda c: "ssh -t h -- " + sq(c),
+    "sshpass ssh h '…'": lambda c: 'sshpass -p "$PW" ssh -o StrictHostKeyChecking=no u@h ' + sq("cd /app && " + c),
+    "ssh h \\⏎ '…'": lambda c: "ssh -i k \\\n  u@h \\\n  " + sq(c),
     "ssh h <<EOF": lambda c: "ssh -T u@h <<'EOF'\ncd /app\n# don't\n" + c + "\nEOF",
     "ssh h 'script -qc'": lambda c: "ssh h " + sq("script -qc " + sq(c) + " /dev/null"),
     "bash -c 'su -c'": lambda c: "bash -c " + sq("su - app -c " + sq(c)),
@@ -3813,6 +3816,10 @@ for cmd in ("git commit -m \"$(cat <<'EOF'\nfix: don't rm -rf src\n\ngit push --
             'echo "$(date) rm -rf src"', 'echo "a $(date) b; git push --force origin main"',
             'S="$(cd "$(dirname "$0")" && pwd)"; cd /tmp/x && rm -rf y', "ssh h 'rm -rf /tmp/x'", "ssh h 'ls; echo \"rm -rf src\"'",
             "bash -lc " + shp.sq("echo 'rm -rf src'"), "bash -lc 'echo '\\''a'\\''; rm -rf /tmp/x'", 'D="$(mktemp -d)"; echo "$(ls "$D")"',
+            # thân heredoc dữ liệu có ví dụ `bash -c '…'` (tài liệu, script Python): chữ, không phải lệnh
+            "cat > a.md <<'EOF'\nVí dụ: bash -lc 'echo \"$(date)\"; rm -rf src'\nEOF",
+            "cat > lab.py <<'E'\nC = [\"bash -c 'su -c \\\"rm -rf src\\\"'\", 'x=\"$(git push --force)\"']\nE\npython3 lab.py",
+            "bash -c 'cat > a.md <<EOF\nbash -lc \"su -c \\\"rm -rf src\\\"\"\nEOF'",
             'echo "$((1 << 2)) git push --force"', "grep -c 'git push --force' \"$(ls f)\""):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS)
     check(got == [], f"chữ trong nháy hay thân vô hại không được thành nghi: {cmd!r}: {got!r}")
@@ -5236,7 +5243,9 @@ if not skip8:
                          "docker exec web bash -c 'rm -rf src'", "ls && rm -rf src", "mkdir -p a && rm -rf src",
                          "npm test && rm -rf src", "cd khac && rm -rf src", "bash -c 'cd khac && rm -rf src'",
                          "test -d khac && rm -rf src", "bash -c 'test -d khac && rm -rf src'", "[ -d khac ] && rm -rf src",
-                         "false || sudo rm -rf src", "cat <<'EOF' | sudo sh\nrm -rf src\nEOF", "r\\m -rf src", "xargs rm -rf < f")]:
+                         "false || sudo rm -rf src", "cat <<'EOF' | sudo sh\nrm -rf src\nEOF", "r\\m -rf src", "xargs rm -rf < f",
+                         "cat f && rm -rf src", "read -r a && rm -rf src", "mapfile -t D < f && rm -rf src",
+                         "bash ./x.sh && rm -rf src", "cat f | bash")]:
         got = judge(cmd)
         if got[0] != want:
             fails.append(f"cổng lệnh mất nhãn: {cmd!r} phải là {want or 'vô hại'!r}, được {got}")
