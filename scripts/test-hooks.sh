@@ -2466,6 +2466,8 @@ case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh �
 new_repo "$tmp/dec main" main
 mkdir -p "$tmp/dec main/sub"
 new_repo "$tmp/dec feat" feat/z
+git -C "$tmp/dec main" branch feat/x
+git -C "$tmp/dec main" branch feat/q
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
 git merge feat/x
 git merge --no-ff feat/x -m "gộp feat/x"
@@ -2494,6 +2496,28 @@ git -C "../dec feat" switch feat/z; git merge feat/x
 cd "../dec feat" && git -C "../dec main" merge feat/x
 cd "../dec feat" && cd "../dec main" && git merge feat/x
 git checkout nope/x || git merge feat/x
+npm test && cd "../dec feat"; git merge feat/x
+test -d nodir && cd "../dec feat" ; git merge --no-ff feat/x
+git switch feat/khongco; git merge feat/x
+git switch feat/khongco && git merge feat/x
+git checkout nosuch; git merge feat/x
+git checkout -b feat/q; git merge feat/x
+git checkout feat/q; git merge feat/x
+npm test && git checkout feat/q; git merge feat/x
+echo "da git checkout feat/q" && git merge feat/x
+echo da git checkout feat/q && git merge feat/x
+git commit -qm "bo git checkout feat/q" && git merge feat/x
+git checkout src/gone.js && git merge feat/x
+git checkout HEAD && git merge feat/x
+git checkout -b main2 && git checkout main && git merge feat/x
+GIT_DIR="../dec feat/.git" git checkout feat/q && git merge feat/x
+git --git-dir="../dec feat/.git" --work-tree="../dec feat" checkout feat/q && git merge feat/x
+git checkout feat/q && git branch -M main && git merge feat/x
+git checkout feat/q && git co main && git merge feat/x
+git checkout feat/q | cat && git merge feat/x
+git checkout feat/q & git merge feat/x
+git merge --ff-only --no-ff feat/x
+git merge feat/x -m "sau git merge --abort x"
 git checkout feat/x && cd "../dec main" && git merge feat/x
 echo "a; cd ../dec\ feat ; b" && git merge feat/x
 echo 'a; cd .. ; b' && git merge feat/x
@@ -2550,8 +2574,12 @@ git pull
 git checkout -b feat/y && git commit -m "merge x"
 git checkout feat/x && git merge main
 git switch feat/x && git merge --no-ff origin/main
-git checkout -b feat/y; git merge feat/x
+git checkout -b feat/y && git merge feat/x
+git fetch -q origin 2>/dev/null && git checkout feat/q && git pull && git merge main 2>&1 | tail -3
+git checkout -b feat/y && git checkout feat/q && git checkout feat/y && git merge main
+git merge --ff-only "origin/main"
 cd "../dec feat" && git merge origin/main
+cd "../dec feat" && git merge main; git status
 cd "../dec feat" && git fetch origin && git merge main 2>&1 | tail -5
 git -C "../dec feat" merge main
 grep -rn "git merge" docs
@@ -2924,6 +2952,11 @@ for mode in $modes; do
     *'lệnh quá dài để kiểm kịp'*) ok ;;
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
+done
+# Lệnh cd, checkout có điều kiện, chữ trong comment: merge vẫn chạy trên nhánh chính.
+for c in "if [ -f nofile ]; then${nl}  cd \"../dec feat\"${nl}fi${nl}git merge feat/x" "npm test && cd \"../dec feat\"${nl}git merge feat/x" \
+  "if true; then${nl}git checkout feat/q${nl}fi${nl}git merge feat/x" "# sau khi git checkout feat/q${nl}git merge feat/x"; do
+  expect_guard ask "$c" "$tmp/dec main"
 done
 # Tìm chỗ merge chạy bằng một regex trải cả dòng thì `git git git …` ~96 KB thành bậc hai: quá timeout, merge vào main lọt.
 out="$(bash_input "$(printf 'git %.0s' $(seq 24000)); git merge feat/x" "$tmp/dec main" |
