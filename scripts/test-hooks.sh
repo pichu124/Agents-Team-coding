@@ -2958,13 +2958,16 @@ for c in "if [ -f nofile ]; then${nl}  cd \"../dec feat\"${nl}fi${nl}git merge f
   "if true; then${nl}git checkout feat/q${nl}fi${nl}git merge feat/x" "# sau khi git checkout feat/q${nl}git merge feat/x"; do
   expect_guard ask "$c" "$tmp/dec main"
 done
-# Tìm chỗ merge chạy bằng một regex trải cả dòng thì `git git git …` ~96 KB thành bậc hai: quá timeout, merge vào main lọt.
-out="$(bash_input "$(printf 'git %.0s' $(seq 24000)); git merge feat/x" "$tmp/dec main" |
-  LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
-case "$out" in
-  *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
-  *) bad "guard phải hỏi vì merge vào nhánh chính, không phải vì hết giờ: 24000 chữ git rồi git merge → [$out]" ;;
-esac
+# Bộ đọc chỗ merge chạy có vài bước bậc hai (`git git git …`, dãy dấu cách dài): không được chạy trên lệnh dài, quá timeout thì
+# merge vào main lọt.
+for c in "$(printf 'git %.0s' $(seq 24000))" "echo $(printf '%120000s' x)"; do
+  out="$(bash_input "$c; git merge feat/x" "$tmp/dec main" |
+    LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto guard_timeout=5 hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
+  case "$out" in
+    *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
+    *) bad "guard phải hỏi vì merge vào nhánh chính trong 5 giây: ${#c} byte trước git merge, $(printf '%.20s' "$c")… → [$out]" ;;
+  esac
+done
 # Ngân sách thời gian (4.3): các trần trên đếm việc chứ không đếm giây, máy chậm (runner CI, bash 3.2 + awk BWK) vẫn có thể
 # quá timeout của hook dưới mọi trần, và Claude Code cho lệnh chạy mà không hỏi. Guard quá 6 giây thì hỏi; KIT_GUARD_SECS
 # (0–5) chỉ hạ ngưỡng, SECONDS từ môi trường bị đặt lại. Chỉ mode auto; git, tr giả chậm để ca tất định.
