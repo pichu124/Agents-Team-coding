@@ -1464,12 +1464,18 @@ if [ -z "$reason" ]; then
               return t ~ /^[-~]/ ? "" : t
             }
             {
-              if (!match($0, /git([^;&|]*[ \t])?merge/)) exit 1
-              h = substr($0, 1, RSTART - 1); w = substr($0, RSTART, RLENGTH); a = tolower($0)
-              if (gsub(/git([^;&|]*[ \t])?merge/, "&", a) != 1 || a ~ /git_dir|git_work_tree|--git-dir|--work-tree/) exit 1
-              gsub(/&&/, ";", h)
-              n = split(h, p, ";")
-              if (p[n] !~ /^[ \t]*$/) exit 1
+              # Tách lệnh rồi mới tìm chữ, không dùng một regex trải qua cả dòng: `git git git …` dài thành bậc hai.
+              if (tolower($0) ~ /git_dir|git_work_tree|--git-dir|--work-tree/) exit 1
+              gsub(/2>&1/, "")
+              k = split(tolower($0), c, /[;&|]+/)
+              for (i = 1; i <= k; i++) if (c[i] ~ /merge/ && c[i] ~ /git/) m++
+              if (m != 1) exit 1
+              gsub(/&&/, ";")
+              k = split($0, p, ";")
+              for (n = 1; n <= k; n++) if (p[n] ~ /merge/ && p[n] ~ /git/) break
+              if (n > k) exit 1
+              w = p[n]
+              sub(/^[ \t]+/, "", w)
               for (i = 1; i < n; i++) {
                 if (p[i] ~ /^[ \t]*(cd|pushd)[ \t]/) {
                   sub(/^[ \t]*(cd|pushd)[ \t]/, "", p[i]); t = tgt(p[i])
@@ -1481,9 +1487,10 @@ if [ -z "$reason" ]; then
                   if (l ~ /checkout|switch/) sw = 1
                 }
               }
-              if (w !~ /^git[ \t]+merge$/) {
-                if (sw || w !~ /^git[ \t]+-C[ \t].*[ \t]merge$/) exit 1
-                sub(/^git[ \t]+-C/, "", w); sub(/merge$/, "", w); t = tgt(w)
+              if (w !~ /^git[ \t]+merge([ \t]|$)/) {
+                if (sw || !match(w, /^git[ \t]+-C[ \t]+("[^"]*"|\047[^\047]*\047|[^ \t"\047]+)[ \t]+merge([ \t]|$)/)) exit 1
+                w = substr(w, 1, RLENGTH)
+                sub(/^git[ \t]+-C/, "", w); sub(/merge[ \t]*$/, "", w); t = tgt(w)
                 if (t == "") exit 1
                 o = o "P" t "\n"
               }

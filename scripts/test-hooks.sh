@@ -2552,6 +2552,7 @@ git checkout feat/x && git merge main
 git switch feat/x && git merge --no-ff origin/main
 git checkout -b feat/y; git merge feat/x
 cd "../dec feat" && git merge origin/main
+cd "../dec feat" && git fetch origin && git merge main 2>&1 | tail -5
 git -C "../dec feat" merge main
 grep -rn "git merge" docs
 grep -rn 'git merge feat/x' docs | head
@@ -2924,6 +2925,13 @@ for mode in $modes; do
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
 done
+# Tìm chỗ merge chạy bằng một regex trải cả dòng thì `git git git …` ~96 KB thành bậc hai: quá timeout, merge vào main lọt.
+out="$(bash_input "$(printf 'git %.0s' $(seq 24000)); git merge feat/x" "$tmp/dec main" |
+  LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
+case "$out" in
+  *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
+  *) bad "guard phải hỏi vì merge vào nhánh chính, không phải vì hết giờ: 24000 chữ git rồi git merge → [$out]" ;;
+esac
 # Ngân sách thời gian (4.3): các trần trên đếm việc chứ không đếm giây, máy chậm (runner CI, bash 3.2 + awk BWK) vẫn có thể
 # quá timeout của hook dưới mọi trần, và Claude Code cho lệnh chạy mà không hỏi. Guard quá 6 giây thì hỏi; KIT_GUARD_SECS
 # (0–5) chỉ hạ ngưỡng, SECONDS từ môi trường bị đặt lại. Chỉ mode auto; git, tr giả chậm để ca tất định.
