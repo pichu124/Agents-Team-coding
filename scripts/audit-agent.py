@@ -154,7 +154,7 @@ def load_watch(root):
     return pats
 
 
-# keep_shell_heredocs(bash=True), port vibrant-pascal 970114a: tên heredoc là cả một từ shell (`EOF-PY`, `E"O"F`, `'E-X'`,
+# Toán tử heredoc (keep_shell_heredocs): tên heredoc là cả một từ shell (`EOF-PY`, `E"O"F`, `'E-X'`,
 # `<<\EOF`, `$'E'`, `$'\x45'`, `$"E"`, `E\`⏎`F` nối dòng, `EOF\r`, tên mở bằng chữ số: bash chỉ tách từ ở dấu cách, tab,
 # xuống dòng): có phần trong nháy hay sau `\` thì thân không được thay biến, dòng đóng đúng bằng tên đã bỏ nháy (UNQUOTE_X,
 # `$'…'` giải mã như bash: ansi_c; `<<-`: bỏ tab đầu). Từ dừng ở chỗ không phải dấu tách (nháy chưa đóng) hay tên nhiều
@@ -173,20 +173,13 @@ ANSI_C_X = re.compile(r"\\(?:([abeEfnrtv])|([\\'\"?])|([0-7]{1,3})|x([0-9A-Fa-f]
 # `echo '))'`); `<<` nằm trong một khớp như vậy (`let 'x=1<<2'`, `# a<<b`, `\<<E`) không phải toán tử heredoc.
 ARITH_X = re.compile(r"\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*(?:'|\Z)|\"(?:[^\"\\]|\\[\s\S])*(?:\"|\Z)|'[^']*(?:'|\Z)"
                      r"|(?:^|[\s;&|()<>])#[^\n]*|(?P<dp>\$?\(\()|(?P<dc>\)\))|(?P<bo>\$\[)|(?P<b>[\[\]])", re.MULTILINE)
-# ARITH_XT (cách đọc strict=3, chỉ bash): như ARITH_X, thêm cặp backtick là một khớp: nháy lẻ trong backtick không mở chuỗi nuốt
-# `<<`, `<<<` phía sau (`` x=`echo a"` `` ⏎ `cat <<EOF` ⏎ … `$(rm -rf src)`: reviewer PR #103). Cặp backtick có `<<` bên
-# trong (`` `cat <<'EOF'` …``) không là một khớp, để heredoc trong nó vẫn mở: thân dữ liệu không thành lệnh. Là cách đọc
-# cộng thêm, không thay ARITH_X ở strict=2: nháy lẻ trước backtick có `<<` (`` x=`echo it's`; y=`cat <<EOF` `` ⏎ `rm -rf src`)
-# thì ARITH_X mới thấy lệnh dưới đó (reviewer PR #105).
+# ARITH_XT (tick=2): thêm cặp backtick là một khớp: nháy lẻ trong backtick không mở chuỗi nuốt `<<` phía sau (`` x=`echo a"` `` ⏎
+# `cat <<EOF` ⏎ … `$(rm -rf src)`). Cặp backtick có `<<` bên trong thì không, để heredoc trong nó vẫn mở. Đọc cạnh ARITH_X: nháy lẻ
+# trước backtick có `<<` (`` x=`echo it's`; y=`cat <<EOF` `` ⏎ `rm -rf src`) thì chỉ ARITH_X thấy lệnh dưới đó.
 ARITH_XT = re.compile(r"\\[\s\S]|`(?:[^`\\<]|\\[\s\S]|<(?!<))*`|" + ARITH_X.pattern, re.MULTILINE)
-# ARITH_XS (cách đọc strict=4, chỉ bash): như ARITH_X, thêm lệnh thay thế đóng trên cùng dòng (cặp backtick, `$(…)` không lồng
-# ngoặc) là một khớp: `<<` trong nó mở heredoc có thân rỗng (bash, zsh đóng nó ở backtick đóng; zsh cả ở `)`), nên
-# các dòng sau là lệnh (`` echo `cat <<'EOF'` `` ⏎ `rm -rf src` ⏎ `EOF`: xoá src). Lệnh thay thế kéo qua nhiều dòng thì không
-# khớp: heredoc trong nó vẫn mở, thân là dữ liệu.
-# Nhánh `$(…)` biết nháy (`)` trong nháy không đóng nó) và không khớp khi có comment (`#` đầu từ: comment có thể chứa `)`);
-# `#` giữa từ (`a#b`) là chữ (reviewer PR #109). Backtick kéo qua nhiều dòng không là một khớp: mọi cách nhận nó bằng regex
-# đều lệch với backtick đóng mồ côi sau thân heredoc của một backtick nhiều dòng (reviewer PR #109 lần bốn, năm, sáu); muốn bắt
-# phải theo dõi trạng thái trong vòng dò heredoc (việc riêng, xem docs 2.8).
+# ARITH_XS (tick=3): thêm lệnh thay thế đóng trên cùng dòng (cặp backtick, `$(…)` không lồng ngoặc, không có comment) là một khớp:
+# `<<` trong nó mở heredoc có thân rỗng, nên các dòng sau là lệnh (`` echo `cat <<'EOF'` `` ⏎ `rm -rf src` ⏎ `EOF`: xoá src).
+# Lệnh thay thế kéo qua nhiều dòng thì không khớp: heredoc trong nó vẫn mở, thân là dữ liệu.
 ARITH_XS = re.compile(r"\\[\s\S]|`(?:[^`\\\n]|\\[^\n])*`"
                       r"|\$\((?:[^()'\"#\\\n]|(?<=[^\s;&|()<>])#|\\[^\n]|'[^'\n]*'|\"(?:[^\"\\\n]|\\[^\n])*\")*\)|"
                       + ARITH_X.pattern, re.MULTILINE)
@@ -194,10 +187,10 @@ ARITH_XS = re.compile(r"\\[\s\S]|`(?:[^`\\\n]|\\[^\n])*`"
 
 # Cách dò phần không phải toán tử heredoc, theo tick của shell_text.
 ARITH = {1: ARITH_X, 2: ARITH_XT, 3: ARITH_XS}
-# Here-string `<<<` (keep_shell_heredocs(bash=True)): từ sau toán tử. Đưa vào shell (`bash <<< 'rm -rf src'`, `cat <<< …
+# Here-string `<<<` (here_strings): từ sau toán tử. Đưa vào shell (`bash <<< 'rm -rf src'`, `cat <<< …
 # | bash`) thì chuỗi là lệnh, như thân heredoc.
 HERESTR_X = re.compile(r"<<<[ \t]*(\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|(?:[^\s;&|()<>\\'\"]|\\[\s\S])+)")
-# Phép gán hay env (kèm phép gán) trước shell sau ống vẫn là ống vào shell (`| X=1 bash`, `| env bash`, 2.8).
+# Phép gán hay env (kèm phép gán) trước shell sau ống vẫn là ống vào shell (`| X=1 bash`, `| env bash`).
 # Giá trị gán không qua `|;&<>()`: `\S*` nuốt cả `| x=<<<a…` nên mỗi here-string quét tới cuối dòng, bậc hai (reviewer).
 PIPE_PREFIX = r"(?:[A-Za-z_]\w*=[^\s;&|<>()]*\s+)*(?:env\s+(?:[A-Za-z_]\w*=[^\s;&|<>()]*\s+)*)?"
 HS_PIPE_PREFIX = r"(?:[A-Za-z_]\w*=[^ \t\n;&|<>()]*[ \t]+)*(?:env[ \t]+(?:[A-Za-z_]\w*=[^ \t\n;&|<>()]*[ \t]+)*)?"
@@ -221,12 +214,11 @@ LINE_JOIN = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")  # `\` + xuống dòng mà `\`
 # Dòng dấu mở thân heredoc đưa vào shell (OPEN: <<EOF, shell cha thay biến trong thân; OPEN_RAW: <<'EOF', không thay) và
 # dòng dấu đóng (keep_shell_heredocs). Khác \0 của kho chuỗi trong nháy. NOT_LAST theo sau dấu mở khi trên dòng mở, sau
 # toán tử heredoc, còn lệnh (`bash <<'EOF' && cd x && bash`): shell nhận thân không phải lệnh cuối dòng. SNAP đánh dấu chỗ
-# toán tử heredoc trên dòng mở: env của thân chụp tại đó, trước lệnh sau toán tử (segments, cách đọc parent_env và strict).
+# toán tử heredoc trên dòng mở: env của thân chụp tại đó, trước lệnh sau toán tử (segments).
 OPEN, OPEN_RAW, CLOSE, NOT_LAST, SNAP = "\x02", "\x03", "\x01", "\x04", "\x05"
-# segments(strict=True) dời SNAP từ chỗ toán tử tới cuối lệnh chứa toán tử: trước `;`, `&&`, `|`, `&` chạy nền (không phải
+# snap_to_end dời SNAP từ chỗ toán tử tới cuối lệnh chứa toán tử: trước `;`, `&&`, `|`, `&` chạy nền (không phải
 # `&>`, `>&`), xuống dòng hay chuỗi `\` không có chữ theo sau. Cùng đoạn nên env chụp vẫn vậy, nhưng SNAP không chen giữa
-# shell và cờ (`bash <<EOF +e -c '…'`: SHELL_C, SHELL_C_BODY_STRICT vẫn khớp) hay ngay trước `#`, và `\` trước xuống dòng
-# còn nguyên cho LINE_JOIN. Phần trước SNAP là lệnh nhận thân cùng các lệnh chạy nền trước nó: gán tạm của lệnh đó vào env
+# shell và cờ (`bash <<EOF +e -c '…'`: SHELL_C, SHELL_C_BODY vẫn khớp) hay ngay trước `#`. Phần trước SNAP là lệnh nhận thân cùng các lệnh chạy nền trước nó: gán tạm của lệnh đó vào env
 # của shell con, phép gán sau `&` (`bash <<EOF & D=x`) chạy sau khi shell con đã tách ra thì không.
 SNAP_END = re.compile(SNAP + r"((?:[^\n;&|\\]|(?<=[<>])&|&(?=>)|\\+(?=[^\n;&|\\]))*)(?=(\n|$)?)")
 # Lệnh nhận thân heredoc là chính shell cục bộ: thân chạy ở thư mục của nó. Không nhận `ssh h bash`, `env -C / bash`...
@@ -252,106 +244,12 @@ QUOTED_XB = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|" + _QUOTED_X, re.MULTILINE)
 QUOTED_XBT = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|`(?:[^`\\]|\\.)*`|" + _QUOTED_X, re.MULTILINE)
 
 
-# Thân -c cho segments(exact=True) gỡ ra: shell, các cờ, một cụm cờ có chữ c (-c, -lc, -ec), `--` nếu có, rồi chuỗi nháy
-# đơn hay kép. Shell mở ở mọi chỗ `\b` của 96f49a6 nhận, cả sau `-` (`git-bash`, `-bash`). Cờ trước cụm c: `-x`,
-# `--tên`, cụm kết thúc bằng o kèm tên (`-o pipefail`, `+O extglob`, `-euo pipefail`). Tên mở bằng `\w`, không bằng `-`:
-# `-o -o …` chỉ tách được một cách, không backtrack mũ. Không `-` nào trong cờ đứng ngay trước shell + khoảng trắng, tên
-# không là shell: lần khớp từ một shell không đi qua chỗ một shell khác mở (`bash -o bash -o …`, `--bash --bash …`,
-# `--x-bash …` quét lại tới cuối từ mỗi shell: bậc hai), thân vẫn được gỡ từ shell sau. Cụm c tìm chữ c bằng lookahead
-# rồi lấy trọn cụm: `[A-Za-z]*c[A-Za-z]*` backtrack bậc hai trên cụm dài nhiều chữ c.
-_SHELL_C_HEAD = (r"(?<!\w)((?:bash|sh|zsh|dash)(?:\.exe)?)"
-                 r"(?:\s+(?:--?(?!(?:bash|sh|zsh|dash)\s)\w(?:\w|-(?!(?:bash|sh|zsh|dash)\s))*"
-                 r"|[-+][A-Za-z]*o\s+(?!(?:bash|sh|zsh|dash)\b)\w+))*?"
-                 r"\s+-(?=[A-Za-z]*c)[A-Za-z]+(?:\s+--)?\s+")
-SHELL_C_BODY = re.compile(_SHELL_C_HEAD + r"('[^']*'|\"(?:[^\"\\]|\\.)*\")", re.IGNORECASE)
-# Thân -c viết theo nháy của PowerShell (reviewer PR #110 lần sáu): nháy đơn có `''` là một `'` chữ, nháy kép thoát bằng
-# backtick hay `""`, here-string `@'`/`@"` mở cuối dòng (phần đóng `'@`/`"@` đầu dòng tìm riêng trong shell_c_bodies: lazy
-# tới cuối lệnh ở mỗi chỗ mở là bậc hai).
-PS_SHELL_C_BODY = re.compile(_SHELL_C_HEAD + r"(@['\"][ \t]*\r?\n|'(?:[^']|'')*'|\"(?:[^\"`]|`[\s\S]|\"\")*\")",
-                             re.IGNORECASE)
-PS_BACKTICK = re.compile(r"`([\s\S])|\"\"")
-PS_BACKTICK_CHARS = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b"}
-NO_QUOTES = str.maketrans("", "", "'\"`")
-# Đầu một câu lệnh trong thân đã bỏ nháy (thân nối bằng NUL, mở bằng NUL): sau NUL, xuống dòng, `;`, `&`, `|`, `(`, `{`, `!`
-# hay từ khoá mở lệnh, kèm mọi khoảng trắng theo sau (reviewer PR #110 lần bảy, lần tám: không giới hạn độ dài khoảng trắng).
-# Vị trí đầu câu lệnh là chỗ kết thúc của mỗi lần khớp.
-STMT_START = re.compile(r"(?:[\0\n;&|({!]|(?<![\w-])(?:then|do|else|elif|if|while|until|time)[ \t])[ \t]*")
-
-
-class ShBodies:
-    """Thân shell lồng của một lệnh PowerShell, để biết một đoạn có nằm trong thân không (contains), tính một lần mỗi lệnh.
-    - raw: các thân gỡ theo bash (shell_c_bodies, đúng tập của 7f74e11) nối bằng NUL; đoạn là chuỗi con nguyên văn thì nằm
-      trong thân, như 7f74e11.
-    - flat: mọi thân, cả thân gỡ theo nháy PowerShell (`''`, here-string, reviewer lần sáu), bỏ nháy và backtick, nối bằng
-      NUL. Bỏ ký tự ở cả hai phía giữ quan hệ chuỗi con: đoạn mà các cách đọc PowerShell tách ra còn dính nháy thừa vẫn
-      khớp. Chỉ khớp ở đầu một câu lệnh (starts, STMT_START): Remove-Item ngoài thân trùng chữ mà thân echo, grep hay
-      here-string nhắc tới không khớp (lần bảy, tám). Thân gỡ theo PowerShell không so nguyên văn ở mọi chỗ: lần tám.
-    - Tuyến tính: starts tính một lần; kết quả nhớ theo chuỗi đã bỏ nháy (nhiều đoạn cùng chuỗi chỉ tìm một lần); tổng số
-      ký tự mà các chỗ trùng xét qua mọi đoạn phải so (mỗi chỗ trùng so đủ độ dài chuỗi: chỗ trùng chồng nhau của chuỗi có
-      chu kỳ, reviewer lần chín) không quá hai lần độ dài flat cộng 4096, quá thì coi là trong thân (đọc thêm theo bash:
-      chỉ thêm nhãn).
-    - Thân here-string đọc với dòng đóng chỉ ở cột đầu (col0) mà bản cho phép khoảng trắng không có nằm ở phần riêng (flat,
-      starts, ngân sách riêng): phần của bản trước giữ y nguyên ngân sách, contains là hoặc của hai phần nên chỉ thêm nhãn
-      (reviewer PR #113: thân col0 nối chung làm ngân sách lớn ra, đoạn có chu kỳ thôi được coi là trong thân, mất nhãn)."""
-    def __init__(self, cmd):
-        self.cmd, self.any = cmd, None
-
-    def load(self):  # lười: lệnh không có đoạn xoá đệ quy nào thì không gỡ thân
-        cmd = self.cmd
-        self.raw = "\0".join(shell_c_bodies(cmd))
-        bodies = shell_c_bodies(cmd, ps=True, col0s=(False,))
-        seen = set(bodies)
-        extra = [b for b in shell_c_bodies(cmd, ps=True) if b not in seen]
-        self.any = bool(bodies or extra)
-        self.parts = [ShFlat(b) for b in (bodies, extra) if b]
-        self.memo = {}
-
-    def contains(self, full):
-        if self.any is None:
-            self.load()
-        f = full.strip()
-        if not self.any or not f:
-            return False
-        if f in self.raw:
-            return True
-        n = f.translate(NO_QUOTES)
-        if not n:
-            return False
-        if n not in self.memo:
-            self.memo[n] = any(p.find(n) for p in self.parts)
-        return self.memo[n]
-
-
-class ShFlat:
-    """Một phần của ShBodies: các thân bỏ nháy và backtick nối bằng NUL, chỗ mở câu lệnh, ngân sách so chuỗi riêng."""
-    def __init__(self, bodies):
-        self.flat = "\0" + "\0".join(bodies).translate(NO_QUOTES)
-        self.starts = {m.end() for m in STMT_START.finditer(self.flat)}
-        self.budget = 2 * len(self.flat) + 4096
-
-    def find(self, n):
-        i = self.flat.find(n)
-        while i >= 0:
-            if i in self.starts:
-                return True
-            self.budget -= len(n)
-            if self.budget < 0:
-                return True
-            i = self.flat.find(n, i + 1)
-        return False
-# Thân -c cho segments(strict=True) gỡ ra: shell, các cờ, một cụm cờ có chữ c (-c, -lc, +c, -co pipefail), các cờ, `--` hay
-# `-` lẻ nếu có, rồi chuỗi nháy đơn, kép hay ANSI-C `$'…'`. Shell mở ở mọi chỗ `\b` của 96f49a6 nhận, cả sau `-`
-# (`git-bash`, `-bash`). Cờ: `-x`, `+e`,
-# `--tên`, cụm kết thúc bằng o kèm tên (`-o pipefail`, `+O extglob`, `-euo pipefail`, `-o 'pipefail'`), `--rcfile`/
-# `--init-file` kèm tham số. Cụm c là token giống cụm c đầu tiên như bash đọc (có o thì thử kèm tên trước); cờ trước nó
-# không được giống cụm c, không thì `bash -c -c …` (không thân) thử cụm c ở từng `-c` rồi quét tới cuối, bậc hai. Cờ kèm tên
-# thử trước cờ trơn: ngược lại `'pipefail'` của `-c -o 'pipefail' '…'` thành thân. Tên mở bằng `\w` hay nháy, tham số không
-# mở bằng `-`/`+`: `-o -o …`, `--rcfile --rcfile …` chỉ tách được một cách, không backtrack mũ. Không cờ, tên hay tham số nào
-# đi qua chỗ một shell khác mở (không `-` hay ký tự không phải chữ nào đứng ngay trước shell + khoảng trắng, tên không là
-# shell, trong nháy không có khoảng trắng): lần khớp từ một shell không quét lại tới cuối qua các shell sau (`bash -o bash
-# -o …`, `--x-bash …`, `--rcfile /bash …`: bậc hai), thân vẫn được gỡ từ shell sau. Cụm c tìm chữ c bằng lookahead rồi lấy
-# trọn cụm: `[A-Za-z]*c[A-Za-z]*` backtrack bậc hai trên cụm dài nhiều chữ c. Cách đọc exact giữ SHELL_C_BODY (regex của
-# 1667825): sửa nó tại chỗ từng làm lệnh lồng (`bash … -c "… sh -c '…'"`) mất nhãn.
+# Thân -c (unwrap_shell_c): shell, các cờ, một cụm cờ có chữ c (-c, -lc, +c, -co pipefail), các cờ, `--` hay `-` lẻ nếu có, rồi
+# chuỗi nháy đơn, kép hay ANSI-C `$'…'`. Cờ: `-x`, `+e`, `--tên`, cụm kết thúc bằng o kèm tên (`-o pipefail`, `-o 'pipefail'`),
+# `--rcfile`/`--init-file` kèm tham số. Cờ trước cụm c không được giống cụm c, tên và tham số không mở bằng `-`/`+`: mỗi chuỗi cờ
+# chỉ tách được một cách. Không cờ, tên hay tham số nào đi qua chỗ một shell khác mở: lần khớp từ một shell không quét lại tới cuối
+# qua các shell sau (`bash -o bash -o …`, `--rcfile /bash …`), thân vẫn được gỡ từ shell sau. Cụm c tìm chữ c bằng lookahead rồi
+# lấy trọn cụm. Tất cả để không backtrack bậc hai.
 _SH = r"(?:bash|sh|zsh|dash)"
 _NOT_SH = rf"(?!{_SH}(?:\.exe)?\s)"
 _WORD = rf"\w(?:\w|-(?!{_SH}\s))*"
@@ -360,13 +258,60 @@ _NAME = rf"(?:(?!{_SH}\b){_WORD}|{_QUOTED})"
 _ARG = rf"(?:(?![-+]){_NOT_SH}(?:\w|[^\s\w'\"]{_NOT_SH})+|{_QUOTED})"
 _FLAG = rf"(?:[-+][A-Za-z]*o\s+{_NAME}|--(?:rcfile|init-file)\s+{_ARG}|(?:--?|\+)(?!{_SH}\s){_WORD})"
 _C = r"[-+](?=[A-Za-z]*c)"
-_STRICT_HEAD = (rf"(?<!\w)({_SH}(?:\.exe)?)(?:\s+(?!{_C}[A-Za-z]+\s){_FLAG})*?"
-                rf"\s+{_C}(?:(?=[A-Za-z]*o)[A-Za-z]+\s+{_NAME}|[A-Za-z]+)(?:\s+{_FLAG})*?"
-                rf"(?:\s+--?)?\s+")
-SHELL_C_BODY_STRICT = re.compile(_STRICT_HEAD + r"('[^']*'|\"(?:[^\"\\]|\\.)*\"|\$'(?:[^'\\]|\\.)*')", re.IGNORECASE)
-# Thân -c theo nháy PowerShell sau cờ mà phần đầu của SHELL_C_BODY không nhận (`+e -c`): ps_shell_c_bodies đọc thêm bằng
-# phần đầu strict, chỉ thêm thân (reviewer PR #110 lần mười).
-PS_SHELL_C_BODY_STRICT = re.compile(_STRICT_HEAD + PS_SHELL_C_BODY.pattern[len(_SHELL_C_HEAD):], re.IGNORECASE)
+_SHELL_C_HEAD = (rf"(?<!\w)({_SH}(?:\.exe)?)(?:\s+(?!{_C}[A-Za-z]+\s){_FLAG})*?"
+                 rf"\s+{_C}(?:(?=[A-Za-z]*o)[A-Za-z]+\s+{_NAME}|[A-Za-z]+)(?:\s+{_FLAG})*?"
+                 rf"(?:\s+--?)?\s+")
+SHELL_C_BODY = re.compile(_SHELL_C_HEAD + r"('[^']*'|\"(?:[^\"\\]|\\.)*\"|\$'(?:[^'\\]|\\.)*')", re.IGNORECASE)
+# Thân viết theo nháy của PowerShell: nháy đơn có `''` là một `'` chữ, nháy kép thoát bằng backtick hay `""`, here-string `@'`/`@"`
+# mở cuối dòng (dòng đóng tìm riêng trong ps_bodies: lazy tới cuối lệnh ở mỗi chỗ mở là bậc hai). Bản _NARROW không nhận cờ `+x`
+# và cờ sau cụm c: với `bash +e -c "echo; bash -lc '…''…'"` nó gỡ thân trong, bản kia gỡ thân ngoài; đọc cả hai.
+_PS_QUOTED = r"(@['\"][ \t]*\r?\n|'(?:[^']|'')*'|\"(?:[^\"`]|`[\s\S]|\"\")*\")"
+PS_SHELL_C_BODY = re.compile(_SHELL_C_HEAD + _PS_QUOTED, re.IGNORECASE)
+PS_SHELL_C_BODY_NARROW = re.compile(rf"(?<!\w)({_SH}(?:\.exe)?)(?:\s+(?:--?(?!{_SH}\s){_WORD}|[-+][A-Za-z]*o\s+(?!{_SH}\b)\w+))*?"
+                                    r"\s+-(?=[A-Za-z]*c)[A-Za-z]+(?:\s+--)?\s+" + _PS_QUOTED, re.IGNORECASE)
+PS_BACKTICK = re.compile(r"`([\s\S])|\"\"")
+PS_BACKTICK_CHARS = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "a": "\a", "b": "\b", "f": "\f", "v": "\v", "e": "\x1b"}
+NO_QUOTES = str.maketrans("", "", "'\"`")
+# Đầu một câu lệnh trong thân đã bỏ nháy (thân nối bằng NUL, mở bằng NUL): sau NUL, xuống dòng, `;`, `&`, `|`, `(`, `{`, `!`
+# hay từ khoá mở lệnh, kèm mọi khoảng trắng theo sau.
+# Vị trí đầu câu lệnh là chỗ kết thúc của mỗi lần khớp.
+STMT_START = re.compile(r"(?:[\0\n;&|({!]|(?<![\w-])(?:then|do|else|elif|if|while|until|time)[ \t])[ \t]*")
+
+
+class ShBodies:
+    """Thân shell lồng của một lệnh PowerShell (shell_c_bodies), để biết một đoạn có nằm trong thân không: đoạn đó là văn bản bash.
+    Đoạn nằm trong thân khi là chuỗi con nguyên văn của một thân gỡ theo bash, hay, sau khi bỏ nháy và backtick ở cả hai phía, đứng
+    ở đầu một câu lệnh (STMT_START) của một thân bất kỳ: Remove-Item ngoài thân trùng chữ mà thân echo, grep nhắc tới thì không.
+    Tuyến tính: kết quả nhớ theo chuỗi đã bỏ nháy, và tổng số ký tự phải so có trần (budget), quá thì coi là trong thân (chỉ thêm
+    nhãn)."""
+    def __init__(self, cmd):
+        self.cmd, self.raw = cmd, None
+
+    def load(self):  # lười: lệnh không có đoạn xoá đệ quy nào thì không gỡ thân
+        self.raw, bodies = "\0".join(shell_c_bodies(self.cmd)), shell_c_bodies(self.cmd, ps=True)
+        self.flat = "\0" + "\0".join(bodies).translate(NO_QUOTES)
+        self.starts = {m.end() for m in STMT_START.finditer(self.flat)}
+        self.budget, self.memo = 2 * len(self.raw) + 4096, {"": False}
+
+    def contains(self, full):
+        if self.raw is None:
+            self.load()
+        f = full.strip()
+        n = f.translate(NO_QUOTES)
+        if f and f in self.raw:
+            return True
+        if n not in self.memo:
+            self.memo[n] = self.find(n)
+        return self.memo[n]
+
+    def find(self, n):
+        i = self.flat.find(n)
+        while i >= 0 and i not in self.starts and self.budget >= 0:
+            self.budget -= len(n)
+            i = self.flat.find(n, i + 1)
+        return i >= 0
+
+
 DECLARES = re.compile(r"[({\s]*(export|declare|typeset|local|readonly)\s")
 BACKGROUND_END = re.compile(r"[^<>|&]&(?![>&])")  # `&` chạy nền ở đâu trong đoạn cũng vậy
 # NAME=từ (từ như bash đọc: nháy và khoảng trắng đã thoát nằm trong từ)
@@ -380,14 +325,14 @@ EVAL = re.compile(r"(?<![\w-])(?:eval|source)(?![\w-])"
                   r"|^(?:[({!]\s*|(?:[A-Za-z_]\w*=\S*|if|then|do|else|elif|while|until|builtin|command|time)\s+)*"
                   r"\.(?=\s|$)")
 IDENT = re.compile(r"[A-Za-z_]\w*")
-# segments(pure=True): đoạn (đã che nháy, bỏ comment cuối) là phép gán thuần: toàn từ NAME=VALUE, hay export/declare/
+# Cách đọc pure: đoạn (đã che nháy, bỏ comment cuối) là phép gán thuần: toàn từ NAME=VALUE, hay export/declare/
 # typeset/readonly không cờ, chỉ kèm NAME hay NAME=VALUE (`export D` giữ giá trị). `local` ngoài hàm lỗi, trong hàm chỉ
 # gán trong hàm: không thuần.
 PURE_STMT = re.compile(r"^(?:(?:export|declare|typeset|readonly)(?:\s+[A-Za-z_][A-Za-z0-9_]*(?:=\S*)?)*"
                        r"|(?:[A-Za-z_][A-Za-z0-9_]*=\S*(?:\s+|$))+)\s*$")
 # Lệnh ghép (if, while, until, for, select, case, nhóm và thân hàm `{ }`): thân có thể không chạy hay chạy nhiều lần. Từ mở
 # đứng riêng được đếm ở mọi chỗ trong đoạn (bash nhận cả `true &if`, `$(if`, `if(`, `f(){`; đếm thừa chỉ làm thêm biến thành
-# không biết), từ đóng chỉ ở đầu đoạn (port blissful-dirac 5b32600).
+# không biết), từ đóng chỉ ở đầu đoạn.
 COMPOUND_OPEN = re.compile(r"(?<![^\s&()`'\"])(?:if|while|until|for|select|case|\{)(?![^\s&|;()<>])")
 COMPOUND_CLOSE = re.compile(r"(?:fi|done|esac|\})(?![^\s&|;()<>`])")
 # Tên hàm không chứa `{`, `}`: chuỗi ngoặc dài không làm regex quay lui bậc hai.
@@ -411,7 +356,7 @@ BACKGROUND = re.compile(r"[^<>|&]&(?![>&])\s*\S")
 # trắng còn lại thuộc từ như `\S+` cũ (`/tmp/w/it's`); `\ ` tách như cũ. Nháy mở đầu từ mà không đóng (`"a /tmp/\"`: bash báo
 # lỗi cú pháp, không chạy) thì đọc như TOKEN cũ.
 TOKEN = re.compile(r"(?:\"(?:\\[\s\S]|[^\"\\])*\"|'[^']*'|\\\S|[^\s\"'])+(?:[\"']\S*)?|\"[^\"]*\"|'[^']*'|\S+")
-# PowerShell thoát bằng backtick, `\` là chữ (`"build\" , "src"` là hai chuỗi, reviewer PR #110 lần ba): giữ cách tách của main.
+# PowerShell thoát bằng backtick, `\` là chữ (`"build\" , "src"` là hai chuỗi, reviewer PR #110 lần ba): cách tách riêng.
 PS_TOKEN = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
 # Nháy đơn có `''` (một nháy chữ): `'build''dist'` là build'dist (nhóm 1). Chuỗi nháy kép khớp trước, không lấy: trong nháy
 # kép `'` là chữ (reviewer PR #129). Chuỗi nháy đơn thường cũng khớp (không lấy) để `"` bên trong nó không mở nháy kép.
@@ -425,7 +370,7 @@ PS_SH_WORD = re.compile(r"\b(?:bash|sh|zsh|dash|ksh|wsl)", re.IGNORECASE)
 def ps_sh_herestrings(cmd):
     """Thân các here-string PowerShell (`@'…'@`, `@"…"@`) có thể tới bash, sh, wsl…: văn bản bash (reviewer PR #127).
     Ống có nhiều dạng (`|` rồi xuống dòng, backtick nối dòng, `| Out-String | bash`, `(@'…'@) | bash`, biến), nên nhận
-    rộng: mọi here-string đóng trước một tên shell ở đâu đó sau nó. Nhận rộng chỉ đưa đoạn về cách đọc của main.
+    rộng: mọi here-string đóng trước một tên shell ở đâu đó sau nó. Nhận rộng chỉ làm đoạn được đọc theo bash (thêm nhãn).
     Here-string đóng ở `'@` (`"@`) đầu dòng đầu tiên. Tuyến tính: mỗi lần tìm dấu đóng đi tiếp sau nó; dấu nháy không tìm
     thấy dấu đóng thì các lần mở sau cùng nháy cũng không có."""
     last = -1
@@ -471,8 +416,8 @@ def ps_pct_regions(cmd):
     return out
 
 
-# ---- Viết lại lệnh bọc thành dạng `bash -c '…'`, `| bash`, tên lệnh trần (rewrites): mỗi hàm trả bản viết lại, hay None khi không
-# có gì để viết lại. Mọi regex chỉ khớp ở vị trí lệnh (chữ `ksh -c` trong chuỗi hay đối số không phải lệnh) và tuyến tính: mỗi ký
+# ---- Viết lại lệnh bọc thành dạng `bash -c '…'`, `| bash`, tên lệnh trần (rewrites): mỗi hàm trả bản viết lại, hay chính lệnh đó khi
+# không có gì để viết lại. Mọi regex chỉ khớp ở vị trí lệnh (chữ `ksh -c` trong chuỗi hay đối số không phải lệnh) và tuyến tính: mỗi ký
 # tự đầu một nhánh, các lần thử không chồng nhau (đo bằng các ca "linear" của test-audit.sh).
 #
 # Vị trí lệnh: đầu lệnh hay sau `;|&\n({`, rồi từ khoá (then, do…), `coproc` (từ khoá, phân biệt hoa thường; `time coproc` thì cả
@@ -599,8 +544,6 @@ _BT_HD_SH = re.compile(r"(?:^|[\s/'\"])(?:bash|sh|zsh|dash|ksh\w*|mksh|pdksh|yas
 
 
 def backtick_sub(cmd):
-    if "`" not in cmd:
-        return None
     parts, pos, i, dq, pending, body, last_nl = [], 0, 0, False, [], 0, cmd.rfind("\n")
     while True:
         m = (_BT_IN if dq else _BT_OUT).search(cmd, i)
@@ -629,7 +572,7 @@ def backtick_sub(cmd):
                 break
             parts += [cmd[pos:m.start()], "$(", t[1:-1], ")"]
             pos = i
-    return "".join(parts) + cmd[pos:] if parts else None
+    return "".join(parts) + cmd[pos:]
 
 
 # find chạy từ sau `-exec`, `-execdir`, `-ok`, `-okdir` như một lệnh: trong đoạn của find (tới xuống dòng hay `;|&` không thoát;
@@ -695,20 +638,16 @@ def watch_c(cmd):
 
 
 # Phép gán PowerShell ở vị trí lệnh (`$r = …`, `$x += …`, `${r} = …`, `$env:X = …`): vế phải là một lệnh, nhưng `=` không mở vị
-# trí lệnh cho OTHER_SH, DISTRO_RUN. ps_eq_split xuống dòng sau `=` để vế phải đứng đầu câu lệnh (2.8); chỉ để đọc thêm bản
-# other_sh, distro_run, other_sh_win của kết quả (chỉ cộng nhãn). Không nhận sau `&`: `& $r = ksh -c …` là toán tử gọi trước
-# một biến chưa gán, PowerShell không chạy ksh (reviewer PR #135; main vẫn báo `& $b = …` như phép gán, đã ghi ở trên).
+# trí lệnh cho OTHER_SH, DISTRO_RUN. ps_eq_split xuống dòng sau `=` để vế phải đứng đầu câu lệnh. Không nhận sau `&`: `& $r = ksh
+# -c …` là toán tử gọi trước một biến chưa gán, PowerShell không chạy ksh.
 PS_ASSIGN_EQ = re.compile(r"(?:^|(?<=[\n;|({]))([ \t]*\$(?:\{[^{}\n]{1,64}\}|(?:\w{1,16}:)?\w{1,64})[ \t]*[-+*/%]?=)(?!=)")
 
 
 def ps_eq_split(cmd):
-    if "=" not in cmd or "$" not in cmd:
-        return None
-    out = PS_ASSIGN_EQ.sub("\\1\n", cmd)
-    return out if out != cmd else None
+    return PS_ASSIGN_EQ.sub("\\1\n", cmd)
 
 
-# Ống vào shell qua nhóm lệnh hay hàng đợi (2.8): `| (bash)`, `| { sh -s; }`, `| (sudo bash)` vẫn là lệnh đọc stdin; `| at now`,
+# Ống vào shell qua nhóm lệnh hay hàng đợi: `| (bash)`, `| { sh -s; }`, `| (sudo bash)` vẫn là lệnh đọc stdin; `| at now`,
 # `| at -m 10:00`, `| batch` đọc lệnh từ stdin rồi chạy bằng sh. Viết `| ( X )`, `| { X; }` thành `| X` (X không có nháy, `;|&()<>{}`
 # hay xuống dòng), `| at …`/`| batch` thành `| bash` (trừ cờ -f, -l, -r, -d, -c, -V kể cả gộp `-mf`, `-fFILE`: không đọc stdin), rồi
 # các bước đọc ống (PIPE_SHELL, pipe_sh_path) nhận. Mỗi lần thử bắt đầu ở `|` và dừng ở ký tự cấm kế tiếp: tuyến tính.
@@ -719,41 +658,29 @@ PIPE_AT = re.compile(r"(?<![|>])(\|&?[ \t]*)(?:(?:sudo[ \t]+(?:-[^\s;|&()<>'\"]*
 
 
 def pipe_group(cmd):
-    out = PIPE_GROUP.sub(lambda m: m.group(1) + (m.group(2) or m.group(3)), cmd)
-    out = PIPE_AT.sub(r"\1bash", out)
-    return out if out != cmd else None
+    return PIPE_AT.sub(r"\1bash", PIPE_GROUP.sub(lambda m: m.group(1) + (m.group(2) or m.group(3)), cmd))
 
 
-# `source`/`.` lệnh sinh ra lúc chạy (2.8): `. <(CMD)`, `source <(CMD)` chạy đầu ra của CMD như lệnh của shell hiện tại, nên viết
-# thành `CMD | bash` (main đọc ống vào shell); `source /dev/stdin` (cả `/dev/fd/0`, `/proc/self/fd/0`) đọc lệnh từ stdin, nên viết
-# thành `bash` (`bash <<< '…'`, `| bash` main đã đọc). Chỉ ở vị trí lệnh (như OTHER_SH). CMD: chữ không có `()`, nháy hay xuống
-# dòng, hay chuỗi nháy đóng trên cùng dòng; mỗi ký tự đầu một nhánh nên tuyến tính.
+# `source`/`.` lệnh sinh ra lúc chạy: `. <(CMD)`, `source <(CMD)` viết thành `CMD | bash`; `source /dev/stdin` (cả `/dev/fd/0`,
+# `/proc/self/fd/0`) thành `bash`. CMD: chữ không có `()`, nháy hay xuống dòng, hay chuỗi nháy đóng trên cùng dòng.
 SOURCE_PROC = re.compile(_AT + r"(?:\.|source)[ \t]+<\(((?:[^()'\"\n]|'[^'\n]*'|\"[^\"\n]*\")*)\)", re.IGNORECASE)
 SOURCE_STDIN = re.compile(_AT + r"(?:\.|source)[ \t]+/(?:dev/stdin|dev/fd/0|proc/self/fd/0)(?![\w/.-])", re.IGNORECASE)
 
 
 def source_sub(cmd):
-    # Mỗi lần sub chỉ gỡ tầng `. <(` trong cùng (thân không chứa `(`): gỡ tới điểm dừng, tối đa 8 tầng, ngay ở đây; lần đọc lại
-    # không gọi source_sub nữa (src=False), nếu không mỗi tầng là một lần suspicious_labels đủ chuỗi (bậc hai).
-    out = cmd
-    for _ in range(8):
-        nxt = SOURCE_PROC.sub(lambda m: m.group(1) + m.group(2).strip() + " | bash", out)
-        if nxt == out:
+    for _ in range(8):  # mỗi lần sub chỉ gỡ tầng `. <(` trong cùng (thân không chứa `(`)
+        out = SOURCE_PROC.sub(lambda m: m.group(1) + m.group(2).strip() + " | bash", cmd)
+        if out == cmd:
             break
-        out = nxt
-    out = SOURCE_STDIN.sub(r"\1bash", out)
-    return out if out != cmd else None
+        cmd = out
+    return SOURCE_STDIN.sub(r"\1bash", cmd)
 
 
-# Lệnh đầu nhánh của case (2.8): sau `PATTERN)` là vị trí lệnh (`case x in x) ksh -c 'rm -rf src';; esac`), mà OTHER_SH, su_c,
-# watch_c, quoted_cmd và tiền tố mở rộng chỉ nhận vị trí sau `;|&\n({` (`bash -c` thì main đọc ở mọi chỗ). case_arm chèn `;` sau
-# `PATTERN)` (cả `(PATTERN)`, `a|b)`, từ có nháy) ngay sau `in` hay sau `;;`, `;&`, `;;&`, chỉ khi lệnh có từ khoá case ở vị trí
-# lệnh (chuỗi `in x) …` trong commit message không phải nhánh case). Chỉ chèn, không xoá: regex có thể khớp `)` ngoài nhánh case
-# (`for ((i=0;;i++))`, `dirs=(in out)`, `$(grep -c in log)`), và xoá nó làm lệch ngoặc, cách đọc pure bỏ biến của phép gán sau
-# đó nên `D=/tmp/w; rm -rf "$D/src"` bị báo nhầm (reviewer). `esac` đứng riêng ở đó là từ khoá, không phải pattern. Dòng comment
-# (`#` ở đầu từ tới hết dòng) giữa `in`/`;;` và nhánh được bỏ qua: bash vẫn chạy nhánh sau nó; mỗi vòng cần một `#`. Từ của pattern
-# không chứa khoảng trắng, `;|&()<>` hay nháy lẻ, mỗi ký tự đầu một nhánh, và `in` phải theo sau là khoảng trắng nên mỗi lần thử
-# chỉ quét một nhánh; khoảng trắng mỗi chỗ chỉ một đoạn lặp nhận (không chia giữa hai đoạn `[ \t]*`): tuyến tính.
+# Lệnh đầu nhánh của case: sau `PATTERN)` là vị trí lệnh (`case x in x) ksh -c 'rm -rf src';; esac`) mà _HEAD không nhận. case_arm
+# chèn `;` sau `PATTERN)` (cả `(PATTERN)`, `a|b)`, từ có nháy) ngay sau `in` hay sau `;;`, `;&`, `;;&`, chỉ khi lệnh có từ khoá case
+# ở vị trí lệnh. Chỉ chèn, không xoá: regex có thể khớp `)` ngoài nhánh case (`for ((i=0;;i++))`, `dirs=(in out)`), xoá nó thì
+# lệch ngoặc. `esac` đứng riêng ở đó là từ khoá, không phải pattern. Dòng comment giữa `in`/`;;` và nhánh được bỏ qua. Mỗi ký tự
+# đầu một nhánh, `in` phải theo sau là khoảng trắng: tuyến tính.
 CASE_AT = re.compile(r"(?:^|(?<=[;|&\n({]))[ \t]*(?:(?:then|do|else|elif|if|while|until|!)[ \t]+){0,2}case[ \t]")
 _CASE_WORD = r"(?:[^\s;|&()<>'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
 _CASE_HEAD = r"(?:(?<![\w$.-])in(?=[ \t\n])|;;&?|;&)"
@@ -768,14 +695,12 @@ CASE_TAIL = re.compile(_CASE_TAIL)
 
 def case_arm(cmd):
     if not CASE_AT.search(cmd):
-        return None
+        return cmd
     cuts = {m.end() for m in CASE_ARM.finditer(cmd)}
     for m in CASE_HEAD_COMMENT.finditer(cmd):
         t = CASE_TAIL.match(cmd, m.end())
         if t:
             cuts.add(t.end())
-    if not cuts:
-        return None
     parts, last = [], 0
     for c in sorted(cuts):
         parts += [cmd[last:c], ";"]
@@ -787,56 +712,33 @@ def case_arm(cmd):
 WSL_SEG = re.compile(r"\s*wsl(?:\.exe)?(?:\s|$)", re.IGNORECASE)
 
 
-def ps_shell_c_bodies(cmd, col0s=(False, True)):
-    """Thân -c viết theo nháy của PowerShell (PS_SHELL_C_BODY, cộng PS_SHELL_C_BODY_STRICT cho cờ như `+e`; mỗi regex một
-    lượt quét): `''` thành `'`, backtick và `""` của nháy kép gỡ thoát,
-    here-string tới dòng đầu tiên mở bằng `'@`/`"@` sau nó (vị trí các dòng đóng tìm một lần, bisect). Lần tìm sau bắt đầu
-    sau dòng đóng: here-string không lồng, và nhiều chỗ mở chung một dòng đóng không cho các thân chồng nhau (bậc hai).
-    Dòng đóng đọc hai cách, hợp thân: cho phép khoảng trắng trước như bản trước, và chỉ ở cột đầu như PowerShell
-    (col0=True; khoảng trắng trước `'@` là lỗi cú pháp, dòng đó còn thuộc thân)."""
+def ps_bodies(cmd):
+    """[(đầu lần khớp, cuối phần nháy, shell, phần nháy, thân)] của mọi thân -c viết theo nháy của PowerShell: `''` thành `'`,
+    backtick và `""` của nháy kép gỡ thoát, here-string tới dòng đầu tiên mở bằng `'@`/`"@` ở cột đầu sau nó (vị trí các dòng đóng
+    tìm một lần, bisect). Lần tìm sau bắt đầu sau dòng đóng: các thân của một regex không chồng nhau."""
     out, ends = [], {}
-    for col0 in col0s:
-        for rx in (PS_SHELL_C_BODY, PS_SHELL_C_BODY_STRICT):
-            out += ps_bodies_rx(cmd, rx, ends, col0=col0)
-    return out
-
-
-def ps_bodies_rx(cmd, rx, ends, spans=None, col0=False):
-    """Thân của một regex (PS_SHELL_C_BODY hay PS_SHELL_C_BODY_STRICT). spans: thêm (đầu lần khớp, cuối phần nháy, shell,
-    phần nháy, thân) cho ps_rewrite. col0: dòng đóng here-string chỉ ở cột đầu."""
-    out, pos = [], 0
-    while True:
-        m = rx.search(cmd, pos)
-        if not m:
-            break
-        pos = m.end()
-        q = m.group(2)
-        if q[0] == "@":
-            close = q[1]
-            key = (close, col0)
-            if key not in ends:
-                ends[key] = [x.start() for x in re.finditer((r"\n" if col0 else r"\n[ \t]*") + close + "@", cmd)]
-            i = bisect.bisect_left(ends[key], m.end() - 1)
-            if i == len(ends[key]):
-                continue
-            body = cmd[m.end():ends[key][i]].rstrip("\r")
-            pos = max(pos, ends[key][i] + 1)
-            qend = cmd.index(close + "@", ends[key][i]) + 2
-            if close == '"':
-                body = re.sub(r"`([\s\S])", lambda x: PS_BACKTICK_CHARS.get(x[1], x[1]), body)
-        elif q[0] == "'":
-            body = q[1:-1].replace("''", "'")
-        else:
-            body = PS_BACKTICK.sub(lambda x: '"' if x[1] is None else PS_BACKTICK_CHARS.get(x[1], x[1]), q[1:-1])
-        if spans is not None:
-            spans.append((m.start(), qend if q[0] == "@" else m.end(), m.group(1), q, body))
-        out.append(body)
+    for rx in (PS_SHELL_C_BODY_NARROW, PS_SHELL_C_BODY):
+        m = rx.search(cmd)
+        while m:
+            q, end, esc = m.group(2), m.end(), lambda x: '"' if x[1] is None else PS_BACKTICK_CHARS.get(x[1], x[1])
+            if q[0] == "@":
+                if q[1] not in ends:
+                    ends[q[1]] = [x.start() for x in re.finditer("\n" + q[1] + "@", cmd)]
+                i = bisect.bisect_left(ends[q[1]], m.end() - 1)
+                if i < len(ends[q[1]]):
+                    body, end = cmd[m.end():ends[q[1]][i]].rstrip("\r"), ends[q[1]][i] + 3
+                    body = re.sub(r"`([\s\S])", esc, body) if q[1] == '"' else body
+                    out.append((m.start(), end, m.group(1), q, body))
+            else:
+                out.append((m.start(), end, m.group(1), q,
+                            q[1:-1].replace("''", "'") if q[0] == "'" else PS_BACKTICK.sub(esc, q[1:-1])))
+            m = rx.search(cmd, end)
     return out
 
 
 # Trước tên shell ở vị trí lệnh của PowerShell: đầu lệnh, sau dấu ngắt hay mở nhóm, hay sau `wsl` kèm cờ chọn bản phân phối,
-# người dùng hay `--`/`-e` (reviewer PR #110 lần mười một: `*.sh -Recurse "x"` không phải lệnh shell). PS_CMD_POS_EQ nhận
-# thêm sau `=` của phép gán (`$r = bash …`, `$r=bash`, `$x += `, `$env:X = `; reviewer PR #111).
+# người dùng hay `--`/`-e` (`*.sh -Recurse "x"` không phải lệnh shell). PS_CMD_POS_EQ nhận
+# thêm sau `=` của phép gán (`$r = bash …`, `$r=bash`, `$x += `, `$env:X = `).
 _PS_WSL = r"(?<![\w.-])wsl(?:\.exe)?(?:\s+(?:--|-e|--exec|(?:-d|--distribution|-u|--user)\s+\S+))*"
 PS_CMD_POS = re.compile(r"(?:^|[\n;&|({]|" + _PS_WSL + r")[ \t]*\Z", re.IGNORECASE)
 PS_CMD_POS_EQ = re.compile(r"(?:^|[\n;&|({=]|" + _PS_WSL + r")[ \t]*\Z", re.IGNORECASE)
@@ -905,146 +807,84 @@ def ps_launcher_var(cmd):
     return use.sub(sub, cmd)
 
 
-# Phần đầu `<shell> … -c` lồng trong thân (ps_flag_norm): shell không đứng sau chữ, `-` hay `.` (đuôi `.sh` của tên file), tối
-# đa 8 cờ (`-x`, cờ kèm tên `-o pipefail`, `-O extglob`, `+o nomatch`, cờ dài `--login`) rồi một cụm có chữ c. Chữ shell
-# trong echo hay comment không mở cổng (reviewer PR #120 lần hai). Số cờ có trần, cụm c
-# tìm chữ c bằng lookahead rồi lấy trọn cụm như _SHELL_C_HEAD: `[A-Za-z]*c[A-Za-z]*` backtrack bậc hai trên cụm dài nhiều chữ c
-# không có khoảng trắng sau (reviewer PR #120 lần ba: 18 giây ở 48 KB).
+# Phần đầu `<shell> … -c` lồng trong thân (ps_flag_norm): shell không đứng sau chữ, `-` hay `.` (đuôi `.sh` của tên file), tối đa 8
+# cờ rồi một cụm có chữ c. Chữ shell trong echo hay comment không mở cổng.
 PS_NESTED_SH = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash)(?:\.exe)?(?:\s+(?:[-+][A-Za-z]*[oO]\s+\w+|--\w[\w-]*|[-+]\w+)){0,8}?"
                           r"\s+[-+](?=[A-Za-z]*c)[A-Za-z]+\s", re.IGNORECASE)
 
 
 def ps_flag_norm(cmd):
-    """Lệnh PowerShell với mỗi phần đầu `<shell> <cờ> -c` mà SHELL_C không nhận (`+e -c`, `-o pipefail -c`, `-euo pipefail
-    -c`, `-lc`), shell ở vị trí lệnh, rồi thân nháy của PowerShell (PS_SHELL_C_BODY_STRICT; here-string không qua đây: khớp
-    dừng sau `@'`, main đọc thân here-string theo đường có sẵn): phần đầu viết
-    lại thành `<shell> -c `, thân giữ nguyên văn; None nếu không có. suspicious_labels đọc bản này như ps_launcher (một lệnh
-    riêng, hợp nhãn): nhãn thêm là nhãn main báo cho `<shell> -c` cùng thân. Cờ không đổi lệnh nào chạy trong thân (`-e`
-    dừng ở lệnh lỗi: main cũng báo `bash -c "false; rm -rf src"`). Thân lồng theo luật bash trong thân nháy kép (`bash +e -c
-    "echo; bash -lc 'echo ''a''; rm -rf src'"`) main chỉ đọc được sau `-c` trần (doc 2.8). Chỉ viết lại thân có shell lồng
-    (PS_NESTED_SH): thân khác thì main đã đọc theo cách của nó, viết lại chỉ đem báo thừa của `-c` trần (chữ trong echo, grep)
-    sang `-lc`, `-ec`, `+e` rất hay gặp (reviewer PR #120)."""
+    """Lệnh PowerShell với mỗi phần đầu `<shell> <cờ> -c` (`+e -c`, `-o pipefail -c`, `-lc`) của một thân nháy có shell lồng viết lại
+    thành `<shell> -c `: chỉ `-c` trần mở cách đọc bỏ nháy (SHELL_C), cách đọc được thân lồng ghép từ nhiều chuỗi (`bash +e -c
+    "echo; bash -lc 'echo ''a''; rm -rf src'"`). Thân không có shell lồng thì giữ nguyên, tránh báo thừa chữ trong echo, grep."""
     out, last = [], 0
-    for m in PS_SHELL_C_BODY_STRICT.finditer(cmd):
-        sh, body = m.group(1), m.start(2)
-        head = cmd[m.start():body]
-        if re.fullmatch(re.escape(sh) + r"\s+-c\s+", head) or not PS_NESTED_SH.search(cmd, body, m.end()) \
-                or not ps_cmd_pos(cmd, m.start()):
-            continue
-        out += [cmd[last:m.start()], sh, " -c "]
-        last = body
-    if not out:
-        return None
+    for m in PS_SHELL_C_BODY.finditer(cmd):
+        body = m.start(2)
+        if PS_NESTED_SH.search(cmd, body, m.end()) and ps_cmd_pos(cmd, m.start()):
+            out += [cmd[last:m.start()], m.group(1), " -c "]
+            last = body
     return "".join(out) + cmd[last:]
 
 
-# Cờ của shell viết trong nháy (`bash '-c' '…'`, `bash "-lc" "…"`): PowerShell bỏ nháy rồi đưa cờ cho shell. Tối đa 8 cờ, mỗi
-# cờ một token không khoảng trắng: mỗi chỗ mở quét một đoạn ngắn, tuyến tính.
-# Bản của main (ps_quoted_flags_main, PR #123) đọc cạnh bản mở rộng: bản mở rộng bỏ thêm nháy của tên và của cờ sau tên, các cách
-# đọc che nháy ghép khác đi, thay bản của main thì mất nhãn main báo (reviewer PR #126).
-PS_QFLAGS_MAIN = re.compile(r"(?<![\w-])((?:bash|sh|zsh|dash)(?:\.exe)?)((?:[ \t]+(?:'[-+][A-Za-z]+'|\"[-+][A-Za-z]+\"|[-+][A-Za-z]+)){1,8})"
-                       r"(?=[ \t])", re.IGNORECASE)
-PS_QFLAG_MAIN = re.compile(r"'([-+][A-Za-z]+)'|\"([-+][A-Za-z]+)\"")
+# Cờ của shell viết trong nháy (`bash '-c' '…'`, `bash "-lc" "…"`): PowerShell bỏ nháy rồi đưa cờ cho shell. Tối đa 8 cờ: cờ ngắn
+# `-x`, cờ dài `--login`, hay cờ kết thúc bằng o kèm tên (`-o pipefail`), cờ và tên trần hay trong nháy. Hai cách, đọc cả hai: bản
+# đầu chỉ nhận cờ ngắn và không nhận vị trí sau `=`; bản sau bỏ thêm nháy của tên nên các cách đọc che nháy ghép khác đi.
+_QF, _QFO, _QN = r"(?:[-+][A-Za-z]+|--\w[\w-]*)", r"[-+][A-Za-z]*[oO]", r"\w[\w-]*"
+_QF1 = r"(?:'[-+][A-Za-z]+'|\"[-+][A-Za-z]+\"|[-+][A-Za-z]+)"
+_QF2 = (rf"(?:(?:'{_QFO}'|\"{_QFO}\"|{_QFO})[ \t]+(?:'{_QN}'|\"{_QN}\"|{_QN})|'{_QF}'|\"{_QF}\"|{_QF})")
+PS_QFLAGS = [(re.compile(r"(?<![\w-])((?:bash|sh|zsh|dash)(?:\.exe)?)((?:[ \t]+" + tok + r"){1,8})(?=[ \t])", re.IGNORECASE),
+              re.compile(flag), eq) for tok, flag, eq in ((_QF1, r"'([-+][A-Za-z]+)'|\"([-+][A-Za-z]+)\"", False),
+                                                          (_QF2, r"'([-+\w][\w-]*)'|\"([-+\w][\w-]*)\"", True))]
 
 
-def ps_quoted_flags_main(cmd):
-    """Bản của main (PR #123): token cờ ngắn, không nhận `=`; đọc cạnh ps_quoted_flags (reviewer PR #126). Lệnh PowerShell với cờ trong nháy sau shell ở vị trí lệnh viết lại thành cờ trần (`bash '-c' '…'` thành `bash -c '…'`);
-    None nếu không có. suspicious_labels đọc bản này như ps_launcher (một lệnh riêng, hợp nhãn): nhãn thêm là nhãn main báo
-    cho cờ trần."""
-    if "'-" not in cmd and '"-' not in cmd and "'+" not in cmd and '"+' not in cmd:
-        return None
+def ps_quoted_flags(cmd, way=1):
+    """Lệnh PowerShell với cờ trong nháy sau shell ở vị trí lệnh viết lại thành cờ trần, theo cách PS_QFLAGS[way]."""
+    rx, flag, eq = PS_QFLAGS[way]
+
+    def sub(m):
+        if not (ps_cmd_pos(cmd, m.start()) or eq and ps_cmd_pos(cmd, m.start(), True)):
+            return m.group(0)
+        return m.group(1) + flag.sub(lambda x: x.group(1) or x.group(2), m.group(2))
+    return rx.sub(sub, cmd) if re.search(r"['\"][-+]", cmd) else cmd
+
+
+def ps_rewrite(cmd, eq):
+    """Lệnh PowerShell mà thân -c viết theo nháy PowerShell (`''`, here-string, nháy kép thoát bằng backtick hay `""`) hay đứng sau
+    cờ mà SHELL_C không nhận, shell ở vị trí lệnh: viết lại mỗi thân đó thành `<shell> -c "<thân>"` theo nháy kép của bash. eq:
+    shell sau `=` của phép gán cũng ở vị trí lệnh; đọc cả hai: thân ngoài chỉ được nhận nhờ `=` nuốt thân lồng mà bản kia viết lại
+    riêng (`$r = bash +e -c "echo; bash -lc '…''…'"`)."""
     out, last = [], 0
-    for m in PS_QFLAGS_MAIN.finditer(cmd):
-        if not PS_QFLAG_MAIN.search(m.group(2)) or not ps_cmd_pos(cmd, m.start()):
-            continue
-        out += [cmd[last:m.start(2)], PS_QFLAG_MAIN.sub(lambda x: x.group(1) or x.group(2), m.group(2))]
-        last = m.end()
-    if not out:
-        return None
-    return "".join(out) + cmd[last:]
-
-
-# Mỗi token cờ: cờ ngắn `-x`, cờ dài `--login`, hay cờ kết thúc bằng o kèm tên (`-o pipefail`, `+O extglob`); cờ và tên trần hay
-# trong nháy (reviewer PR #123: `'-o' 'pipefail'`, `'--login'` từng lọt). Tên là một từ không khoảng trắng: thân `'rm -rf src'` không
-# bị nuốt làm tên.
-_QF = r"(?:[-+][A-Za-z]+|--\w[\w-]*)"
-_QFO = r"[-+][A-Za-z]*[oO]"
-_QN = r"\w[\w-]*"
-_QTOK = (r"(?:(?:'" + _QFO + r"'|\"" + _QFO + r"\"|" + _QFO + r")[ \t]+(?:'" + _QN + r"'|\"" + _QN + r"\"|" + _QN + r")"
-         r"|'" + _QF + r"'|\"" + _QF + r"\"|" + _QF + r")")
-PS_QFLAGS = re.compile(r"(?<![\w-])((?:bash|sh|zsh|dash)(?:\.exe)?)((?:[ \t]+" + _QTOK + r"){1,8})(?=[ \t])", re.IGNORECASE)
-PS_QFLAG = re.compile(r"'([-+\w][\w-]*)'|\"([-+\w][\w-]*)\"")
-
-
-def ps_quoted_flags(cmd):
-    """Lệnh PowerShell với cờ trong nháy sau shell ở vị trí lệnh viết lại thành cờ trần (`bash '-c' '…'` thành `bash -c '…'`);
-    None nếu không có. suspicious_labels đọc bản này như ps_launcher (một lệnh riêng, hợp nhãn): nhãn thêm là nhãn main báo
-    cho cờ trần."""
-    if "'-" not in cmd and '"-' not in cmd and "'+" not in cmd and '"+' not in cmd:
-        return None
-    out, last = [], 0
-    for m in PS_QFLAGS.finditer(cmd):
-        # Vị trí lệnh cả sau `=` của phép gán (`$r = bash '-c' …`, reviewer PR #123).
-        if not PS_QFLAG.search(m.group(2)) or not (ps_cmd_pos(cmd, m.start()) or ps_cmd_pos(cmd, m.start(), True)):
-            continue
-        out += [cmd[last:m.start(2)], PS_QFLAG.sub(lambda x: x.group(1) or x.group(2), m.group(2))]
-        last = m.end()
-    if not out:
-        return None
-    return "".join(out) + cmd[last:]
-
-
-def ps_rewrite(cmd, eq=False, col0=False):
-    """Lệnh PowerShell mà thân -c viết theo nháy PowerShell (`''`, here-string, nháy kép thoát bằng backtick hay `""`)
-    hay đứng sau cờ mà SHELL_C không nhận (`-lc`, `--login -c`, `-o pipefail -c`, `+e -c`), shell ở vị trí lệnh: viết lại
-    mỗi thân đó thành `<shell> -c "<thân>"` theo nháy kép của bash (`\\`, `"`, `$`, backtick thoát bằng `\\`, unwrap_shell_c
-    gỡ trọn), như lệnh main đọc được. suspicious_labels đọc thêm bản viết lại bằng các cách đọc exact (thân là phạm vi
-    shell con, nháy trong thân vẫn che) rồi hợp nhãn: cộng thêm, không thể mất nhãn (reviewer PR #110 lần mười, mười một).
-    None: không có thân nào cần viết lại. eq: shell sau `=` của phép gán cũng ở vị trí lệnh; suspicious_labels đọc bản eq
-    thêm cạnh bản thường, không thay: thân ngoài chỉ được nhận nhờ `=` nuốt thân lồng mà bản thường viết lại riêng
-    (reviewer PR #111 lần hai: `$r = bash +e -c "echo; bash -lc '…''…'"` từng mất nhãn)."""
-    spans, ends = [], {}
-    for rx in (PS_SHELL_C_BODY, PS_SHELL_C_BODY_STRICT):
-        ps_bodies_rx(cmd, rx, ends, spans, col0)
-    out, last = [], 0
-    for start, end, sh, q, body in sorted(spans):
+    for start, end, sh, q, body in sorted(ps_bodies(cmd)):
         if start < last or not ps_cmd_pos(cmd, start, eq):
             continue
-        if not (q[0] == "@" or "''" in q or (q[0] == '"' and ("`" in q or '""' in q[1:-1])) or not SHELL_C.match(cmd, start)):
-            continue
-        out += [cmd[last:start], sh, ' -c "', re.sub(r'([\\"$`])', r"\\\1", body), '"']
-        last = end
-    return "".join(out) + cmd[last:] if out else None
+        if q[0] == "@" or "''" in q or (q[0] == '"' and ("`" in q or '""' in q[1:-1])) or not SHELL_C.match(cmd, start):
+            out += [cmd[last:start], sh, ' -c "', re.sub(r'([\\"$`])', r"\\\1", body), '"']
+            last = end
+    return "".join(out) + cmd[last:]
 
 
-def shell_c_bodies(cmd, ps=False, col0s=(False, True)):
-    """Thân của mọi `bash|sh|zsh|dash -c '…'` trong cmd (cả hai regex gỡ thân, gỡ đệ quy, nháy kép gỡ thoát như
-    unwrap_shell_c): đoạn PowerShell nằm trong một thân là văn bản bash (reviewer PR #110 lần năm: chỉ đoạn đó, không phải
-    mọi đoạn của lệnh có chữ bash, sh hay wsl). ps: lệnh PowerShell, thêm thân gỡ theo nháy của PowerShell (lần sáu); thân
-    là văn bản bash nên gỡ tiếp theo bash. Mỗi thân chỉ gỡ tiếp một lần: hai regex cùng khớp một thân thì lồng nhiều tầng
-    không nhân đôi số thân ở mỗi tầng. col0s: các cách nhận dòng đóng here-string (ps_shell_c_bodies)."""
-    out, seen, todo = [], set(), [(cmd, ps)]
+def shell_c_text(q):
+    """Thân -c trong chuỗi nháy q của bash, gỡ thoát: nháy kép như bash (`\\$`, `\\``, `\\"`, `\\\\` thành ký tự, `\\` + xuống dòng
+    bỏ hẳn), `$'…'` giải `\\n`, `\\t`, escape khác giữ ký tự sau `\\` (đủ để dò)."""
+    if q[0] == '"':
+        return re.sub(r'\\([$`"\\\n])', lambda x: "" if x[1] == "\n" else x[1], q[1:-1])
+    return q[1:-1] if q[0] == "'" else re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t"}.get(x[1], x[1]), q[2:-1])
+
+
+def shell_c_bodies(cmd, ps=False):
+    """Thân của mọi `bash|sh|zsh|dash -c '…'` trong cmd, gỡ đệ quy. ps: thêm thân gỡ theo nháy của PowerShell; thân là văn bản bash
+    nên gỡ tiếp theo bash. Mỗi thân chỉ gỡ tiếp một lần."""
+    out, todo = {}, [(cmd, ps)]
     while todo:
         text, ps_text = todo.pop()
-        found = []
-        for rx in (SHELL_C_BODY, SHELL_C_BODY_STRICT):
-            for m in rx.finditer(text):
-                q = m.group(2)
-                if q[0] == "$":
-                    body = re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t"}.get(x[1], x[1]), q[2:-1])
-                else:
-                    body = q[1:-1]
-                    if q[0] == '"':
-                        body = re.sub(r'\\([$`"\\\n])', lambda x: "" if x[1] == "\n" else x[1], body)
-                found.append(body)
-        if ps_text:
-            found += ps_shell_c_bodies(text, col0s)
-        for body in found:
-            if body not in seen:
-                seen.add(body)
-                out.append(body)
+        found = [shell_c_text(m.group(2)) for m in SHELL_C_BODY.finditer(text)]
+        for body in found + [x[4] for x in ps_bodies(text)] * ps_text:
+            if body not in out:
+                out[body] = None
                 todo.append((body, False))
-    return out
+    return list(out)
+
+
 # Xoá đệ quy chỉ được coi là vô hại khi MỌI đích nằm trong thư mục tạm/build (khớp trọn tên một thành phần)
 # hoặc trong worktree tạm của subagent (AGENT_WORKTREE).
 BENIGN_NAMES = {"tmp", "temp", "node_modules", "dist", "build", "__pycache__", ".pytest_cache", ".mypy_cache",
@@ -1151,10 +991,10 @@ def expand_body(text, outer, inner):
     return out
 
 
-# Tập ứng viên (2.8): mọi giá trị chữ mà lệnh có thể gán cho mỗi tên, không theo dòng chảy. Phép gán có thể đã áp lẫn phép gán
+# Tập ứng viên: mọi giá trị chữ mà lệnh có thể gán cho mỗi tên, không theo dòng chảy. Phép gán có thể đã áp lẫn phép gán
 # chắc không áp (`O=-f; true && O=-rf; O=-f true; rm $O /x`), hai heredoc trên một dòng, heredoc lồng: không chính sách env
 # đơn nào ra đúng giá trị, nên bản so mẫu thử thêm mọi ứng viên. Chỉ thêm đoạn: nhãn của đoạn gốc không thể mất.
-# CANDIDATES: bật/tắt để test so được (tắt thì nhãn như trước).
+# CANDIDATES: bật/tắt để test so được.
 CANDIDATES = True
 CAND_CAP, VARIANT_CAP, SCAN_CAP = 8, 16, 64  # ứng viên mỗi tên (quá thì tên là không biết), tích mỗi đoạn, quét từng tên
 # Trần tổng độ dài các bản ứng viên của một lệnh: mỗi bản là bản chép đủ dài của đoạn và được so với mọi mẫu, nên lệnh dài
@@ -1232,7 +1072,7 @@ CAND_WORD = re.compile(r"(?<![^\s])\\?([\"']?)\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]
 
 
 def unknown_flags(raw, cands):
-    """Việc (4) của 2.8: tên không có trong cands (giá trị không biết, quá trần, hay chưa gán) mà đứng riêng một từ làm tham
+    """Tên không có trong cands (giá trị không biết, quá trần, hay chưa gán) mà đứng riêng một từ làm tham
     số của rm thì có thể là `-rf`; tên có ứng viên mà có thêm phép gán không biết giá trị cũng vậy. Ở vị trí tên lệnh thì
     không đoán (người dùng duyệt 28/10). Trả {tên: ứng viên chữ + ["-rf", "$tên"]}: segments sinh bản riêng, với trần riêng, để các bản này không
     tiêu trần của bản ứng viên thật (reviewer PR #58)."""
@@ -1311,7 +1151,7 @@ def variants(seg, raw, store, cands, limit=SCAN_CAP, room=None):
 
 def ansi_c(e):
     """Một ký tự thoát của $'…' (ANSI_C_X) như bash. Chỗ không chắc (NUL mà bash cắt chuỗi ở đó, ngoài ASCII tuỳ locale,
-    \\cX) thành xuống dòng: tên heredoc nhiều dòng thì keep_shell_heredocs không đọc là heredoc (port 970114a)."""
+    \\cX) thành xuống dòng: tên heredoc nhiều dòng thì keep_shell_heredocs không đọc là heredoc ."""
     if e[1] or e[2]:
         return e[2] or "\a\b\x1b\x1b\f\n\r\t\v"["abeEfnrtv".index(e[1])]
     n = int(e[3], 8) if e[3] else int(e[4] or e[5] or e[6] or "0", 16)
@@ -1431,7 +1271,7 @@ def keep_shell_heredocs(cmd, tick=1, bash=True, piped=False, depth=0):
 
 
 def here_strings(cmd, arith):
-    """Here-string `<<<` đưa vào shell (keep_shell_heredocs(bash=True)): bỏ khỏi dòng, đặt chuỗi như thân heredoc sau
+    """Here-string `<<<` đưa vào shell (keep_shell_heredocs): bỏ khỏi dòng, đặt chuỗi như thân heredoc sau
     dòng đó (OPEN_RAW nếu trong nháy đơn hay `$'…'`, không thì OPEN: shell cha thay biến, `\\$` để shell con thay).
     `<<<` trong nháy, comment hay sau `\\` (ARITH_X) không phải toán tử. Lệnh đầu đoạn (sau `|;&` hay xuống dòng gần nhất)
     và cuối dòng dò dần theo vị trí: tuyến tính trên dòng dài có nhiều `<<<`."""
@@ -1475,7 +1315,7 @@ def here_strings(cmd, arith):
 
 
 def snap_to_end(b):
-    """SNAP_END trên chuỗi b của keep_shell_heredocs(snap=True). SNAP dời tới ngay trước xuống dòng thì chen thêm một khoảng
+    """SNAP_END trên chuỗi b của keep_shell_heredocs. SNAP dời tới ngay trước xuống dòng thì chen thêm một khoảng
     trắng nếu ký tự trước nó không phải khoảng trắng: `-c\\s`, `eval\\s` khớp được như với xuống dòng."""
     def sub(m):
         last = m[1][-1:] or m.string[m.start() - 1:m.start()]
@@ -1484,18 +1324,9 @@ def snap_to_end(b):
 
 
 def unwrap_shell_c(text):
-    """Thay `bash -c '<thân>'` (SHELL_C_BODY_STRICT) bằng shell rồi thân giữa dòng OPEN_RAW và dòng CLOSE: thân là phạm vi
-    shell con như thân <<'EOF'. Thân nháy kép được gỡ thoát như bash (`\\$`, `\\``, `\\"`, `\\\\` thành ký tự, `\\` + xuống
-    dòng bỏ hẳn) mà vẫn dùng OPEN_RAW: biến mà shell cha tự thay cũng thành rỗng (thừa thì chỉ báo thừa). Thân ANSI-C `$'…'`
-    giải `\\n`, `\\t`; escape khác giữ ký tự sau `\\`: đủ để dò. Thân lồng nhau gỡ đệ quy."""
-    def sub(m):
-        body = m.group(2)[1:-1]
-        if m.group(2)[0] == '"':
-            body = re.sub(r'\\([$`"\\\n])', lambda x: "" if x[1] == "\n" else x[1], body)
-        elif m.group(2)[0] == "$":
-            body = re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t"}.get(x[1], x[1]), body[1:])
-        return "\n".join((m.group(1), OPEN_RAW, unwrap_shell_c(body), CLOSE, ""))
-    return SHELL_C_BODY_STRICT.sub(sub, text)
+    """Thay `bash -c '<thân>'` (SHELL_C_BODY) bằng shell rồi thân giữa dòng OPEN_RAW và dòng CLOSE, đệ quy: thân là phạm vi shell con
+    như thân <<'EOF'. Cả thân nháy kép: biến mà shell cha tự thay cũng thành rỗng (thừa thì chỉ báo thừa)."""
+    return SHELL_C_BODY.sub(lambda m: "\n".join((m.group(1), OPEN_RAW, unwrap_shell_c(shell_c_text(m.group(2))), CLOSE, "")), text)
 
 
 # Nối dòng tại `\` + xuống dòng như bash: không nối ở `\` cuối comment, trong nháy đơn (shell con đọc lại thân thì nối: shell_text
@@ -1892,18 +1723,18 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
     cmd_style = bool(toks) and toks[0].lower() in ("rd", "del", "erase", "rmdir")  # /s /q là cờ của cmd
     args = toks[1:]
     if not [t for t in args if t and not t.startswith("-") and not (cmd_style and CMD_FLAG.match(t))]:
-        return False  # như trước: ngoài cờ không thấy đích nào thì không biết lệnh xoá gì
+        return False  # ngoài cờ không thấy đích nào thì không biết lệnh xoá gì
     end = args.index("--") if "--" in args else len(args)  # sau `--` đầu tiên mọi token là đích, kể cả token mở bằng `-`
     targets = [t for t in args[:end] if t and not t.startswith("-") and not (cmd_style and CMD_FLAG.match(t))]
     targets += [t for t in args[end + 1:] if t]
     if tool == "PowerShell" and tok is PS_TOKEN and not wsl and not nested_sh and ps_comma:
-        # Dấu phẩy ngoài nháy ở chế độ đối số tạo mảng: `Remove-Item -Recurse C:\temp\x,C:\src` xoá cả C:\src (2.8). Xét
-        # thêm từng phần tử cạnh cả từ (cả từ vẫn xét như trước nên không mất nghi ngờ nào). Thân bash -c, wsl: phẩy là chữ.
+        # Dấu phẩy ngoài nháy ở chế độ đối số tạo mảng: `Remove-Item -Recurse C:\temp\x,C:\src` xoá cả C:\src. Xét
+        # thêm từng phần tử cạnh cả từ (chỉ thêm nghi ngờ). Thân bash -c, wsl: phẩy là chữ.
         seen = set(targets)  # tra trong set: list targets dài thêm, tra trong nó là bậc hai (reviewer PR #127)
         for r in raw[len(raw) - len(args):]:
             if PS_PCT_TOK.match(r):
                 break  # stop-parsing: phần sau chuyển nguyên văn cho lệnh native, phẩy là chữ (reviewer PR #127 vòng ba)
-            # `{` trong từ: brace bash đã bung ở dưới (PowerShell có thể đọc `{x,y}` là scriptblock): giữ như main.
+            # `{` trong từ: brace bash đã bung ở dưới (PowerShell có thể đọc `{x,y}` là scriptblock).
             parts = PS_COMMA_ITEM.findall(r) if "," in r and "{" not in r else []
             if (len(parts) > 1 or (parts and parts[0] != r)) and r.strip("\"'") in seen:
                 more = [x.strip("\"'") for x in parts if x.strip("\"'")]
@@ -1911,7 +1742,7 @@ def benign_delete(full, ctx, worktree=True, tool="Bash", nested_sh=False, tok=No
                 seen.update(more)
     if tool == "PowerShell" and tok is PS_TOKEN and not wsl and not nested_sh and ps_sq:
         # `''` trong nháy đơn là một nháy chữ: `Remove-Item -Recurse 'build''dist'` xoá build'dist, PS_TOKEN tách thành hai
-        # đích lành (2.8). Xét thêm cả chuỗi đã gộp cạnh các đích như trước nên không mất nghi ngờ nào.
+        # đích lành. Xét thêm cả chuỗi đã gộp cạnh các đích (chỉ thêm nghi ngờ).
         targets += [m.group(1)[1:-1].replace("''", "'") for m in PS_SQ_WORD.finditer(full)
                     if m.group(1) and (m.start() == 0 or full[m.start() - 1].isspace() or full[m.start() - 1] == ",")]
     # rm của BSD/macOS (getopt POSIX, không hoán vị) thôi nhận cờ ở toán hạng đầu tiên: mọi token sau đó là đích, kể cả
@@ -1983,7 +1814,7 @@ def reading_combos(cmd, tool="Bash"):
     bash = tool != "PowerShell"  # backtick của PowerShell là ký tự thoát
     ticks = [1] + [2] * (bash and "`" in cmd) + [3] * (bash and "<<" in cmd and ("`" in cmd or "$(" in cmd))
     combos = [(tick, True, False, pure) for tick in ticks for pure in ((False, True) if "$" in cmd else (False,))]
-    if SHELL_C.search(cmd) or SHELL_C_BODY_STRICT.search(cmd):
+    if SHELL_C.search(cmd) or SHELL_C_BODY.search(cmd):
         combos.append((1, False, False, False))
     if "$" in cmd and re.search(r"<<-?\s*[A-Za-z_]", cmd):
         combos.append((1, True, True, False))
@@ -1993,29 +1824,21 @@ def reading_combos(cmd, tool="Bash"):
 def read_labels(cmd, patterns, tool="Bash"):
     labels = []
     ifs = bool(re.search(r"\bIFS\b", cmd))  # IFS khác: giá trị của biến bị tách thành đích khác
-    # Thân shell lồng của lệnh PowerShell (ShBodies): đoạn nằm trong thân là văn bản bash.
-    sh = ShBodies(cmd) if tool == "PowerShell" else None
-    pct = ps_pct_regions(cmd) if tool == "PowerShell" and "--%" in cmd else []
-    hs = (ps_sh_herestrings(cmd) if "@" in cmd else []) + pct if tool == "PowerShell" else []
-    # Số lần tra đoạn trong thân here-string hay phần sau `--%`; hết thì coi mọi đoạn có phẩy như trong đó (như main).
-    hs_left = [64]
+    # PowerShell: đoạn nằm trong thân shell lồng (ShBodies), trong here-string đưa vào shell (hs) hay sau `--%` (pct) là văn bản
+    # bash. Mỗi vùng chỉ tra 64 lần; hết thì coi mọi đoạn như trong đó (chỉ thêm nhãn).
+    ps = tool == "PowerShell"
+    sh = ShBodies(cmd) if ps else None
+    pct = ps_pct_regions(cmd) if ps and "--%" in cmd else []
+    hs = (ps_sh_herestrings(cmd) if "@" in cmd else []) + pct if ps else []
+    left = {",": 64, "''": 64}
 
-    def in_hs(full):
-        if not hs or "," not in full:
+    def inside(full, mark, regions):  # full có mark (dấu phẩy, `''`) và nằm trong một vùng
+        if not regions or mark not in full:
             return False
-        hs_left[0] -= 1
-        return hs_left[0] < 0 or any(full in b for b in hs)
-    pct_left = [64]  # như hs_left, cho phần sau `--%` khi gộp `''` của nháy đơn (reviewer PR #129)
-
-    def in_pct(full):
-        if not pct or "''" not in full:
-            return False
-        pct_left[0] -= 1
-        return pct_left[0] < 0 or any(full in b for b in pct)
+        left[mark] -= 1
+        return left[mark] < 0 or any(full in b for b in regions)
     # Các cách đọc của reading_combos, hợp nhãn. Bản ứng viên chỉ từ cách đọc tick=1 không blank, không pure; ứng viên lấy từ
-    # chuỗi của chính cách đọc đó (thân dữ liệu đã bỏ) và so sau mọi đoạn gốc. Cách đọc esc2 (khoảng trắng thoát cuối giá trị,
-    # reviewer PR #104, #106, #108) đọc thêm cả lượt khi lệnh có dạng đó, không sinh ứng viên.
-    bash = tool != "PowerShell"
+    # chuỗi của chính cách đọc đó (thân dữ liệu đã bỏ) và so sau mọi đoạn gốc.
     texts, segs, extra, budget = {}, [], [], [VARIANT_BUDGET(len(cmd))] * 2
     for tick, unwrap, blank, pure in reading_combos(cmd, tool):
         if (tick, unwrap) not in texts:
@@ -2024,12 +1847,10 @@ def read_labels(cmd, patterns, tool="Bash"):
         cand = CANDIDATES and "$" in cmd and tick == 1 and unwrap and not (blank or pure)
         segs += segments(body, tool, tick, blank, pure, (candidates(body), extra, budget) if cand else None)
     segs += extra
-    # PowerShell: đọc thêm bản viết lại thân -c theo nháy PowerShell thành `<shell> -c "…"` (ps_rewrite), chỉ các cách đọc gỡ
-    # thân: cách đọc bỏ mọi nháy làm chữ trong echo của thân thành lệnh (reviewer PR #110 lần mười một). Bản eq (shell sau `=`
-    # của phép gán cũng ở vị trí lệnh) và bản col0 (dòng đóng here-string chỉ ở cột đầu) đọc thêm khi khác bản thường.
-    rewrites = [] if bash else [ps_rewrite(cmd), ps_rewrite(cmd, eq=True), ps_rewrite(cmd, col0=True), ps_rewrite(cmd, True, True)]
-    for cmd2 in dict.fromkeys(c for c in rewrites if c is not None):
-        for tick, unwrap, blank, pure in reading_combos(cmd2, tool):
+    # PowerShell: đọc thêm bản viết lại thân -c theo nháy PowerShell (ps_rewrite), chỉ các cách đọc gỡ thân: cách đọc bỏ mọi nháy
+    # làm chữ trong echo của thân thành lệnh.
+    for cmd2 in {ps_rewrite(cmd, False): 0, ps_rewrite(cmd, True): 0} if ps else ():
+        for tick, unwrap, blank, pure in reading_combos(cmd2, tool) if cmd2 != cmd else ():
             if unwrap:
                 segs += segments(shell_text(cmd2, tool, tick), tool, tick, blank, pure)
     done = set()
@@ -2042,11 +1863,9 @@ def read_labels(cmd, patterns, tool="Bash"):
             if label in labels or not re.search(rx, plain, re.IGNORECASE):
                 continue
             # Đích worktree có được nhờ thay biến thì không tin: gán tạm `D=x lệnh` không đổi biến của shell mà ASSIGN vẫn ghi.
-            nested_sh = label == "xoá đệ quy" and tool == "PowerShell" and bool(
-                WSL_SEG.match(full) or sh.contains(full))
-            if label == "xoá đệ quy" and benign_delete(full, ctx, worktree=not (subst or ifs), tool=tool, nested_sh=nested_sh,
-                                                       ps_comma=not (tool == "PowerShell" and in_hs(full)),
-                                                       ps_sq=not (tool == "PowerShell" and in_pct(full))):
+            if label == "xoá đệ quy" and benign_delete(
+                    full, ctx, worktree=not (subst or ifs), tool=tool, nested_sh=ps and bool(WSL_SEG.match(full) or sh.contains(full)),
+                    ps_comma=not inside(full, ",", hs), ps_sq=not inside(full, "''", pct)):
                 continue
             rm = as_rm(label, full, ctx) if label in (FIND_LABEL, WORKTREE_LABEL) else None
             if rm and benign_delete(*rm, worktree=not (subst or ifs)):
@@ -2064,28 +1883,33 @@ def read_labels(cmd, patterns, tool="Bash"):
     return labels
 
 
-# Các bước viết lại của rewrites, theo thứ tự: bước sau đọc được kết quả của bước trước.
-SH_STEPS = (case_arm, quoted_cmd, find_exec, su_c, watch_c, distro_run, other_sh, pipe_sh_path, source_sub, pipe_group)
-PS_STEPS = (ps_eq_split, distro_run, other_sh, ps_quoted_flags, su_c, watch_c, pipe_sh_path)
+# Các bước viết lại của rewrites, theo thứ tự (bước sau đọc được kết quả của bước trước), kèm chữ phải có trong lệnh thì bước đó
+# mới có gì để viết lại.
+SH_STEPS = tuple((f, re.compile(gate, re.IGNORECASE)) for f, gate in (
+    (case_arm, "case"), (quoted_cmd, r"['\"\\]"), (find_exec, "-exec|-ok"), (su_c, "su|runuser|sg|script"), (watch_c, "watch|sg"),
+    (distro_run, _DISTROS), (other_sh, "sh|nu"), (pipe_sh_path, r"\|"), (source_sub, r"(?:\.|source)[ \t]"), (pipe_group, r"\|")))
+PS_STEPS = ((ps_eq_split, re.compile("=")), *(x for x in SH_STEPS if x[0] in (distro_run, other_sh)),
+            (ps_quoted_flags, re.compile("['\"]")), *(x for x in SH_STEPS if x[0] in (su_c, watch_c, pipe_sh_path)))
 
 
 def rewrites(cmd, tool):
     """Các bản viết lại của lệnh để đọc thêm: lệnh bọc, shell khác, launcher thành `bash -c '…'`, `| bash`, tên lệnh trần."""
     def chain(c, steps):
-        for f in steps:
-            c = f(c) or c
+        for f, gate in steps:
+            c = f(c) if gate.search(c) else c
         return c
     if tool == "PowerShell":
-        b = chain(cmd, (ps_launcher, ps_launcher_var))
-        q = ps_quoted_flags(b) or b
-        out = [b, ps_quoted_flags_main(b), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
+        b = ps_launcher_var(ps_launcher(cmd))
+        q = ps_quoted_flags(b)
+        out = [b, ps_quoted_flags(b, 0), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
     else:
         out = []
-        for c in (cmd, backtick_sub(cmd)):
-            for _ in range(4 if c else 0):
+        for c in dict.fromkeys((cmd, backtick_sub(cmd) if "`" in cmd else cmd)):
+            for _ in range(3):  # bước đầu chuỗi đọc được kết quả của bước cuối; hiếm khi còn đổi ở lượt ba
                 out.append(c)
                 c = chain(c, SH_STEPS)
-    return [c for c in dict.fromkeys(out) if c and c != cmd]
+            out.append(c)
+    return [c for c in dict.fromkeys(out) if c != cmd]
 
 
 def suspicious_labels(cmd, patterns, tool="Bash"):
