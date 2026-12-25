@@ -2466,6 +2466,7 @@ case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh �
 # Quyết định của người dùng 25/12: merge vào nhánh chính ngay trên máy cũng hỏi (trừ --ff-only, --abort, --quit: chỉ cập nhật
 # hay bỏ merge), và lệnh bỏ mọi thay đổi chưa commit của cả thư mục thì hỏi như git reset --hard. Bỏ từng tệp thì cho qua.
 new_repo "$tmp/dec main" main
+mkdir -p "$tmp/dec main/sub"
 new_repo "$tmp/dec feat" feat/z
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
 git merge feat/x
@@ -2475,7 +2476,34 @@ git merge --squash feat/x
 git merge --continue
 git merge origin/main
 git -c user.name=x merge feat/x
+git checkout feat/x && git checkout main && git merge feat/x
+git checkout feat/x && git checkout - && git merge feat/x
+cd . && git merge feat/x
+cd sub/.. && git merge feat/x
+timeout 60 git merge feat/x
+GIT_EDITOR=true git merge feat/x
+npm test && git merge feat/x
 bash -c 'git merge feat/x'
+(cd "../dec feat" && git log -1) && git merge feat/x
+cd "../dec feat" && git log -1 && cd - && git merge feat/x
+pushd "../dec feat" && popd && git merge feat/x
+bash -c 'cd "../dec feat"' && git merge feat/x
+bash -c 'true; cd "../dec feat"' && git merge feat/x
+git -C "../dec feat" merge main && git merge feat/x
+git -C "../dec feat" fetch && git merge feat/x
+git -C "../dec feat" checkout -b feat/q && git merge feat/x
+git -C "../dec feat" switch feat/z; git merge feat/x
+cd "../dec feat" && git -C "../dec main" merge feat/x
+cd "../dec feat" && cd "../dec main" && git merge feat/x
+git checkout nope/x || git merge feat/x
+git checkout feat/x && cd "../dec main" && git merge feat/x
+echo "a; cd ../dec\ feat ; b" && git merge feat/x
+echo 'a; cd .. ; b' && git merge feat/x
+cd "../dec nope"; git merge feat/x
+cd "../dec feat" && git merge main && cd "../dec main" && git merge feat/x
+cd "../dec feat" && git checkout main && git merge feat/x
+true # x; cd ../feat && git merge
+git --git-dir="../dec main/.git" merge feat/x
 EOF
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
 git checkout main && git merge feat/x
@@ -2495,6 +2523,10 @@ git -C sub checkout -- .
 git checkout -f
 git checkout -f main
 git checkout --force feat/x
+git checkout -qf
+git checkout -fq main
+git checkout -- ./.
+CI=1 git restore .
 git switch --discard-changes feat/x
 git switch -f feat/x
 git restore .
@@ -2518,6 +2550,15 @@ git merge --help
 git log --merges
 git pull
 git checkout -b feat/y && git commit -m "merge x"
+git checkout feat/x && git merge main
+git switch feat/x && git merge --no-ff origin/main
+git checkout -b feat/y; git merge feat/x
+cd "../dec feat" && git merge origin/main
+cd "../dec feat" && git fetch origin && git merge main 2>&1 | tail -5
+git -C "../dec feat" merge main
+grep -rn "git merge" docs
+grep -rn 'git merge feat/x' docs | head
+gh pr create --title x --body "sau đó git merge main"
 git branch --no-merged
 EOF
 while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
@@ -2543,6 +2584,9 @@ git stash drop
 git stash list
 git switch feat/x
 grep -r "stash clear" docs
+grep -rn "git checkout ." docs
+echo "đừng chạy git stash clear"
+grep -rn 'git restore .' docs
 EOF
 
 # NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash và khi đọc hiểu trọn cả lệnh: chữ trong nội dung commit,
@@ -3016,6 +3060,13 @@ for mode in $modes; do
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
 done
+# Tìm chỗ merge chạy bằng một regex trải cả dòng thì `git git git …` ~96 KB thành bậc hai: quá timeout, merge vào main lọt.
+out="$(bash_input "$(printf 'git %.0s' $(seq 24000)); git merge feat/x" "$tmp/dec main" |
+  LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
+case "$out" in
+  *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
+  *) bad "guard phải hỏi vì merge vào nhánh chính, không phải vì hết giờ: 24000 chữ git rồi git merge → [$out]" ;;
+esac
 # Ngân sách thời gian (4.3): các trần trên đếm việc chứ không đếm giây, máy chậm (runner CI, bash 3.2 + awk BWK) vẫn có thể
 # quá timeout của hook dưới mọi trần, và Claude Code cho lệnh chạy mà không hỏi. Guard quá 6 giây thì hỏi; KIT_GUARD_SECS
 # (0–5) chỉ hạ ngưỡng, SECONDS từ môi trường bị đặt lại. Chỉ mode auto; git, tr giả chậm để ca tất định.

@@ -1157,7 +1157,7 @@ if [ -n "$more" ]; then
   srule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
   srule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
   # Bỏ mọi thay đổi chưa commit của cả thư mục (quyết định của người dùng 25/12). Bỏ từng tệp thì cho qua. git restore ở dưới.
-  srule "${G}(checkout(${S}[^;&|]*)?${S}[\"']?(\.|\./|:/|\*)[\"']?${E}|(checkout|switch)(${S}[^;&|]*)?${S}(-f|--force|--discard-changes)${E}|stash${S}+clear${E})" "bỏ mọi thay đổi chưa commit của cả thư mục"
+  srule "${BN}${G}(checkout(${S}[^;&|]*)?${S}[\"']?(\.(/\.)*/?|:/|\*)[\"']?${E}|(checkout|switch)(${S}[^;&|]*)?${S}(-[qfl]*f[qfl]*|--force|--discard-changes)${E}|stash${S}+clear${E})" "bỏ mọi thay đổi chưa commit của cả thư mục"
   srule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
   srule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
   srule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?(\?|${E})|/(auto_)?merges?([?\"']|${S})[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
@@ -1198,7 +1198,7 @@ if [ -z "$hits" ]; then
     *[rR][eE][sS][tT][oO][rR][eE]*)
       seg "$cmd" restore
       SG="$(printf '%s\n' "$SG" | LC_ALL=C awk '/[ \t](--staged|-[A-Za-z]*S)/ && !/[ \t](--worktree|-[A-Za-z]*W)/ { next } { print }')"
-      if LC_ALL=C text_grep "$SG" -Eiq -- "${G}restore(${S}[^;&|]*)?${S}[\"']?(\.|\./|:/|\*)[\"']?${E}"; then
+      if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}${G}restore(${S}[^;&|]*)?${S}[\"']?(\.(/\.)*/?|:/|\*)[\"']?${E}"; then
         hits=1
         reason="bỏ mọi thay đổi chưa commit của cả thư mục"
       fi
@@ -1638,15 +1638,86 @@ budget
 # Merge vào nhánh chính ngay trên máy cũng hỏi (quyết định của người dùng 25/12), trừ --ff-only, --abort, --quit. Dùng chung cách
 # tìm thư mục, nhánh của push; chỉ có merge thì chỉ giữ lý do "đang ở nhánh chính", không hỏi vì thư mục chưa biết (cuối khối).
 gate=""
+mg_main="" # phiên đang ở nhánh chính
+mg_cd="" # merge ở thư mục khác, đã đọc nhánh ở đó
+mg_mix=""
+mg_off="" # merge sau khi đã chuyển sang nhánh khác
 if [ -z "$reason" ]; then
   if LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" || { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; then
     gate=push
   else
     case "$cmd" in
       *[mM][eE][rR][gG][eE]*)
-        printf '%s\n' "$cmd" | LC_ALL=C grep -Eio -- "${G}merge(${S}[^;&|]*|\$)" |
+        seg "$cmd" merge
+        printf '%s\n' "$SG" | LC_ALL=C grep -Eio -- "${BN}${G}merge(${S}[^;&|]*|\$)" |
           LC_ALL=C grep -Eiv -m 1 -- "${S}--(ff-only|abort|quit|help)${E}" >/dev/null
-        [ "${PIPESTATUS[2]}" -ne 0 ] || gate=merge
+        if [ "${PIPESTATUS[2]}" -eq 0 ]; then
+          gate=merge
+          if [ -z "$base_read" ]; then
+            base_branch="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch)"
+            [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+            base_read=1
+          fi
+          mb="$base_branch"
+          # Merge chạy ở thư mục khác thư mục của phiên (`cd ../feat && git merge main`, `git -C ../feat merge main`): đọc
+          # nhánh ở đó. Chỉ nhận dạng chắc chắn: một lần merge; trước nó là các lệnh nối bằng `&&`, `;` không nháy, ngoặc,
+          # pipe, biến; cd đứng đầu lệnh, đúng một đích, đứng trước mọi checkout/switch. Dạng khác thì duyệt như push.
+          mt="$(printf '%s\n' "$raw" | LC_ALL=C tr '\n' ';' | LC_ALL=C awk '
+            function tgt(t) { # đích của cd hay -C: bỏ nháy; rỗng khi không đọc chắc được
+              sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+              if (t ~ /^"[^"\\$`!]+"$/ || t ~ /^\047[^\047]+\047$/) t = substr(t, 2, length(t) - 2)
+              else if (t !~ /^[A-Za-z0-9_.\/:@%+,=-]+$/) return ""
+              return t ~ /^[-~]/ ? "" : t
+            }
+            {
+              # Tách lệnh rồi mới tìm chữ, không dùng một regex trải qua cả dòng: `git git git …` dài thành bậc hai.
+              if (tolower($0) ~ /git_dir|git_work_tree|--git-dir|--work-tree/) exit 1
+              gsub(/2>&1/, "")
+              k = split(tolower($0), c, /[;&|]+/)
+              for (i = 1; i <= k; i++) if (c[i] ~ /merge/ && c[i] ~ /git/) m++
+              if (m != 1) exit 1
+              gsub(/&&/, ";")
+              k = split($0, p, ";")
+              for (n = 1; n <= k; n++) if (p[n] ~ /merge/ && p[n] ~ /git/) break
+              if (n > k) exit 1
+              w = p[n]
+              sub(/^[ \t]+/, "", w)
+              for (i = 1; i < n; i++) {
+                if (p[i] ~ /^[ \t]*(cd|pushd)[ \t]/) {
+                  sub(/^[ \t]*(cd|pushd)[ \t]/, "", p[i]); t = tgt(p[i])
+                  if (t == "" || sw) exit 1
+                  o = o "L" t "\n"
+                } else {
+                  l = tolower(p[i])
+                  if (l ~ /["\047\\(){}`|&$#<>]|[ \t]-c[ \t]|(^|[ \t])(cd|chdir|sl|pushd|popd|(set|push|pop)-location|eval|source|\.)([ \t]|$)/) exit 1
+                  if (l ~ /checkout|switch/) sw = 1
+                }
+              }
+              if (w !~ /^git[ \t]+merge([ \t]|$)/) {
+                if (sw || !match(w, /^git[ \t]+-C[ \t]+("[^"]*"|\047[^\047]*\047|[^ \t"\047]+)[ \t]+merge([ \t]|$)/)) exit 1
+                w = substr(w, 1, RLENGTH)
+                sub(/^git[ \t]+-C/, "", w); sub(/merge[ \t]*$/, "", w); t = tgt(w)
+                if (t == "") exit 1
+                o = o "P" t "\n"
+              }
+              if (o == "") exit 1
+              printf "%s", o
+            }')" || mt=""
+          if [ -n "$mt" ] && [ -z "${CDPATH:-}" ]; then
+            mb="$(set -f
+              IFS="$nl"
+              cd -- "${cwd:-.}" 2>/dev/null || exit 0
+              for d in $mt; do cd "-${d%"${d#?}"}" -- "${d#?}" >/dev/null 2>&1 || exit 0; done
+              git_branch)"
+            [ "$mb" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+            if [ -n "$mb" ]; then mg_cd=1; else mb="$base_branch"; fi
+          fi
+          text_grep "$mb" -Eqx -- "$MAIN_BR" && mg_main=1
+          # `git checkout feat/x && git merge main` chỉ chắc khi mọi lệnh ở cùng một thư mục và không có `||`.
+          if [ -z "$mg_cd" ] && [[ $raw =~ (^|[^[:alnum:]_])([cC][dD]|[cC][hH][dD][iI][rR]|[sS][lL]|pushd|popd|[a-zA-Z]+-[lL]ocation|-C)([^[:alnum:]_]|$)|'||' ]]; then
+            mg_mix=1
+          fi
+        fi
         ;;
     esac
   fi
@@ -1697,18 +1768,22 @@ if [ -n "$gate" ]; then
                 else if (tolower(t) ~ main || v == "switch" || tr) to(t)
                 else out("? " t)
               }')"
-          on=""
-          was=""
+          on="$mg_main"
+          was="$mg_main"
+          off=""
           IFS="$nl"
           set -f
           for m in $sw; do
             budget
             case "$m" in
               M) on=1; was=1 ;;
-              O) on="" ;;
+              O) on="" off=1 ;;
               -) on="$was" ;;
-              P) [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
-              *) [ -e "${cwd:-.}/${m#??}" ] || on="" ;;
+              P)
+                [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh"
+                [ -z "$on$mg_mix" ] && [ -n "$off" ] && mg_off=1
+                ;;
+              *) [ -e "${cwd:-.}/${m#??}" ] || on="" off=1 ;;
             esac
             [ -n "$reason" ] && break
           done
@@ -1719,6 +1794,8 @@ if [ -n "$gate" ]; then
         ;;
     esac
   fi
+  # Chỉ có merge, và merge chạy trên nhánh khác nhánh chính (đã checkout sang, hay ở worktree khác): đồng bộ nhánh, cho qua.
+  [ "$gate" = merge ] && [ -z "$reason" ] && { [ -n "$mg_off" ] || { [ -n "$mg_cd" ] && [ -z "$mg_main" ]; }; } && exit 0
   # cd của bash (kể cả trong bash -c '...', { }, if/then, có --, -P, -L), Set-Location/
   # Push-Location của PowerShell (kể cả -Path x, -Path:x, -PassThru).
   CDS='(cd|chdir|pushd|sl|set-location|push-location)'
