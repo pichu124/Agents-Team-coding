@@ -976,7 +976,9 @@ EOF
     chmod +x "$tmp/awkcnt/awk"
   fi
   : > "$tmp/awkcnt.log"
-  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" |
+  # `: rm`: seg cũng bỏ trùng bằng awk, chạy thêm khi lệnh có chữ rm. Tên thư mục tạm ngẫu nhiên có chữ đó (tmp.xRMq) từng làm
+  # ca này đỏ khoảng 1% số lần chạy; phép đếm không được tính awk của seg.
+  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD; : rm" "$work" |
     PATH="$tmp/awkcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
   nak="$(grep -cF '!s[$0]++' "$tmp/awkcnt.log")"
   # Guard phải đọc tới nhánh (lý do nhánh main) và wrapper phải ghi được: không thì 0 lần awk cũng qua mà không kiểm gì.
