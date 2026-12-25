@@ -2482,6 +2482,26 @@ timeout 60 git merge feat/x
 GIT_EDITOR=true git merge feat/x
 npm test && git merge feat/x
 bash -c 'git merge feat/x'
+(cd "../dec feat" && git log -1) && git merge feat/x
+cd "../dec feat" && git log -1 && cd - && git merge feat/x
+pushd "../dec feat" && popd && git merge feat/x
+bash -c 'cd "../dec feat"' && git merge feat/x
+bash -c 'true; cd "../dec feat"' && git merge feat/x
+git -C "../dec feat" merge main && git merge feat/x
+git -C "../dec feat" fetch && git merge feat/x
+git -C "../dec feat" checkout -b feat/q && git merge feat/x
+git -C "../dec feat" switch feat/z; git merge feat/x
+cd "../dec feat" && git -C "../dec main" merge feat/x
+cd "../dec feat" && cd "../dec main" && git merge feat/x
+git checkout nope/x || git merge feat/x
+git checkout feat/x && cd "../dec main" && git merge feat/x
+echo "a; cd ../dec\ feat ; b" && git merge feat/x
+echo 'a; cd .. ; b' && git merge feat/x
+cd "../dec nope"; git merge feat/x
+cd "../dec feat" && git merge main && cd "../dec main" && git merge feat/x
+cd "../dec feat" && git checkout main && git merge feat/x
+true # x; cd ../feat && git merge
+git --git-dir="../dec main/.git" merge feat/x
 EOF
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
 git checkout main && git merge feat/x
