@@ -2767,6 +2767,8 @@ git commit -m "${x:-$(git push --force)}"
 git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && bash x.sh
 git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh; . ./x.sh
 alias git=eval; git commit -m "git push --force origin feat/z"
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && "bash" x.sh
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && chmod +x x.sh && ./x.sh
 EOF
 # Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
 for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\${nl}(git push --force)\"" "git commit -m x \$\\${nl}(git push --force)" \
@@ -2834,6 +2836,7 @@ git checkout -b feat/y && git push origin +HEAD
 git checkout -b feat/y && git push origin "HEAD"$X
 git checkout -b feat/y && git push --all origin
 git checkout -b feat/y && git push --mirror
+git checkout -b feat/y && git commit -m a && git diff --output=.git/HEAD && git push
 git checkout -b feat/y && echo "ref: refs/heads/main" > .git/HEAD && git push
 git checkout -b feat/y && echo "ref: refs/heads/main" >"$F" && git push
 git checkout -b feat/y && echo "ref: refs/heads/main" &>.git/HEAD && git push

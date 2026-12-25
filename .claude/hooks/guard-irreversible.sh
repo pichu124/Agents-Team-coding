@@ -222,8 +222,8 @@ PLAIN='
     # Sau ống chỉ nhận các lệnh chỉ đọc chữ: shell, xargs, awk, biến… có thể chạy chữ nhận được.
     if (piped && (Q[1] || X[1] || c !~ /^(tail|head|grep|egrep|cat|wc|sort|uniq|jq|tr|cut)$/)) bail()
     # Có lệnh chạy lại được nội dung commit (`git log -1 --format=%B > x.sh && bash x.sh`, `function git { eval "$3"; }`) thì không che.
-    if (c ~ /^(source|\.|eval|function|alias|hash|trap|enable|exec)$/) nomask = 1
-    for (j = 1; j <= k; j++) if (!Q[j] && W[j] ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|eval|source|xargs)$/) nomask = 1
+    if (c ~ /^(source|\.|eval|function|alias|hash|trap|enable|exec|chmod)$/) nomask = 1
+    for (j = 1; j <= k; j++) if (W[j] ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|eval|source|xargs)$/) nomask = 1
     if (c == "git" && !Q[1]) {
       j = 2
       while ((W[j] == "-C" || W[j] == "-c") && !Q[j]) j += 2
@@ -245,6 +245,7 @@ PLAIN='
     if (c == "git") {
       sub1 = W[2]
       if (X[2] || Q[2]) ok = 0
+      for (j = 3; j <= k; j++) if (W[j] ~ /^--output/) ok = 0 # `git diff --output=.git/HEAD`
       if (sub1 ~ /^(checkout|switch)$/) {
         j = 3
         if (W[j] ~ /^(-q|--quiet)$/) j++
