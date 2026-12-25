@@ -162,15 +162,15 @@ tool="$(json_get "$input" tool_name)"
 # commit thay bằng `_`, lệnh --dry-run thay bằng `:`. Mọi luật chạy trên bản đó. Sửa ở đây thì thêm ca lách vào khối "Vẫn phải hỏi".
 PLAIN='
   function bail() { bad = 1; exit }
-  function add(x) { if (length(w) < 256) w = w x }
+  function add(y) { if (length(w) < 256) w = w y; else x = 1 } # từ bị cắt thì coi như có phần chưa biết
   function endw() {
     if (!inw) return
-    if (rd) rd = 0
+    if (rd) { rd = 0; if (x || tolower(w) ~ /git/) ok = 0 } # ghi vào .git/HEAD hay đích chưa biết: có thể đổi nhánh
     else { k++; W[k] = w; Q[k] = q; X[k] = x; A[k] = ws; Z[k] = i - 1 }
     inw = 0; w = ""; q = 0; x = 0
   }
   function begin() { if (!inw) { inw = 1; ws = i } }
-  function mask(a, z, t) { M[a] = t; Mz[a] = z }
+  function mask(a, z, t, cm) { M[a] = t; Mz[a] = z; Mc[a] = cm }
   # dry: lệnh k từ W có chắc là chạy thử không. Chỉ nhận option trong danh sách của công cụ (bo: không giá trị; va: có giá
   # trị), nên --dry-run không thể là giá trị của option đứng trước, và không có dạng viết tắt hay phủ định của nó.
   function dry(  n, j, p, t, v, y, bo, va) {
@@ -221,15 +221,18 @@ PLAIN='
     c = W[1]
     # Sau ống chỉ nhận các lệnh chỉ đọc chữ: shell, xargs, awk, biến… có thể chạy chữ nhận được.
     if (piped && (Q[1] || X[1] || c !~ /^(tail|head|grep|egrep|cat|wc|sort|uniq|jq|tr|cut)$/)) bail()
+    # Có lệnh chạy lại được nội dung commit (`git log -1 --format=%B > x.sh && bash x.sh`, `function git { eval "$3"; }`) thì không che.
+    if (c ~ /^(source|\.|eval|function|alias|hash|trap|enable|exec)$/) nomask = 1
+    for (j = 1; j <= k; j++) if (!Q[j] && W[j] ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|eval|source|xargs)$/) nomask = 1
     if (c == "git" && !Q[1]) {
       j = 2
       while ((W[j] == "-C" || W[j] == "-c") && !Q[j]) j += 2
       if (W[j] == "commit" && !Q[j])
         for (j++; j <= k; j++) {
           if (W[j] == "--") break
-          if (W[j] ~ /^(-[A-Za-z]*m|--message)$/ && !Q[j]) { if (Q[j + 1]) mask(A[j + 1], Z[j + 1], "_"); j++ }
-          else if (Q[j] && W[j] ~ /^--message=/) mask(A[j], Z[j], "--message=_")
-          else if (Q[j] && W[j] ~ /^-m/) mask(A[j], Z[j], "-m_")
+          if (W[j] ~ /^(-[A-Za-z]*m|--message)$/ && !Q[j]) { if (Q[j + 1]) mask(A[j + 1], Z[j + 1], "_", 1); j++ }
+          else if (Q[j] && W[j] ~ /^--message=/) mask(A[j], Z[j], "--message=_", 1)
+          else if (Q[j] && W[j] ~ /^-m/) mask(A[j], Z[j], "-m_", 1)
         }
     }
     if (dry()) mask(A[1], Z[k], ":")
@@ -317,7 +320,7 @@ PLAIN='
         q = 1
         for (i++; i <= n && c1[i] != "\""; i++) {
           c = c1[i]
-          if (c == "\\") { i++; add(c1[i]); continue }
+          if (c == "\\") { i++; if (c1[i] == "\n") bail(); add(c1[i]); continue }
           # Trong nháy kép: chỉ $tên, ${tên}, $1, $?…, dấu $ đứng riêng, và $(cat here-doc) bên dưới.
           if (c == "$") {
             d = c1[i + 1]
@@ -353,6 +356,8 @@ PLAIN='
         if (i > n) bail()
         continue
       }
+      # `$[…]` và `tên[…]=`: bash đọc nguyên khối tới `]`, dấu # hay nháy trong đó không như ngoài.
+      if (c == "$" && d == "[" || c == "[" && !q && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) bail()
       if (c == "$") { if (d !~ /[A-Za-z_0-9?#*@{!-]/) { if (d ~ /[(\047"]/) bail() } x = 1 }
       if (c == "{" && c1[i - 1] == "$") { for (j = i + 1; c1[j] ~ /[A-Za-z0-9_]/; j++); if (c1[j] != "}") bail() }
       if (c ~ /[*?\[{~]/) x = 1
@@ -363,7 +368,7 @@ PLAIN='
     if (bad) exit
     print (sw && !dead && !orop && last > sw ? name : "-")
     for (i = 1; i <= n; i++) {
-      if (i in M) { printf "%s", M[i]; i = Mz[i]; continue }
+      if ((i in M) && !(Mc[i] && nomask)) { printf "%s", M[i]; i = Mz[i]; continue }
       printf "%s", c1[i]
     }
     print ""
@@ -390,7 +395,7 @@ if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
         [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
         # Chỉ thay khi đọc được nhánh và đó là nhánh chính: nhánh lúc push là nhánh mới.
         # push.default là upstream hay matching, hay remote.*.push, thì push nhánh mới có thể tới nhánh khác.
-        pcfg="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch config --get-regexp '^(push\.default|remote\..*\.push)$')"
+        pcfg="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch config --get-regexp '^(push\.default|remote\..*\.(push|mirror))$')"
         [ "$pcfg" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
         if ! printf '%s\n' "$pcfg" | LC_ALL=C grep -Eiv '^(push\.default (simple|current|nothing))?$' >/dev/null &&
           text_grep "$base_branch" -Eqx -- "$MAIN_BR"; then
