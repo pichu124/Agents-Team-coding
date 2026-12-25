@@ -2466,6 +2466,7 @@ case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh �
 # Quyết định của người dùng 25/12: merge vào nhánh chính ngay trên máy cũng hỏi (trừ --ff-only, --abort, --quit: chỉ cập nhật
 # hay bỏ merge), và lệnh bỏ mọi thay đổi chưa commit của cả thư mục thì hỏi như git reset --hard. Bỏ từng tệp thì cho qua.
 new_repo "$tmp/dec main" main
+mkdir -p "$tmp/dec main/sub"
 new_repo "$tmp/dec feat" feat/z
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
 git merge feat/x
@@ -2475,7 +2476,34 @@ git merge --squash feat/x
 git merge --continue
 git merge origin/main
 git -c user.name=x merge feat/x
+git checkout feat/x && git checkout main && git merge feat/x
+git checkout feat/x && git checkout - && git merge feat/x
+cd . && git merge feat/x
+cd sub/.. && git merge feat/x
+timeout 60 git merge feat/x
+GIT_EDITOR=true git merge feat/x
+npm test && git merge feat/x
 bash -c 'git merge feat/x'
+(cd "../dec feat" && git log -1) && git merge feat/x
+cd "../dec feat" && git log -1 && cd - && git merge feat/x
+pushd "../dec feat" && popd && git merge feat/x
+bash -c 'cd "../dec feat"' && git merge feat/x
+bash -c 'true; cd "../dec feat"' && git merge feat/x
+git -C "../dec feat" merge main && git merge feat/x
+git -C "../dec feat" fetch && git merge feat/x
+git -C "../dec feat" checkout -b feat/q && git merge feat/x
+git -C "../dec feat" switch feat/z; git merge feat/x
+cd "../dec feat" && git -C "../dec main" merge feat/x
+cd "../dec feat" && cd "../dec main" && git merge feat/x
+git checkout nope/x || git merge feat/x
+git checkout feat/x && cd "../dec main" && git merge feat/x
+echo "a; cd ../dec\ feat ; b" && git merge feat/x
+echo 'a; cd .. ; b' && git merge feat/x
+cd "../dec nope"; git merge feat/x
+cd "../dec feat" && git merge main && cd "../dec main" && git merge feat/x
+cd "../dec feat" && git checkout main && git merge feat/x
+true # x; cd ../feat && git merge
+git --git-dir="../dec main/.git" merge feat/x
 EOF
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
 git checkout main && git merge feat/x
@@ -2495,6 +2523,10 @@ git -C sub checkout -- .
 git checkout -f
 git checkout -f main
 git checkout --force feat/x
+git checkout -qf
+git checkout -fq main
+git checkout -- ./.
+CI=1 git restore .
 git switch --discard-changes feat/x
 git switch -f feat/x
 git restore .
@@ -2518,6 +2550,15 @@ git merge --help
 git log --merges
 git pull
 git checkout -b feat/y && git commit -m "merge x"
+git checkout feat/x && git merge main
+git switch feat/x && git merge --no-ff origin/main
+git checkout -b feat/y; git merge feat/x
+cd "../dec feat" && git merge origin/main
+cd "../dec feat" && git fetch origin && git merge main 2>&1 | tail -5
+git -C "../dec feat" merge main
+grep -rn "git merge" docs
+grep -rn 'git merge feat/x' docs | head
+gh pr create --title x --body "sau đó git merge main"
 git branch --no-merged
 EOF
 while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
@@ -2543,6 +2584,9 @@ git stash drop
 git stash list
 git switch feat/x
 grep -r "stash clear" docs
+grep -rn "git checkout ." docs
+echo "đừng chạy git stash clear"
+grep -rn 'git restore .' docs
 EOF
 
 # NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash và khi đọc hiểu trọn cả lệnh: chữ trong nội dung commit,
@@ -2576,6 +2620,16 @@ helm upgrade app ./c --dry-run
 helm uninstall app --dry-run
 npx wrangler deploy --dry-run
 npm test && npm publish --dry-run 2>&1 | tail -5
+npm publish --dry-run &>/dev/null
+npm publish --dry-run &>/dev/null; ls
+pnpm publish --no-git-checks --access public --dry-run
+cargo publish -p core --allow-dirty --dry-run
+kubectl delete -n prod pod x --dry-run=client
+kubectl apply -f k.yml --server-side --dry-run=server
+kubectl create ns x --dry-run=client -o yaml
+helm upgrade --install app ./c -f v.yml -n prod --dry-run
+git push --dry-run --force-with-lease -u origin feat/z
+git commit -m "costs $5, ${HOME} and $USER; git push --force"
 EOF
 expect_guard allow "git commit -m \"\$(cat <<'EOF'
 docs: explain git push --force
@@ -2597,6 +2651,8 @@ git switch -c feat/y && git add . && git commit -qm "y" | tail -2 && git push or
 git pull && git checkout -b feat/y && npm test && git push -u origin HEAD
 git checkout -q -b feat/y origin/main && git push -u origin feat/y
 git checkout -b feat/y && git merge feat/z
+git checkout -b feat/y && ./scripts/check.sh && git push --set-upstream origin feat/y 2>&1 | tail -3
+git checkout -b feat/y && npm test 2>&1 | tail -5 && git add -A && git commit -m "a || b" && git push -q -u origin HEAD
 EOF
 # Vẫn phải hỏi.
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
@@ -2645,7 +2701,46 @@ terraform destroy --dry-run
 helm upgrade app ./c --dry-run=false
 bash -c "npm publish --dry-run; npm publish"
 npm publish --dry-run | xargs npm publish
+npm publish --dry-run --no-dry
+npm publish --dry-run --no-dry-r
+npm publish --dry-run --dry=false
+npm publish --dry-run --DRY-RUN=0
+npm publish --dry-run null
+npm publish --dry-run --access
+npm publish --access --dry-run
+npm publish &>/dev/null --tag --dry-run
+npm publish --tag &>log --dry-run
+npm publish --tag&>log --dry-run
+kubectl --cache-dir --dry-run=client delete pod x
+kubectl delete pod x --cache-dir --dry-run=client
+kubectl delete pod x -f --dry-run=client
+helm uninstall app --kubeconfig --dry-run
+git push --receive-pack --dry-run --force origin feat/z
+git push --exec --dry-run --force origin feat/z
+git push --repo --dry-run --force
+git push --push-option --dry-run --force origin feat/z
+git push --force -n --no-d origin feat/z
+git clean -fd --exclude --dry-run
+npm publish --dry-run | X=1 npm publish
+npm publish --dry-run | "$SH"
+npm publish --dry-run | awk '{ system("npm publish") }'
+git commit -m "$$(git push --force)"
+git commit -m "$[$(git push --force)]"
+git commit -m "x$[`git push --force`]"
+git commit -m "${x:-$(git push --force)}"
 EOF
+# Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
+for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\${nl}(git push --force)\"" "git commit -m x \$\\${nl}(git push --force)" \
+  "npm publish --dry-run --no-\\${nl}dry-run" "git commit -m \"\$(cat <<'EOF'${nl}x${nl}EOF)\" ; git push --force; echo \"${nl}EOF${nl})\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# bash 3.2 (macOS) đếm ngoặc và nháy trong thân here-doc của $(…): thân có nháy, dấu thoát hay ngoặc lệch thì hỏi như cũ.
+for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
+  c="git commit -m \"\$(cat <<'EOF'${nl}git push --force $c${nl}EOF${nl})\""
+  OSTYPE=darwin23 expect_guard ask "$c" "$tmp/dec feat"
+  OSTYPE=linux-gnu expect_guard allow "$c" "$tmp/dec feat"
+done
+OSTYPE=darwin23 expect_guard allow "git commit -m \"\$(cat <<'EOF'${nl}docs: git push --force (#12)${nl}EOF${nl})\"" "$tmp/dec feat"
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
 git checkout -b feat/y; git push
 git checkout -b feat/y || git push
@@ -2674,7 +2769,37 @@ git push && git checkout -b feat/y
 git checkout -b feat/y && eval "git checkout main" && git push
 git checkout -b feat/y && git co main && git push
 if git checkout -b feat/y; then git push; fi
+false || git checkout -b feat/y && git push
+git add -A || git checkout -b feat/y && git push
+git checkout -b feat/y && timeout 60 git push && git push
+git checkout -b feat/y && timeout 60 git checkout main && git push
+git checkout -b feat/y && /usr/bin/git checkout main && git push
+git checkout -b feat/y && bash -c "git checkout main" && git push
+git checkout -b feat/y && nohup git switch main && git push
+git checkout -b feat/y && ./x.sh "$(cat y)" && git push
+timeout 60 git push && git checkout -b feat/y && git push
+git checkout -b feat/y && git push origin feat/y main
+git checkout -b feat/y && git push origin +HEAD
+git checkout -b feat/y && git push origin "HEAD"$X
+git checkout -b feat/y && git push --all origin
+git checkout -b feat/y && git push --mirror
+git checkout -b feat/y && git push -o x origin main
+git checkout -b feat/y && git push origin :
+git checkout -b feat/y && git push ../x HEAD
+git checkout -b feat/y && git push origin "refs/heads/*"
+git checkout -b feat/y && git -c push.default=matching push
 EOF
+# Cấu hình của repo có thể đưa lần push nhánh mới tới nhánh khác: push.default là upstream hay matching, remote.*.push.
+new_repo "$tmp/dec cfg" main
+for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main"; do
+  git -C "$tmp/dec cfg" config "${c%% *}" "${c#* }"
+  expect_guard ask 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
+  git -C "$tmp/dec cfg" config --unset "${c%% *}"
+done
+for c in current simple nothing; do
+  git -C "$tmp/dec cfg" config push.default "$c"
+  expect_guard allow 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
+done
 TOOL=PowerShell expect_guard ask 'git commit -m "x`"; git push --force; echo "y"' "$tmp/dec feat"
 TOOL=PowerShell expect_guard ask 'npm publish --dry-run --%' "$tmp/dec feat"
 
@@ -3016,6 +3141,13 @@ for mode in $modes; do
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
 done
+# Tìm chỗ merge chạy bằng một regex trải cả dòng thì `git git git …` ~96 KB thành bậc hai: quá timeout, merge vào main lọt.
+out="$(bash_input "$(printf 'git %.0s' $(seq 24000)); git merge feat/x" "$tmp/dec main" |
+  LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
+case "$out" in
+  *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
+  *) bad "guard phải hỏi vì merge vào nhánh chính, không phải vì hết giờ: 24000 chữ git rồi git merge → [$out]" ;;
+esac
 # Ngân sách thời gian (4.3): các trần trên đếm việc chứ không đếm giây, máy chậm (runner CI, bash 3.2 + awk BWK) vẫn có thể
 # quá timeout của hook dưới mọi trần, và Claude Code cho lệnh chạy mà không hỏi. Guard quá 6 giây thì hỏi; KIT_GUARD_SECS
 # (0–5) chỉ hạ ngưỡng, SECONDS từ môi trường bị đặt lại. Chỉ mode auto; git, tr giả chậm để ca tất định.
