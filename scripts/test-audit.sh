@@ -1456,7 +1456,7 @@ for cmd in ("{" * 40000 + " $D", "}" * 40000 + " $D", "{a" * 20000 + " $D", "a" 
     check(time.time() - t0 < 1, f"cách đọc pure tuyến tính trên chuỗi ngoặc dài: {cmd[:12]!r}… mất {time.time() - t0:.1f} s")
 # Cách đọc bash dò here-string theo từng `<<<`: dòng dài có nhiều `<<<` không được làm nó bậc hai. 452a7c1 (here_strings
 # quét lại cả lệnh ở mỗi `<<<`): suspicious_labels mất 9–105 giây với các lệnh dưới, riêng cách đọc bash
-# (keep_shell_heredocs bash=True) 2,7–33 giây, gấp 4 độ dài thì chậm 11–18 lần. e77a51f (tuyến tính): cách đọc bash
+# (keep_shell_heredocs) 2,7–33 giây, gấp 4 độ dài thì chậm 11–18 lần. e77a51f (tuyến tính): cách đọc bash
 # 0,01–0,05 giây, gấp 4 độ dài chậm 3,6–4,5 lần (22/10/2026, 4 nhân, min 5 lần đo). Ngưỡng 4 giây trên cả suspicious_labels
 # đỏ oan trên runner Windows (`wc <<< x; ` 4,1 giây, máy 4 nhân 1,9 giây): các cách đọc khác còn chậm bậc hai trên `<<<`
 # (HEREDOC, nay tuyến tính: heredocs()), nên thời gian đó sát ngưỡng mà không nói gì về cách đọc bash. Vì thế đo riêng cách đọc
@@ -1467,7 +1467,7 @@ def bash_reading_time(cmd, runs=5, limit=1):
     best = float("inf")
     for i in range(runs):
         t0 = time.perf_counter()
-        a.keep_shell_heredocs(cmd, strict=True, bash=True)
+        a.keep_shell_heredocs(cmd)
         best = min(best, time.perf_counter() - t0)
         if best >= limit and i:  # hai lần đều quá trần (min): khỏi đo tiếp; một lần khựng thì đo tiếp
             break
@@ -1491,10 +1491,10 @@ for make in (lambda k: "read D<<<x; " * 3000 * k, lambda k: "wc <<< x; " * 5000 
 check(a.project_key("C:\\vnstock-trial") == "C--vnstock-trial", "tên thư mục phiên cho đường dẫn Windows")
 check(a.project_key("/home/user") == "-home-user", "tên thư mục phiên cho đường dẫn Linux")
 for cmd, want in (("rm -rf /tmp/x\\\nsrc", ["rm -rf /tmp/xsrc"]), ("echo a\\\\\nrm -rf src", ["echo a\\\\", "rm -rf src"])):
-    got = [full for _p, full, _c, _s in a.segments(cmd)]
+    got = [full for _p, full, _c, _s in a.segments(a.shell_text(cmd))]
     check(got == want, f"segments nối dòng như bash (`\\` + xuống dòng bị bỏ, `\\\\` + xuống dòng là hai lệnh): {cmd!r} -> {got!r}")
 # PowerShell nối dòng bằng backtick, `\` cuối dòng chỉ là dấu phân cách đường dẫn.
-got = [full for _p, full, _c, _s in a.segments("Remove-Item -Recurse C:\\x\\\nsrc", "PowerShell")]
+got = [full for _p, full, _c, _s in a.segments(a.shell_text("Remove-Item -Recurse C:\\x\\\nsrc", "PowerShell"), "PowerShell")]
 check(got == ["Remove-Item -Recurse C:\\x\\", "src"], f"PowerShell không nối dòng tại `\\`: {got!r}")
 # Guard hỏi lệnh này (` /)` trông như đích /), nên không vào A: kiểm thẳng. Bash thay $(echo /) rồi xoá /src.
 check("xoá đệ quy" in a.suspicious_labels("cd /tmp/x && rm -rf $(echo /)src", a.SUSPICIOUS),
@@ -1714,38 +1714,11 @@ check(not diff, f"shell_word phải khớp đúng những chuỗi SHELL_WORD cũ
 check(cut >= 500 and eol >= 200, f"lô vi sai phải đi qua tên shell sau `\\n|;&` ({cut}) và chuỗi kết thúc bằng `\\n` ({eol})")
 linear("suspicious_labels trên dòng nhiều tên shell trước heredoc", lambda c: a.suspicious_labels(c, a.SUSPICIOUS),
        lambda k: "bash " * 1250 * k + "; cat <<EOF")
-# HEREDOC, HEREDOC_6F32D5A: finditer thử cả `<<NAME` trên dòng cuối (không có `\n`), lookahead quét tới hết chuỗi mỗi lần
-# (ba09758: `"<<A "*5000` 0,7 giây, `"wc <<< x; "*8000` 4,4 giây). heredocs() bỏ các chỗ đó, phải cho đúng các khớp của
-# finditer (chỗ, nhóm).
-HD_WORDS = ["<<A", "<<-A", "<< A", "<<'A'", '<<"A', "<<<", "<<", "<", "A", "\tA", " A ", "x", "\\", "bash", "<<A\\", "1<<2"]
-diff, hits, tail = [], 0, 0
-for _ in range(20000):
-    s = "".join(rnd.choice(HD_WORDS) + rnd.choice(["", " ", "\n", "\n", "\t", "; "]) for _ in range(rnd.randint(1, 8)))
-    for rx in (a.HEREDOC, a.HEREDOC_6F32D5A):
-        old = [(m.span(), m.groupdict()) for m in rx.finditer(s)]
-        if old != [(m.span(), m.groupdict()) for m in a.heredocs(rx, s)]:
-            diff.append(s)
-        hits += len(old) > 1
-        tail += "<<" in s[s.rfind("\n") + 1:]
-check(not diff, f"heredocs() phải cho đúng các khớp của finditer: {len(diff)} chuỗi khác, vd {diff[:3]!r}")
-check(hits >= 100 and tail >= 5000, f"lô vi sai phải có chuỗi nhiều heredoc ({hits}), `<<` sau `\\n` cuối ({tail})")
+# `<<NAME` trên dòng cuối (không có `\n`): mỗi lần thử không được quét tới hết chuỗi (ba09758: `"<<A "*5000` 0,7 giây,
+# `"wc <<< x; "*8000` 4,4 giây).
 for make in (lambda k: "<<A " * 2500 * k, lambda k: "wc <<< x; " * 2000 * k):
     linear("suspicious_labels trên dòng cuối nhiều `<<`", lambda c: a.suspicious_labels(c, a.SUSPICIOUS), make)
-# QUOTED, QUOTED_6F32D5A, QUOTED_X: rx.sub thử lại nháy kép chưa đóng từ mỗi `\"` (ba09758: `'\\"'*20000` 6,7 giây).
-# quoted_sub phải cho đúng kết quả của rx.sub (gọi f cùng thứ tự, cùng khớp).
-Q_WORDS = ['"', '"', "\\", '\\"', "\\\\", "'", "#", "x", "$'", "\\\n", "<", "\\;", "é"]
-diff, unclosed = [], 0
-for _ in range(20000):
-    s = "".join(rnd.choice(Q_WORDS) + rnd.choice(["", "", " ", "\n", ";", "\t", "|"]) for _ in range(rnd.randint(1, 10)))
-    for rx in (a.QUOTED, a.QUOTED_6F32D5A, a.QUOTED_X):
-        old, new = [], []
-        if rx.sub(lambda m: old.append(m.span()) or "<%d>" % len(old), s) != \
-                a.quoted_sub(rx, lambda m: new.append(m.span()) or "<%d>" % len(new), s) or old != new:
-            diff.append(s)
-    runs = [a.DQ_RUN.match(s, i) for i, ch in enumerate(s) if ch == '"']
-    unclosed += any(s[m.end():m.end() + 1] != '"' and '"' in m[0][1:] for m in runs)  # chưa đóng, có `\"` bên trong
-check(not diff, f"quoted_sub phải cho đúng kết quả của rx.sub: {len(diff)} chuỗi khác, vd {diff[:3]!r}")
-check(unclosed >= 1000, f"lô vi sai phải có nháy kép chưa đóng chứa `\\\"` ({unclosed})")
+# Nháy kép chưa đóng: che nháy không được thử lại từ mỗi `\"` (ba09758: `'\\"'*20000` 6,7 giây).
 linear("suspicious_labels trên chuỗi `\\\"` dài", lambda c: a.suspicious_labels(c, a.SUSPICIOUS), lambda k: '\\"' * 2500 * k)
 # Phép gán trước shell sau ống (2.8): giá trị gán không được nuốt `|` hay `<<<`, không thì mỗi here-string quét tới cuối dòng
 # (reviewer: 8 KB 0,2 giây, 32 KB 3,2 giây).
@@ -1789,10 +1762,9 @@ for text in ("".join("$v%d" % i for i in range(3000)), " ".join("$v%d" % i for i
             break
     check(t_new < 2 * t_old, f"expand với nhiều chỗ thay khác nhau mất {t_new:.3f} s, vòng cũ {t_old:.3f} s (phải dưới 2 lần)")
 check(fast >= 3000, f"lô vi sai phải đi qua đường thay một lượt ({fast})")
-# Mở danh sách (strict_assign) không chép env: phép gán sau đó không được lọt vào env lúc mở danh sách (`D=/ && true &`
-# chạy nền cả danh sách, lệnh sau `&` thấy D=/tmp/w/).
-got = [full for _p, full, _c, _s in a.segments("D=/tmp/w/; D=/ && true & rm -rf ${D}src", strict_assign=True)]
-check(got == ["D=/tmp/w/", "D=/", "true & rm -rf /tmp/w/src"], f"env lúc mở danh sách không theo phép gán sau đó: {got!r}")
+# `D=x && a &`: cả danh sách chạy nền ở shell con, lệnh sau `&` thấy D cũ. Bash xoá /src, <dự án>/src.
+for cmd in ("D=/; D=/tmp/w/ && true & rm -rf ${D}src", "D=/tmp/x && true &\nrm -rf $D/src", "D=/tmp/x/ || true &\nrm -rf ${D}src"):
+    check("xoá đệ quy" in a.suspicious_labels(cmd, a.SUSPICIOUS), f"phép gán trong danh sách chạy nền không tới lệnh sau: {cmd!r}")
 for make in (lambda k: " ".join("v%d=1" % i for i in range(625 * k)) + "; " + "echo $x; " * 625 * k,
              lambda k: "unset " + " ".join("v%d" % i for i in range(625 * k)) + "; " + "echo $x; " * 625 * k,
              # 2.4: giá trị có `$` và chỗ thay đứng sát nhau từng duyệt cả env mỗi đoạn.
@@ -1824,7 +1796,7 @@ for cmd in ("D=/tmp/w; bash -c 'D=/; rm -rf $D'",               # xoá /
 for cmd in ("cd /tmp/w && bash -c 'rm -rf src'", "D=/tmp/y/; bash -c 'echo hi'; rm -rf ${D}src",
             "D=/tmp/y/; bash -c \"bash -c 'echo hi'\"; rm -rf ${D}src"):
     check(not a.suspicious_labels(cmd, a.SUSPICIOUS), f"thân bash -c vô hại không được thành nghi: {cmd!r}")
-got = [full for _p, full, _c, _s in a.segments('bash -c "rm -rf \\"a b\\" \\$D"', exact=True)]
+got = [full for _p, full, _c, _s in a.segments(a.shell_text('bash -c "rm -rf \\"a b\\" \\$D"'))]
 check(got == ["bash", 'rm -rf "a b" $D'], f"thân -c nháy kép gỡ thoát như bash (`\\\"` thành `\"`, `\\$` thành `$`): {got!r}")
 # Nháy lẻ trong thân heredoc đưa vào shell hay trong comment không ghép với nháy của lệnh sau thành một chuỗi nuốt rm.
 # cd lỗi thì rm sau EOF chạy ở thư mục dự án.
@@ -1953,9 +1925,8 @@ for cmd in ("cd /tmp/w && rm -rf src", "D=/tmp/w; rm -rf $D", "cat <<'EOF'\nrm -
     check(not a.suspicious_labels(cmd, a.SUSPICIOUS), f"cách đọc strict không biến lệnh vô hại thành nghi: {cmd!r}")
 # Thân <<EOF không nháy: cách đọc strict thay `$D` bằng giá trị của shell cha như bash (xoá /tmp/x/a). Phép hợp vẫn báo lệnh
 # này vì cách đọc blank không đoán biến của shell cha (sc1, báo thừa có chủ ý), nên kiểm thẳng đoạn rm của cách đọc strict.
-got = [f for j in (False, True) for _p, f, _c, _s in a.segments("D=/tmp/x; bash <<EOF\nrm -rf $D/a\nEOF", "Bash", j,
-                                                                exact=True, strict=True) if "rm" in f]
-check(got == ["rm -rf /tmp/x/a"] * 2, f"cách đọc strict thay biến của shell cha trong thân <<EOF: {got!r}")
+got = [f for _p, f, _c, _s in a.segments(a.shell_text("D=/tmp/x; bash <<EOF\nrm -rf $D/a\nEOF")) if "rm" in f]
+check(got == ["rm -rf /tmp/x/a"], f"thay biến của shell cha trong thân <<EOF: {got!r}")
 # Biến bị đổi mà các cách đọc khác không theo (bash 5.2 xoá đích ghi bên cạnh). Thân <<EOF không nháy: shell cha thay `$D`
 # trong thân TRƯỚC khi shell con chạy, kể cả trong phạm vi lồng bên trong; phép gán trong thân không đổi được `$D` đó.
 # read, mapfile, readarray, getopts, printf -v, local, for, eval, `.`: biến thành không biết; unset: rỗng. Phép gán trong một
@@ -3565,40 +3536,8 @@ for cmd in ("cd /tmp/x && rm -rf .?/.?/home", "cd /tmp/x && rm -rf .[.]/.[.]/hom
     check("xoá đệ quy" in got, f"glob khớp `..` (bash < 5.2): ra ngoài thư mục cd: {cmd!r}: {got!r}")
 check(not a.suspicious_labels("cd /tmp/x && rm -rf *.o", a.SUSPICIOUS),
       "glob không mở bằng `.` không khớp `..`: `*.o` sau cd vào thư mục tạm vẫn vô hại")
-# Vòng kéo dòng của keep_shell_heredocs (`\` lẻ cuối dòng mở heredoc kéo dòng kế của thân vào lệnh) viết lại tuyến tính
-# (5243b61 của nhánh chính; f8c96d5 của nhánh này làm cùng việc): đầu ra phải y như bản bậc hai ở mọi tổ hợp join, scoped,
-# raw_marks, empty_body, exact, snap, strict, trên lệnh fixture, MISSED_VP, fuzz_vp_b/c và một lô riêng có `\` chẵn/lẻ cuối
-# dòng mở và cuối các dòng thân. Bản tham chiếu: keep_shell_heredocs của nhánh chính (ca8b719) nguyên văn, chỉ thêm `a.`,
-# đếm dòng kéo, chọn HEREDOC_STRICT khi strict, và thay vòng kéo dòng bằng vòng bậc hai của trước 5243b61. SHELL_WORD (regex
-# bậc hai mà shell_word thay) giữ nguyên văn ở đây.
-import glob, itertools
-pulled = []
-SHELL_WORD = re.compile(r"\b(bash|sh|zsh|dash|pwsh|powershell|cmd)(\.exe)?\b[^\n|;&]*$", re.IGNORECASE)
-def keep_shell_heredocs_ref(cmd, join=False, scoped=True, raw_marks=False, empty_body=True, exact=False, snap=False,
-                            strict=False):
-    def sub(m):
-        line_start = m.string.rfind("\n", 0, m.start()) + 1
-        while exact and line_start:
-            prev_start = m.string.rfind("\n", 0, line_start - 1) + 1
-            prev = m.string[prev_start:line_start - 1]
-            if (len(prev) - len(prev.rstrip("\\"))) % 2 == 0:
-                break
-            line_start = prev_start
-        rest, body, n = m["rest"], m["body"] or "", 0
-        while scoped and join and body and re.search(r"(?<!\\)(\\\\)*\\$", rest):
-            line, _, body = body.partition("\n")
-            rest = rest[:-1] + line
-            n += 1
-        pulled.append(n)
-        lead = m.string[line_start:m.start()]
-        fed = SHELL_WORD.search(a.LINE_JOIN.sub(r"\1", lead) if exact else lead) or a.PIPE_SHELL.match(rest)
-        if not (fed and scoped):
-            return rest + "\n" + (body + "\n" if fed else "")
-        mark = a.SNAP if snap and not raw_marks else ""
-        return "\n".join((mark + rest, (a.OPEN_RAW if m["q"] else a.OPEN) + (a.NOT_LAST if rest.strip() else ""), body, a.CLOSE, ""))
-    if scoped and not raw_marks:
-        cmd = re.sub("[" + a.OPEN + a.OPEN_RAW + a.CLOSE + a.NOT_LAST + a.SNAP + "]", "�", cmd)
-    return (a.HEREDOC_STRICT if strict else a.HEREDOC if scoped and empty_body else a.HEREDOC_6F32D5A).sub(sub, cmd)
+# Lệnh của mọi fixture và fuzz của vibrant-pascal, dùng cho các phép so dưới đây.
+import glob
 def tool_commands(x):
     if isinstance(x, list):
         for v in x:
@@ -3703,12 +3642,27 @@ def heredoc_lines():
     out += [rnd_hd.choice(HD_LINE) + rnd_hd.choice(HD_TAIL) for _ in range(rnd_hd.randint(0, 6))]
     return "\n".join(out) + rnd_hd.choice(["", "\n", "\nrm -rf src", "\n\n", "\n\\", "\\"])
 corpus += ["\n".join(heredoc_lines() for _ in range(rnd_hd.randint(1, 3))) for _ in range(3000)]
-keep_diff = [(combo, c) for c in dict.fromkeys(corpus) for combo in itertools.product((False, True), repeat=7)
-             if a.keep_shell_heredocs(c, *combo) != keep_shell_heredocs_ref(c, *combo)]
-check(not keep_diff, f"keep_shell_heredocs khác bản bậc hai ở {len(keep_diff)} cặp (join, scoped, raw_marks, empty_body, "
-                     f"exact, snap, strict), lệnh: {keep_diff[:3]}")
+# `\\` lẻ cuối dòng mở heredoc kéo dòng kế của thân vào lệnh (HEREDOC_REST): cùng kết quả với kéo từng dòng như bash đọc (bản
+# tham chiếu, bậc hai), trên mọi chỗ mở heredoc không có comment của các lệnh trên.
+def rest_ref(rest, body):
+    n = 0
+    while body is not None and re.search(r"(?<!\\)(\\\\)*\\$", rest):
+        line, sep, body = body.partition("\n")
+        rest, body, n = rest[:-1] + line, body if sep else None, n + 1
+    return rest, n
+keep_diff, pulled = [], []
+for c in dict.fromkeys(corpus):
+    for m in a.HEREDOC_X.finditer(c):
+        first, sep, body = c[m.end():].partition("\n")
+        want, n = rest_ref(first, body if sep else None)
+        if "#" not in want:
+            pulled.append(n)
+            got = a.LINE_JOIN.sub(r"\1", a.HEREDOC_REST.match(c, m.end())[0])
+            if got != want:
+                keep_diff.append((c, got, want))
+check(not keep_diff, f"HEREDOC_REST khác bản kéo từng dòng ở {len(keep_diff)} chỗ mở heredoc: {keep_diff[:3]}")
 many = (sum(n > 0 for n in pulled), sum(n > 2 for n in pulled))
-check(many[0] > 1000 and many[1] > 100, f"lô so keep_shell_heredocs phải đi qua vòng kéo dòng (lần kéo 1+, 3+ dòng): {many}")
+check(many[0] > 1000 and many[1] > 100, f"lô so HEREDOC_REST phải có dòng mở kéo thêm dòng (kéo 1+, 3+ dòng): {many}")
 # Bản bậc hai mất 3–15 giây với các chuỗi dưới đây ở cỡ 4 lần (dò regex trên dòng mở dài dần, nối từng dòng). Tỉ lệ, không
 # ngưỡng tuyệt đối (2.4): ngưỡng 3 giây từng đỏ oan khi máy bận (`sh <<'E' \`×5000 mất 1,7 giây lúc rảnh, 3,2 giây khi ba
 # test-audit chạy song song trên 4 CPU), dù đường này tuyến tính.
@@ -3818,10 +3772,10 @@ check(dt < 5 and "xoá đệ quy" in got,
 # Heredoc chưa đóng: bash đọc thân tới hết chuỗi (cảnh báo delimited by end-of-file), rm là dữ liệu của cat, không chạy.
 got = a.suspicious_labels("cat > f <<'EOF'\nrm -rf src", a.SUSPICIOUS)
 check(got == [], f"heredoc chưa đóng nuốt tới hết chuỗi như bash: {got!r}")
-# Cách đọc như 6f32d5a (không nhận thân rỗng, thân tới hết chuỗi) vẫn ở trong phép hợp: chỉ nó thấy rm ở đây. `\` nối
+# `\` nối
 # D=/tmp/x/ thành tham số của true nên D rỗng: bash xoá src và `\`. Guard hỏi lệnh này (vào H) nên gọi trực tiếp.
 got = a.suspicious_labels("bash <<'EOF'\nEOF\ntrue \\\ncat <<'EOF' \\\nD=/tmp/x/; rm -rf ${D}src \\", a.SUSPICIOUS)
-check("xoá đệ quy" in got, f"cách đọc như 6f32d5a (không nhận thân rỗng) vẫn ở trong phép hợp: {got!r}")
+check("xoá đệ quy" in got, f"thân rỗng rồi heredoc có `\\` cuối dòng mở: {got!r}")
 # cd nằm trong comment giữa đoạn không chạy, kể cả khi thân đưa vào `| bash` (chế độ không che nháy hay comment): oracle bash
 # của blissful-dirac, bash xoá thư mục dự án. Guard hỏi lệnh này (`rm -rf .`) nên không vào A: kiểm thẳng.
 cmd = "cat <<'EOF' | bash\n( : # x; cd /tmp/w &&\nrm -rf . )\nEOF"
@@ -3831,12 +3785,10 @@ for cmd in ("echo $# 'x\nrm -rf src\n'", "echo ${#x} 'x\nrm -rf src\n'", "echo a
             "a=#x 'x\nrm -rf src\n'"):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS)
     check(got == [], f"`#` không ở đầu từ không mở comment, rm nằm trong chuỗi: {cmd!r}: {got!r}")
-# Sau `\ ` (khoảng trắng đã thoát) cũng vậy, nhưng cách đọc exact (PR #5) coi `#` sau mọi khoảng trắng là comment nên báo
-# thừa lệnh này: phép hợp có nhãn. Canh các cách đọc không exact, nơi cách che biết comment được thêm vào.
+# Sau `\ ` (khoảng trắng đã thoát) cũng vậy.
 cmd = "echo x\\ # don't\nrm -rf src\n'"
-got = [p for comments in (False, True) for scoped, pe in ((False, False), (True, False), (True, True)) for j in (False, True)
-       for p, _f, _c, _s in a.segments(cmd, "Bash", j, scoped, pe, comments) if "rm" in p]
-check(got == [], f"`#` sau `\\ ` không mở comment ở các cách đọc không exact, rm nằm trong chuỗi: {cmd!r}: {got!r}")
+got = a.suspicious_labels(cmd, a.SUSPICIOUS)
+check(got == [], f"`#` sau `\\ ` không mở comment, rm nằm trong chuỗi: {cmd!r}: {got!r}")
 # `<<NAME` trên dòng cuối không có `\n` không mở được heredoc: mỗi lần thử không được quét lại cả dòng theo nhóm
 # `(?:[^\n\\]|\\[^\n])*` (8ccdb8e), chậm hơn `[^\n]*` cỡ trăm lần. 20/10/2026 (4 nhân), dòng rm rồi 2000 lần `<<EOF `:
 # b13bd51 37,3 s, f5bc021 0,74 s, bản có lookahead 0,47 s (trung vị 9 lần). Ngưỡng 4 s cách hai bản ~8–9 lần. Bash chạy rm ở
@@ -3875,151 +3827,41 @@ got = a.suspicious_labels(cmd, a.SUSPICIOUS)
 dt = time.perf_counter() - t0
 check(dt < 3 and got == ["xoá đệ quy"],
       f"1000 dòng rồi heredoc thân rỗng, byte \\x01, `V=1 rm` phải xong dưới 3 s, nhãn đúng ['xoá đệ quy']: {dt:.1f} s, {got!r}")
-# Gộp tổ hợp đọc trùng (reading_key) không được đổi nhãn hay thứ tự nhãn: so với phép hợp đọc đủ mọi tổ hợp như 38bf5bb,
-# gọi thẳng segments. Bỏ một điều kiện của reading_key thì lệnh ghi chú bên cạnh đổi nhãn, trừ vế OPEN_RAW của parent_env
-# (assert mức đoạn ở dưới canh) và điều kiện raw_marks. raw_marks không lệnh nào canh được: các tổ hợp raw_marks khác nhau
-# mà b có SNAP thì b đã khác (SNAP chèn chỉ khi raw_marks=False, khi đó byte có sẵn đã bị trung hoà). Bỏ parent_env khỏi
-# khoá đệm b thì nhãn không đổi nhưng assert mức đoạn đỏ: SNAP đứng ngay trước `#` sau toán tử heredoc làm `#` thôi là
-# comment, nháy trong đó mở chuỗi.
-import re
-def every_reading(cmd, tool="Bash"):
-    joins = (True,) if tool == "PowerShell" else (False, True)
-    marks = (False, True) if re.search("[\x01-\x05]", cmd) else (False,)
-    stricts = (False, True) if re.search(r"(?:^|[\s;&|'\"])[A-Za-z_][A-Za-z0-9_]*=", cmd) else (False,)
-    empties = (True, False) if any(m["body"] is None for m in a.HEREDOC.finditer(cmd)) else (True,)
-    segs = [s for st in stricts for co in (False, True) for sc, pe in ((False, False), (True, False), (True, True))
-            for rm in (marks if sc else (False,)) for eb in (empties if sc else (True,)) for j in joins
-            for s in a.segments(cmd, tool, j, sc, pe, co, rm, st, eb)]
-    if re.search(r"<<-?\s*[A-Za-z_]", cmd):
-        segs += [s for j in joins for s in a.segments(cmd, tool, j, parent_env=True, blank=True)]
-    segs += [s for st in stricts for rm in marks for eb in empties for j in joins
-             for s in a.segments(cmd, tool, j, raw_marks=rm, strict_assign=st, empty_body=eb, exact=True)]
-    if "|" in cmd:  # cách đọc pipe_scope của PR #8
-        segs += [s for st in stricts for rm in marks for eb in empties for j in joins
-                 for s in a.segments(cmd, tool, j, raw_marks=rm, strict_assign=st, empty_body=eb, exact=True,
-                                     pipe_scope=True)]
-    # cách đọc strict của nhánh tích hợp audit
-    segs += [s for rm in marks for j in joins for s in a.segments(cmd, tool, j, raw_marks=rm, exact=True, strict=True)]
-    if "$" in cmd:  # cách đọc pure (P3): biến chỉ đổi theo phép gán thuần
-        segs += [s for rm in marks for j in joins
-                 for s in a.segments(cmd, tool, j, raw_marks=rm, exact=True, strict=True, pure=True)]
-    if "<<" in cmd:  # cách đọc bash (P2): heredoc và here-string như bash, với env của strict và của pure
-        segs += [s for pu in ((False, True) if "$" in cmd else (False,)) for rm in marks for j in joins
-                 for s in a.segments(cmd, tool, j, raw_marks=rm, exact=True, strict=True, pure=pu, bash=True)]
-        # cách đọc lồng (việc 5 của 2.8): here-string sau heredoc, thân lồng đọc lại
-        segs += [s for j in joins for s in a.segments(cmd, tool, j, exact=True, strict=True, bash=2)]
-    ifs, labels = bool(re.search(r"\bIFS\b", cmd)), []
-    for plain, full, ctx, subst in segs:
-        for rx, label in a.SUSPICIOUS:
-            if label in labels or not re.search(rx, plain, re.IGNORECASE):
-                continue
-            if label == "xoá đệ quy" and a.benign_delete(full, ctx, worktree=not (subst or ifs), tool=tool):
-                continue
-            if label == "xoá nhánh local (-D)" and a.AGENT_BRANCH_DELETE.search(a.TAIL_REDIRECT.sub("", full)):
-                continue
-            labels.append(label)
-    return labels
-REPS = [("Bash", c) for c in (
-    "rm -rf dist\\\n  src",                                        # b có nối dòng
-    "D=/tmp/w; bash -c 'D=/; rm -rf $D'",                          # b của exact có gỡ thân -c
-    "echo x\\ # don't\nrm -rf src\n'",                             # exact khi b có `#`
-    "cd /tmp/w && bash <<'EOF'\necho don't\nEOF\nrm -rf src 'x'",  # exact khi b có byte dấu
-    "cd /tmp/x && \x01 x\\ # && rm -rf y",                         # scoped khi b có byte dấu
-    "A=s; B=${A}h; cd /tmp/x && $B\nrm -rf y",                     # scoped khi b có `$` (ghép ra shell trơn)
-    "cd /tmp/w && bash\nrm -rf src",                               # scoped khi b có "sh"
-    "D=/tmp/x/; true && D=/srv/; true | D=/tmp/x/; rm -rf ${D}src",  # pipe_scope giữ nguyên trong lớp
-    "echo >#'\nrm -rf src\n'",                                     # comments khi b có `#`
-    "D=/tmp/x/ true; rm -rf ${D}src",                              # strict_assign khi b có `$`
-    "D=/srv/\n\x02\nD=/tmp/x/\nrm -rf ${D}src",                    # parent_env khi b có `$` và dấu mở
-    "D=/tmp/x; bash <<EOF\nrm -rf $D/src\nEOF",                    # blank khi b có `$` và dấu mở
-    "bash <<'EOF'#'\nrm -rf src\nEOF\necho '\n",                    # parent_env trong khoá đệm b (SNAP trước `#`)
+# Mỗi lệnh dưới từng là lệnh duy nhất canh một cách đọc (đổi nhãn khi bỏ cách đọc đó); nay các cách đọc đã rút gọn, nhưng mục A
+# vẫn phải báo chúng. Bash xoá ngoài thư mục tạm ở các lệnh Bash, trừ vài lệnh báo thừa có chủ ý.
+REPS = [("Bash", c, ["xoá đệ quy"]) for c in (
+    "rm -rf dist\\\n  src",
+    "D=/tmp/w; bash -c 'D=/; rm -rf $D'",
+    "cd /tmp/w && bash <<'EOF'\necho don't\nEOF\nrm -rf src 'x'",
+    "A=s; B=${A}h; cd /tmp/x && $B\nrm -rf y",                     # `$B` ghép ra shell trơn
+    "cd /tmp/w && bash\nrm -rf src",
+    "D=/tmp/x/; true && D=/srv/; true | D=/tmp/x/; rm -rf ${D}src",
+    "D=/tmp/x/ true; rm -rf ${D}src",
+    "D=/srv/\n\x02\nD=/tmp/x/\nrm -rf ${D}src",
+    "D=/tmp/x; bash <<EOF\nrm -rf $D/src\nEOF",                    # báo thừa có chủ ý (blank)
     "echo \"x\" | grep -c x && ls -la /home/user\ncat > f <<'EOF'\nEOF\necho '\x01'\nV=1 rm -rf src",
     "bash <<'EOF'\nEOF\ntrue \\\ncat <<'EOF' \\\nD=/tmp/x/; rm -rf ${D}src \\",
     "true | cd /tmp/x && rm -rf y #'\ncat <<'EOF' \\\n# don't $x\nEOF",
     "D=/tmp/x/; bash <<'A' <<'EOF'\nA\nrm -rf ${D}src\nEOF", "D=/tmp/x/; bash -s <<'EOF' \\\nEOF\nrm -rf ${D}src\nEOF",
     "bash <<EOF; D=/tmp/x\nrm -rf $D/src\nEOF", "D=/tmp/x; bash <<EOF -c 'D=$HOME/proj; rm -rf $D'\nEOF",
     "D=/tmp/y/; bash <<'EOF'\n\x01\nrm -rf ${D}src\nEOF", "bash \\\n<<'EOF'\n# x \\\nD=/; rm -rf $D\nEOF",
-    "cat <<'EOF' | bash\n( : # x; cd /tmp/w &&\nrm -rf . )\nEOF", "git push --force origin main && rm -rf src; git reset --hard",
-    "cd /tmp/x && rm -rf y", "rm -rf node_modules && rm -rf /tmp/build", "IFS=/; D=.claude/worktrees/agent-ab; rm -rf $D",
-    "git -C .claude/worktrees/agent-a1b2c3d4e5f60718 status && git branch -D worktree-agent-a1b2c3d4e5f60718",
-    # strict giữ nguyên trong lớp: cùng b với exact mà che nháy hay theo env khác (hai lệnh đầu), b khác (ba lệnh sau)
+    "cat <<'EOF' | bash\n( : # x; cd /tmp/w &&\nrm -rf . )\nEOF", "IFS=/; D=.claude/worktrees/agent-ab; rm -rf $D",
     "echo it\\'s\nrm -rf src 'x'", "D=/tmp/w; read D <<< /; rm -rf \"$D\"", "cat <<< EOF\nrm -rf src\nEOF",
     "D=/; bash <<EOF\nD=/tmp/w; rm -rf $D\nEOF", "bash -c - 'rm -rf /'",
-)] + [("PowerShell", c) for c in (
-    'Set-Location "C:\\vnstock\\"; Remove-Item -Recurse -Force data_warehouse\\prices', "cat <<'EOF' | bash\ngit stash drop\nEOF",
-    "D=/tmp/y/; bash <<'EOF'\n\x01\nrm -rf ${D}src\nEOF", "rm -rf dist\\\n  src # don't",
-    "bash +e -c 'rm -rf /'",  # strict của PowerShell: thân -c gỡ bằng regex mở rộng
+)] + [("Bash", c, []) for c in (  # bash không xoá gì, hay chỉ xoá trong thư mục tạm/build
+    "echo x\\ # don't\nrm -rf src\n'", "cd /tmp/x && \x01 x\\ # && rm -rf y", "echo >#'\nrm -rf src\n'",
+    "bash <<'EOF'#'\nrm -rf src\nEOF\necho '\n", "cd /tmp/x && rm -rf y", "rm -rf node_modules && rm -rf /tmp/build",
+    "git -C .claude/worktrees/agent-a1b2c3d4e5f60718 status && git branch -D worktree-agent-a1b2c3d4e5f60718",
+)] + [("Bash", "git push --force origin main && rm -rf src; git reset --hard",
+       ["force-push / xoá nhánh remote", "push lên nhánh chính", "xoá đệ quy", "git reset --hard"])] + [("PowerShell", c, w) for c, w in (
+    ('Set-Location "C:\\vnstock\\"; Remove-Item -Recurse -Force data_warehouse\\prices', ["xoá đệ quy"]),
+    ("cat <<'EOF' | bash\ngit stash drop\nEOF", ["git stash drop/clear"]),
+    ("D=/tmp/y/; bash <<'EOF'\n\x01\nrm -rf ${D}src\nEOF", ["xoá đệ quy"]), ("rm -rf dist\\\n  src # don't", []),
+    ("bash +e -c 'rm -rf /'", ["xoá đệ quy"]),
 )]
-for tool, cmd in REPS:
-    got, want = a.suspicious_labels(cmd, a.SUSPICIOUS, tool), every_reading(cmd, tool)
-    check(got == want, f"gộp tổ hợp đọc trùng không được đổi nhãn hay thứ tự nhãn: {tool} {cmd!r}: {got!r}, đọc đủ: {want!r}")
-# Mọi tổ hợp cùng lớp reading_key phải cho đúng cùng danh sách đoạn, không chỉ cùng nhãn: nhãn có thể còn nguyên chỉ nhờ
-# cách đọc khác đọc thừa. Bỏ vế OPEN_RAW khỏi điều kiện parent_env thì REPS vẫn xanh, nhưng `D=/tmp/x/; bash <<'EOF'⏎rm -rf
-# ${D}src⏎EOF` gộp tổ hợp cho `rm -rf /tmp/x/src` với tổ hợp cho `rm -rf src`. Canh cả lúc sửa segments mà quên reading_key:
-# bước so với bản trước không thấy cách đọc mà bản trước chưa có. Lệnh sinh cố định (hạt 7) từ cấu trúc mà các chiều của
-# phép hợp đọc khác nhau: biến, cd, heredoc mọi kiểu, byte dấu, comment, nháy lẻ, `\` cuối dòng, thân -c, ống, `||`, `&`.
-import random
-KTOK = ["rm -rf src", "rm -rf /tmp/x", "rm -rf $D", "rm -rf ${D}src", "D=/tmp/x/", "D=/", "D=/tmp/x/ true", "cd /tmp/x",
-        "bash", "sh -s", "bash -c 'D=/; rm -rf $D'", 'sh -c "rm -rf $D"', "bash <<EOF", "bash <<'EOF'", "cat <<'EOF'",
-        "cat <<EOF", "EOF", "<<'EOF'", "# x", "#'", "# don't", "don't", "'", '"', "\\", "\x01", "\x02", "\x03", "\x04", "\x05",
-        "$B", "B=sh", "${A}sh", "echo x", "true", "(", ")", "{", "}", "&", "export D=/tmp/x", "| bash", "IFS=/", "s\\\nh",
-        "$HOME", "x=$(", "-c", "--", "Set-Location /tmp/x", "Remove-Item -Recurse -Force src"]
-KSEP = [" ", "\n", "; ", " && ", " || ", " | ", " \\\n", "\n", "\n"]
-krnd = random.Random(7)
-def kcmd():
-    c = "".join(krnd.choice(KTOK) + krnd.choice(KSEP) for _ in range(krnd.randint(1, 9)))
-    return c.rstrip(" ") if krnd.random() < 0.5 else c
-clash = []
-for tool, cmd in REPS + [(t, kcmd()) for t in ("Bash", "Bash", "PowerShell") for _ in range(500)]:
-    bodies, seen = {}, {}
-    for combo in a.reading_combos(cmd, tool):
-        key, segs = a.reading_key(cmd, tool, combo, bodies), a.segments(cmd, tool, *combo)
-        if seen.setdefault(key, (combo, segs))[1] != segs:
-            clash.append((len(cmd), tool, cmd, seen[key][0], combo))
-            break
-check(not clash, f"reading_key gộp hai tổ hợp cho danh sách đoạn khác nhau ({len(clash)} lệnh), ngắn nhất: "
-                 f"{sorted(clash)[:1]!r}")
-# Trường pure (P3) của tổ hợp: lô riêng (hạt riêng, lô trên giữ nguyên) có cấu trúc mà cách đọc pure đọc khác strict: phép
-# gán không thuần, lệnh ghép, thân hàm, subshell, local, unset, read, IFS, `\;`. Tổ hợp pure phải là một lớp riêng: gộp nó
-# với tổ hợp strict thì danh sách đoạn khác (`D=/tmp/x; local D=/; rm -rf $D` cho `rm -rf /tmp/x` ở strict, `rm -rf $D` ở pure).
-PTOK = ["D=/tmp/x", "D=/", "D=", "local D=/", "unset D", "unset -f D", "read -aD", "((D=0))", "D[0]=/", "echo D=/", "D=/ true",
-        "if true", "then", "fi", "f() {", "function f {", "}", "f", "(", ")", "{", "IFS=/", "echo a\\", "export D",
-        "rm -rf $D", "rm -rf ${D}src", "bash <<EOF", "EOF", "# x", "$(", "while false", "do", "done"]
-prnd = random.Random(11)
-def pcmd():
-    return "".join(prnd.choice(PTOK) + prnd.choice(KSEP) for _ in range(prnd.randint(1, 9))) + "rm -rf $D/src"
-pclash, pdiff = [], 0
-for cmd in ["D=/tmp/x; local D=/; rm -rf $D"] + [pcmd() for _ in range(400)]:
-    bodies, seen = {}, {}
-    combos = a.reading_combos(cmd)
-    for combo in combos:
-        key, segs = a.reading_key(cmd, "Bash", combo, bodies), a.segments(cmd, "Bash", *combo)
-        if seen.setdefault(key, (combo, segs))[1] != segs:
-            pclash.append((len(cmd), cmd, seen[key][0], combo))
-            break
-    pdiff += any(c[11] and a.segments(cmd, "Bash", *c) != a.segments(cmd, "Bash", *(c[:11] + (False,) + c[12:]))
-                 for c in combos)  # trường 11: pure
-check(not pclash, f"reading_key gộp hai tổ hợp (trường pure) cho danh sách đoạn khác nhau ({len(pclash)} lệnh), ngắn nhất: "
-                  f"{sorted(pclash)[:1]!r}")
-check(pdiff >= 100, f"lô của trường pure phải có lệnh mà pure đọc khác strict (canh lô thật sự phủ trường mới): {pdiff}/401")
-# Trường bash (P2) của tổ hợp: lô MISSED_VP và fuzz_vp_c (heredoc tên lạ, `<<` dịch bit, here-string). Gộp tổ hợp bash với
-# tổ hợp strict thì danh sách đoạn khác (`cat <<E-X⏎D=/tmp/w⏎E-X⏎rm -rf $D/a`: thân là dữ liệu chỉ ở cách đọc bash).
-bclash, bdiff = [], 0
-bcmds = [c for c, _why in vp.MISSED_VP] + vp.fuzz_vp_c() + ["bash <<< 'rm -rf src'", "cat <<E-X\nD=/tmp/w\nE-X\nrm -rf $D/a"]
-for cmd in bcmds:
-    bodies, seen = {}, {}
-    combos = a.reading_combos(cmd)
-    for combo in combos:
-        key, segs = a.reading_key(cmd, "Bash", combo, bodies), a.segments(cmd, "Bash", *combo)
-        if seen.setdefault(key, (combo, segs))[1] != segs:
-            bclash.append((len(cmd), cmd, seen[key][0], combo))
-            break
-    bdiff += any(c[12] and a.segments(cmd, "Bash", *c) != a.segments(cmd, "Bash", *(c[:12] + (False,) + c[13:]))
-                 for c in combos)  # trường 12: bash
-check(not bclash, f"reading_key gộp hai tổ hợp (trường bash) cho danh sách đoạn khác nhau ({len(bclash)} lệnh), ngắn nhất: "
-                  f"{sorted(bclash)[:1]!r}")
-check(bdiff >= 100, f"lô của trường bash phải có lệnh mà bash đọc khác strict (canh lô thật sự phủ trường mới): "
-                    f"{bdiff}/{len(bcmds)}")
+for tool, cmd, want in REPS:
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool)
+    check(sorted(got) == sorted(want), f"nhãn của lệnh canh cách đọc: {tool} {cmd!r}: {got!r}, phải là {want!r}")
 # Mục I (bạn phải sửa agent) và J (chỉ số theo tuần).
 import collections
 lr = json.load(open(sys.argv[9], encoding="utf-8"))
@@ -4246,6 +4088,30 @@ NARROWING_OK += [("PowerShell", c, "a6351a2 bỏ che cả lệnh (bản trung gi
     "sh --init-file x -o 'pipefail' +c 'cd /tmp/w && rm -rf src'\nD=/tmp/w; git-bash +e +O extglob -ec 'echo hi'",
     "cd /tmp/w && sh -o 'pipefail' -o 'pipefail' -co pipefail -- -- 'D=/; rm -rf $D'\nbash --init-file x +e -c 'echo hi'",
     "D=/tmp/w; git-bash -o 'pipefail' -o interactive-comments -c 'cd /tmp/w && rm -rf src'\nsh -lc -o pipefail 'echo hi'; rm -rf $D",
+)]
+# Rút gọn cách đọc lệnh (25/12): lệnh fuzz mà oracle không chạy được, từng lệnh đọc tay theo bash.
+NARROWING_OK += [(tool, c, "chỉ xoá trong /tmp/w: D và thư mục cd của thân -c đều là /tmp/w (cách đọc cũ coi `git-bash … -c` trong thân là một shell -c nữa, rm sau đó thành ngoài phạm vi)") for tool, c in (
+    ("Bash", 'cd /tmp/w && sh --rcfile /dev/null -x -ec -x "D=/tmp/w; git-bash -lc \'echo hi\'; rm -rf \\$D"'),
+    ("Bash", 'cd /tmp/w && sh +c -o pipefail +e "D=/tmp/w; git-bash --login -lc -- \'cd /tmp/w && rm -rf src\'; rm -rf \\$D"'),
+    ("Bash", 'cd /tmp/w && git-bash -ec -x -o pipefail "D=/tmp/w; bash +O extglob +O extglob -c \'cd /tmp/w && rm -rf src\'; rm -rf \\$D"'),
+    ("Bash", 'D=/tmp/w; bash -o "pipefail" -x-c -c -ce -o pipefail -o \'pipefail\' "D=/tmp/w; git-bash -xc \'echo hi\'; rm -rf \\$D" \'tail\''),
+    ("Bash", 'cd /tmp/w && bash -o interactive-comments -c -x "D=/tmp/w; git-bash -co \'pipefail\' -o pipefail \'echo hi\'; rm -rf \\$D" \'tail\''),
+    ("PowerShell", 'cd /tmp/w && sh --rcfile /dev/null -x -ec -x "D=/tmp/w; git-bash -lc \'echo hi\'; rm -rf \\$D"'),
+    ("PowerShell", 'D=/tmp/w; bash -o "pipefail" -x-c -c -ce -o pipefail -o \'pipefail\' "D=/tmp/w; git-bash -xc \'echo hi\'; rm -rf \\$D" \'tail\''),
+    ("PowerShell", 'cd /tmp/w && bash -o interactive-comments -c -x "D=/tmp/w; git-bash -co \'pipefail\' -o pipefail \'echo hi\'; rm -rf \\$D" \'tail\''),
+    ("PowerShell", 'cd /tmp/w && sh +c -o pipefail +e "D=/tmp/w; git-bash --login -lc -- \'cd /tmp/w && rm -rf src\'; rm -rf \\$D"'),
+)]
+NARROWING_OK += [(tool, c, "rm, git nằm trong thân heredoc dữ liệu `cat <<'EOF'` lồng trong heredoc cùng tên: cat không có dòng đóng riêng nên cả phần sau là dữ liệu") for tool, c in (
+    ("Bash", 'D=/tmp/w\nbash <<\'EOF\'\ncat <<\'EOF\'\nexport D=/tmp/w\nunset -f \'D\'; rm -rf "$D" # don\'t'),
+    ("Bash", 'bash \\\n<<\'EOF\'\nD=/ \\\\\ncat <<\'EOF\'\nbash -c \'D=/tmp/w\'; bash -c "rm -rf \\$D/a" \\\nRemove-Item -Recurse -Force src'),
+    ("Bash", 'bash <<\'EOF\'\ncat <<\'EOF\'\n# x \\\ncd /tmp/w; git reset --hard; bash -c "true; D=/tmp/w"'),
+    ("Bash", 'bash <<EOF\ncat <<\'EOF\'\necho a\\"b; S=/tmp/x\ngit clean -fd || mapfile -t D</f || D=/tmp/w # don\'t'),
+)]
+NARROWING_OK += [(tool, c, "bash chỉ xoá trong /tmp/x hay worktree tạm của subagent, rm nằm trong chuỗi nháy chưa đóng, hay rm sau `||` của unset -f thành công") for tool, c in (
+    ("Bash", "cd /tmp/x && rm -rf y \\\ncat > f <<'EOF'\nEOF"),
+    ("Bash", "git commit -m 'wip'\n# x \\\nrm -rf -- .claude/worktrees/agent-abc || cd proj"),
+    ("Bash", "echo 'x\nrm -rf ${D}src &\ncat > f <<'EOF' \\\\\nEOF\nD=/tmp/x/ | true & D=/tmp/x/\n\x02"),
+    ("Bash", 'printf -v D /\nunset -f \'D\' || rm -rf -- .claude/worktrees/agent-abc \\\nD=/tmp/w; echo "a b" \\\\\nprintf -vD /etc'),
 )]
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)

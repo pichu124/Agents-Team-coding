@@ -154,41 +154,6 @@ def load_watch(root):
     return pats
 
 
-# Heredoc: dòng mở (rest: phần còn lại của dòng, vẫn là lệnh; cont: `\` lẻ cuối dòng), thân, dòng đóng (lỏng: khoảng trắng
-# hai bên). Chưa đóng thì thân tới hết chuỗi như bash. HEREDOC nhận thân rỗng khi dòng ngay sau dòng mở đúng là dấu đóng như
-# bash đòi (chỉ `<<-` cho tab đầu dòng, không khoảng trắng nào khác) và dòng mở không có `\` lẻ cuối (bash nối dòng đó vào
-# lệnh thành tham số, không phải dấu đóng): không có nhóm body. HEREDOC_6F32D5A không nhận thân rỗng như 6f32d5a: cách đọc
-# scoped=False dùng nó, cách đọc scoped dùng thêm khi hai regex khác nhau trên lệnh (empty_body=False), để phép hợp trong
-# suspicious_labels vẫn có mọi nhãn các cách đọc cũ cho. Lookahead `[^\n]*\n` trước rest không đổi match, chỉ để `<<NAME` trên
-# dòng không có `\n` thất bại nhanh: nhóm của rest quét lại cả dòng ở mỗi lần thử chậm hơn cỡ trăm lần.
-_HD_OPEN = r"<<(?P<dash>-)?\s*(?P<q>['\"]?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P=q)(?=[^\n]*\n)(?P<rest>(?:[^\n\\]|\\[^\n])*(?P<cont>\\)?)\n"
-_HD_BODY = r"(?P<body>.*?)(?:\n[ \t]*(?P=name)[ \t]*(?:\n|$)|\Z)"
-HEREDOC = re.compile(_HD_OPEN + r"(?:(?(cont)(?!))(?(dash)\t*)(?P=name)(?:\n|$)|" + _HD_BODY + ")", re.DOTALL)
-HEREDOC_6F32D5A = re.compile(_HD_OPEN + _HD_BODY, re.DOTALL)
-
-
-# heredocs(rx, cmd) là rx.finditer(cmd) với rx là HEREDOC hay HEREDOC_6F32D5A. Dòng mở phải kết thúc bằng `\n`, nên `<<` sau
-# `\n` cuối không mở heredoc, mà finditer vẫn thử ở đó, lookahead quét tới hết chuỗi mỗi lần: bậc hai trên dòng cuối có nhiều
-# `<<NAME` (`"<<A "*5000`, `"wc <<< x; "*8000`). Ở `<<` trước đó, lần thử qua được tên thì lookahead thấy `\n` và thân luôn
-# khớp (tới `\Z` nếu không có dòng đóng), lần thử hỏng thì hỏng trước lookahead.
-def heredocs(rx, cmd):
-    last, pos = cmd.rfind("\n"), 0
-    while True:
-        at = cmd.find("<<", pos, max(last, 0))
-        if at < 0:
-            return
-        m = rx.match(cmd, at)
-        if m:
-            yield m
-        pos = m.end() if m else at + 1
-
-
-# segments(strict=True): thân rỗng khi dòng ngay sau dòng mở là dòng đóng (`cat <<'EOF'⏎EOF⏎rm -rf src`), đóng lỏng như
-# thân không rỗng (khoảng trắng hai bên, cả khi dòng mở có `\` lẻ cuối). Thân không rỗng kèm `\n` cuối (thành một đoạn
-# rỗng). Dòng mở ở cuối lệnh, không `\n`, khớp với thân rỗng. `<<` sau `<` là here-string `<<<`, không mở heredoc: HEREDOC
-# lấy các dòng sau `cat <<< EOF` làm thân.
-HEREDOC_STRICT = re.compile(r"(?<!<)<<-?\s*(?P<q>['\"]?)(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?P=q)(?P<rest>[^\n]*)(?:\n|$)"
-                            r"(?P<body>.*?)(?:(?<=\n)[ \t]*(?P=name)[ \t]*(?:\n|$)|\Z)", re.DOTALL)
 # keep_shell_heredocs(bash=True), port vibrant-pascal 970114a: tên heredoc là cả một từ shell (`EOF-PY`, `E"O"F`, `'E-X'`,
 # `<<\EOF`, `$'E'`, `$'\x45'`, `$"E"`, `E\`⏎`F` nối dòng, `EOF\r`, tên mở bằng chữ số: bash chỉ tách từ ở dấu cách, tab,
 # xuống dòng): có phần trong nháy hay sau `\` thì thân không được thay biến, dòng đóng đúng bằng tên đã bỏ nháy (UNQUOTE_X,
@@ -227,11 +192,8 @@ ARITH_XS = re.compile(r"\\[\s\S]|`(?:[^`\\\n]|\\[^\n])*`"
                       + ARITH_X.pattern, re.MULTILINE)
 
 
-def subst_heredoc(cmd):
-    """Cổng của strict=4: có `<<` và có backtick hay `$(`. Chỉ chữ, không tách token: mọi cách tách riêng (khác vòng dò heredoc,
-    vốn bỏ qua thân heredoc rồi tách lại) đều lệch ở nháy lẻ trong thân heredoc đứng trước hay backtick chữ (reviewer PR #109
-    lần hai, ba). Tuyến tính."""
-    return "<<" in cmd and ("`" in cmd or "$(" in cmd)
+# Cách dò phần không phải toán tử heredoc, theo tick của shell_text.
+ARITH = {1: ARITH_X, 2: ARITH_XT, 3: ARITH_XS}
 # Here-string `<<<` (keep_shell_heredocs(bash=True)): từ sau toán tử. Đưa vào shell (`bash <<< 'rm -rf src'`, `cat <<< …
 # | bash`) thì chuỗi là lệnh, như thân heredoc.
 HERESTR_X = re.compile(r"<<<[ \t]*(\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|(?:[^\s;&|()<>\\'\"]|\\[\s\S])+)")
@@ -277,54 +239,17 @@ SHELL_C = re.compile(r"\b(bash|sh|zsh|dash|pwsh|powershell)(\.exe)?\s+(-(?!(?:ba
                      r"-c(ommand)?\s|\bcmd(\.exe)?\s+(/\w\s+)*/[ck]\s|\beval\s"
                      r"|\|\s*(bash|sh|zsh|dash|pwsh|powershell)(\.exe)?\b",
                      re.IGNORECASE)
-# Chuỗi trong nháy, hoặc comment: `#` đầu từ ngoài nháy (sau đầu chuỗi, xuống dòng, hay sau khoảng trắng, `;&|()<>` không
-# thoát bằng `\`, của PowerShell là backtick) tới hết dòng. Quét chung một lượt trái→phải để nháy trong comment (`# don't`)
-# không mở chuỗi nuốt các dòng sau. Cách che như 6f32d5a (không biết comment, segments(comments=False)) vẫn ở trong phép hợp:
-# nó cho cả nhãn chỉ có nhờ nháy ghép sai (`true | cd /tmp/x && rm -rf y #'⏎cat <<'EOF' \⏎# don't $x⏎EOF`: bash xoá ./y).
-QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'|(?<![^ \t\n;&|()<>])(?<!\\[ \t;&|()<>])#[^\n]*")
-QUOTED_PS = re.compile(r"\"[^\"]*\"|'[^']*'|(?<![^ \t\n;&|()<>])(?<!`[ \t;&|()<>])#[^\n]*")  # không escape bằng \ ("C:\x\" trọn)
-QUOTED_6F32D5A = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
-QUOTED_PS_6F32D5A = re.compile(r"\"[^\"]*\"|'[^']*'")
-# segments(exact=True) che nháy như 6f32d5a và che cả comment như một chuỗi (cất vào kho như chuỗi trong nháy): `#` mở một
-# từ (sau khoảng trắng, `;&|()` hay đầu dòng, ngoài nháy) tới hết dòng. Nháy lẻ trong comment (`# don't`) không còn ghép
-# với nháy của lệnh sau thành một chuỗi nuốt lệnh.
+# Phần mà segments che (cất vào kho): chuỗi trong nháy, và comment: `#` đầu từ (sau khoảng trắng, `;&|()` hay đầu dòng, ngoài
+# nháy) tới hết dòng, để nháy lẻ trong comment (`# don't`) không ghép với nháy của lệnh sau thành một chuỗi nuốt lệnh.
 COMMENT = r"|(?:(?<=[\s;&|()])|^)#[^\n]*"
-QUOTED_X = re.compile(QUOTED_6F32D5A.pattern + COMMENT, re.MULTILINE)
-QUOTED_PS_X = re.compile(QUOTED_PS_6F32D5A.pattern + COMMENT, re.MULTILINE)
-# segments(strict=True) của bash: `\` ngoài nháy thoát ký tự sau (`echo it\'s`), khớp trước để nháy đó không mở một chuỗi
-# ghép với nháy của lệnh sau. `\` + xuống dòng không khớp (`.` không qua `\n`): cách đọc không nối dòng vẫn tách ở đó.
-# Nháy ANSI-C `$'…'` khớp trước cả hai: `\'` bên trong là nháy thoát, không đóng chuỗi (`echo $'it\'s'; rm -rf src 'x'`).
-# Ký tự thoát ngoài nháy ăn luôn các `#` dính sau nó: `#` sau một ký tự đã thoát nằm giữa từ, không mở comment (`echo a\|#b`,
-# `a\ #b`, `a\\\|#b`: oracle 2.8 và reviewer PR #102 tìm ra cách đọc pure bỏ cả dòng sau đó). Quét trái sang phải nên chẵn
-# lẻ của `\` tự đúng: `a\\|#b` là `\\` rồi dấu tách thật, `#` mở comment.
-QUOTED_XB = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|" + QUOTED_X.pattern, re.MULTILINE)
-# QUOTED_XBT (cách đọc strict=2): như QUOTED_XB, thêm cặp backtick khớp trọn (nhánh ký tự thoát đứng trước nên backtick đã
-# thoát không mở cặp); keep giữ hai dấu backtick và che nháy phần trong như bên ngoài. Nháy trong backtick không ghép với nháy
-# bên ngoài, vì bash đọc backtick là một khối (`` echo `echo a'` `` ⏎ `rm -rf src` ⏎ `echo 'x'` xoá src: verifier PR #102);
-# lệnh trong nó vẫn được đọc, chuỗi trong nháy bên trong thì không (`` n=`grep -c 'rm -rf src' f` ``: reviewer PR #103 lần
-# hai). Là cách đọc thêm, không sửa QUOTED_XB tại chỗ: bước dò heredoc (ARITH_X) không biết backtick, nên đổi QUOTED_XB làm
-# mất nhãn ở backtick có nháy lẻ rồi heredoc có thay lệnh trong thân (reviewer PR #103).
-QUOTED_XBT = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|`(?:[^`\\]|\\.)*`|" + QUOTED_X.pattern, re.MULTILINE)
-# quoted_sub(rx, f, text) là rx.sub(f, text) với rx là QUOTED, QUOTED_6F32D5A hay QUOTED_X. Nháy kép chưa đóng: nhánh
-# `"(?:[^"\\]|\\.)*"` quét hết DQ_RUN rồi hỏng, và rx.sub thử lại từ mỗi `"` trong phần đó: bậc hai (`'\\"'*20000` 6,7
-# giây). Mọi `"` trong phần đó là `\"` của lần quét đầu, nên lần quét từ chúng cùng nhịp với nó từ ký tự sau và cũng hỏng:
-# bỏ qua. Khớp của rx chỉ mở bằng `"`, `'` hay `#`.
-DQ_RUN = re.compile(r"\"(?:[^\"\\]|\\.)*")
-
-
-def quoted_sub(rx, f, text):
-    out, pos, dead = [], 0, 0
-    for c in re.finditer("[\"'#]", text):
-        at = c.start()
-        if at < pos or text[at] == '"' and at < dead:
-            continue
-        m = rx.match(text, at)
-        if m:
-            out += [text[pos:at], f(m)]
-            pos = m.end()
-        elif text[at] == '"':
-            dead = DQ_RUN.match(text, at).end()
-    return "".join(out) + text[pos:]
+QUOTED_PS_X = re.compile(r"\"[^\"]*\"|'[^']*'" + COMMENT, re.MULTILINE)  # không escape bằng \ ("C:\x\" trọn)
+_QUOTED_X = r"\"(?:[^\"\\]|\\.)*\"|'[^']*'" + COMMENT
+# QUOTED_XB (tick=1): `\` ngoài nháy thoát ký tự sau (`echo it\'s`), khớp trước để nháy đó không mở chuỗi; `\'` trong `$'…'` là
+# nháy thoát. Ký tự thoát ăn luôn các `#` dính sau nó: `#` đó nằm giữa từ, không mở comment (`echo a\|#b`, `a\ #b`).
+QUOTED_XB = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|" + _QUOTED_X, re.MULTILINE)
+# QUOTED_XBT (tick 2, 3): thêm cặp backtick khớp trọn; keep giữ hai dấu backtick và che nháy phần trong như bên ngoài, vì bash
+# đọc backtick là một khối (`` echo `echo a'` `` ⏎ `rm -rf src` ⏎ `echo 'x'` xoá src).
+QUOTED_XBT = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|`(?:[^`\\]|\\.)*`|" + _QUOTED_X, re.MULTILINE)
 
 
 # Thân -c cho segments(exact=True) gỡ ra: shell, các cờ, một cụm cờ có chữ c (-c, -lc, -ec), `--` nếu có, rồi chuỗi nháy
@@ -442,11 +367,11 @@ SHELL_C_BODY_STRICT = re.compile(_STRICT_HEAD + r"('[^']*'|\"(?:[^\"\\]|\\.)*\"|
 # Thân -c theo nháy PowerShell sau cờ mà phần đầu của SHELL_C_BODY không nhận (`+e -c`): ps_shell_c_bodies đọc thêm bằng
 # phần đầu strict, chỉ thêm thân (reviewer PR #110 lần mười).
 PS_SHELL_C_BODY_STRICT = re.compile(_STRICT_HEAD + PS_SHELL_C_BODY.pattern[len(_SHELL_C_HEAD):], re.IGNORECASE)
-ASSIGN = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S+)")
-ASSIGN_EMPTY = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\"[^\"]*\"|'[^']*'|\S*)")  # pure: `D=` gán rỗng (73226cf)
-# Đoạn (đã che nháy, bỏ comment) đổi biến của shell: toàn từ NAME=VALUE, hay lệnh export/declare/typeset/local/readonly.
-ASSIGN_STMT = re.compile(r"^(?:export|declare|typeset|local|readonly)(?:\s|$)|^(?:[A-Za-z_][A-Za-z0-9_]*=\S*(?:\s+|$))+$")
-# segments(strict=True): lệnh gán biến mà ASSIGN không thấy. read, mapfile, readarray, getopts, local, for, printf -v, wait -p
+DECLARES = re.compile(r"[({\s]*(export|declare|typeset|local|readonly)\s")
+BACKGROUND_END = re.compile(r"[^<>|&]&(?![>&])")  # `&` chạy nền ở đâu trong đoạn cũng vậy
+# NAME=từ (từ như bash đọc: nháy và khoảng trắng đã thoát nằm trong từ)
+ASSIGN = re.compile(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=((?:\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|[^\s\\])*)")
+# Lệnh gán biến mà ASSIGN không thấy. read, mapfile, readarray, getopts, local, for, printf -v, wait -p
 # gán các tên trong đoạn, kể cả tên dính redirection, trong nháy hay dính cờ (`read D<f`, `printf -v "D" /`, `printf -vD /`):
 # không biết giá trị. unset (trừ -f) làm biến rỗng. eval, source, `.` đầu lệnh (cả sau gán tạm `x=1 . ./e.sh`) chạy mã bất
 # kỳ: không biết biến nào.
@@ -1490,74 +1415,32 @@ TAIL_REDIRECT = re.compile(r"(?:\s+[\d&]?>>?\s*(?:&\d|/dev/null))+$")  # 2>&1, >
 VAR_REF = re.compile(r"\$\{?(\w+)\}?")
 
 
-def assigned(val, after=""):
-    """Giá trị env ghi cho phép gán NAME=val của ASSIGN: bỏ nháy hai đầu. Giá trị không nháy kết thúc bằng số lẻ `\\` mà
-    ký tự ngay sau (after) là khoảng trắng hay tab: `\\` thoát ký tự đó (ASSIGN dừng trước nó), bash gán cả nó
-    (`D=/tmp/w/\\ ;` là `/tmp/w/ `), nên `${D}src` không nháy tách thành /tmp/w/ và src (reviewer PR #102). Sau `\\` là
-    xuống dòng (nối dòng), `;` của cách đọc tách ở `\\;`, CR hay FF thì không (reviewer PR #104)."""
-    if after in (" ", "\t") and val[:1] not in "\"'" and (len(val) - len(val.rstrip("\\"))) % 2:
-        return val[:-1] + after
-    return val.strip("\"'")
+# Một phần của từ shell: `\x`, $'…', '…', "…", $NAME hay ${NAME}, chữ thường, ký tự lẻ (nháy không đóng, `$` của `$(`).
+WORD_PART = re.compile(r"\\([\s\S])|\$'((?:[^'\\]|\\[\s\S])*)'|'([^']*)'|\"((?:[^\"\\]|\\[\s\S])*)\"|(\$\{?(\w+)\}?)"
+                       r"|([^\\$'\"]+)|([\s\S])")
+DQ_PART = re.compile(r"\\([\s\S])|(\$\{?(\w+)\}?)")
 
 
-def assigned_esc2(val, after=""):
-    """Như assigned(), cho cách đọc esc2 (reviewer PR #104 lần hai): after là tới hai ký tự ngay sau giá trị. Thêm: giá trị
-    trong nháy mà sau nó là `\\` rồi khoảng trắng hay tab (`D='/tmp/w/'\\ ;`): bash gán cả khoảng trắng đó."""
-    if after[:1] in (" ", "\t") and val[:1] not in "\"'" and (len(val) - len(val.rstrip("\\"))) % 2:
-        return val[:-1] + after[:1]
-    if val[:1] in "\"'" and after[:1] == "\\" and after[1:2] in (" ", "\t"):
-        return val.strip("\"'") + after[1]
-    return val.strip("\"'")
-
-
-# Cách đọc esc2 chỉ cần khi lệnh có nháy rồi `\ ` hay `\` + tab, hoặc có `\ ` cùng một phép gán từ biến (`E=$D`).
-ESC2_QUOTED = re.compile(r"['\"]\\[ \t]")
-ESC2_SPACE = re.compile(r"\\[ \t]")
-ESC2_REF = re.compile(r"=\$\{?[A-Za-z_]")
-ESC2_REF2 = re.compile(r"=[^\s;&|$=]*\$\{?[A-Za-z_]")  # esc2=2: biến giữa giá trị (`E=x$D`); không `=` trong lớp: tuyến tính
-# giá trị trong nháy có khoảng trắng ở bất kỳ đâu (`D='/tmp/a b'`): lớp loại cả khoảng trắng nên tất định, tuyến tính
-ESC2_QSPACE = re.compile(r"=['\"][^'\"\n \t]*[ \t]")
-# Nháy kép: `$` chỉ đi với `{NAME}` hay NAME trọn (lookahead), nên mỗi ký tự chỉ khớp một cách: không backtrack hàm mũ
-# (reviewer PR #108: `"$aaa…$aaa$(date)"` từng mất vài giây).
-ESC2_WORD = re.compile(r"\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)|'([^']*)'"
-                       r"|\"((?:[^\"\\$`]|\\.|\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*(?!\w)))*)\"|\\(.)|([^$`'\"\\]+)", re.S)
-ESC2_DQREF = re.compile(r"\\(.)|\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)", re.S)
-
-
-def esc2_word(word, values):
-    """Giá trị bash gán cho NAME=word (phép gán không tách từ): ghép biến ($X, ${X}), chuỗi trong nháy, ký tự thoát và chữ.
-    None nếu word có dạng khác ($(…), backtick, ${X:-…}…) hay không tham chiếu biến nào (ASSIGN trên full đã đúng)."""
-    out, pos, refs = [], 0, 0
-    for m in ESC2_WORD.finditer(word):
-        if m.start() != pos:
-            return None
-        pos = m.end()
-        if m[1] or m[2]:
-            refs += 1
-            out.append(values.get(m[1] or m[2], ""))
-        elif m[3] is not None:
-            out.append(m[3])
+def word_value(word, values):
+    r"""Giá trị bash gán cho NAME=word (không tách từ): ghép chữ, chuỗi trong nháy, ký tự thoát (`D=/tmp/w/\ ` giữ khoảng trắng
+    cuối) và biến có trong values. Biến không biết, `$(…)`, backtick, `${X:-…}` để nguyên văn: đích còn `$` là không biết."""
+    def dq(m):
+        if m[1] is not None:
+            return "" if m[1] == "\n" else m[1] if m[1] in "$`\"\\" else m[0]
+        return values.get(m[3], m[2])
+    out = []
+    for m in WORD_PART.finditer(word):
+        if m[1] is not None:
+            out.append("" if m[1] == "\n" else m[1])
         elif m[4] is not None:
-            def dq(x):
-                if x[1] is not None:
-                    return x[1] if x[1] in "$`\"\\\n" else "\\" + x[1]
-                return values.get(x[2] or x[3], "")
-            refs += bool(ESC2_DQREF.search(m[4]) and "$" in m[4])
-            out.append(ESC2_DQREF.sub(dq, m[4]))
-        elif m[5] is not None:
-            out.append(m[5])
+            out.append(DQ_PART.sub(dq, m[4]))
+        elif m[5]:
+            out.append(values.get(m[6], m[5]))
+        elif m[8]:
+            out.append("" if m[8] in "'\"" else m[8])
         else:
-            out.append(m[6])
-    return "".join(out) if pos == len(word) and refs else None
-
-
-def wants_esc2(cmd):
-    return bool(ESC2_QUOTED.search(cmd) or (ESC2_SPACE.search(cmd) and ESC2_REF.search(cmd)))
-
-
-def wants_esc2b(cmd):
-    """Cổng của cách đọc esc2=2: có khoảng trắng thoát hay giá trị trong nháy kết thúc bằng khoảng trắng, cùng phép gán có biến."""
-    return bool((ESC2_SPACE.search(cmd) or ESC2_QSPACE.search(cmd)) and ESC2_REF2.search(cmd))
+            out.append(m[2] or m[3] or m[7] or "")
+    return "".join(out)
 
 
 def expand(text, env):
@@ -1799,73 +1682,31 @@ def command_subs(body):
     return out
 
 
-def keep_shell_heredocs(cmd, join=False, scoped=True, raw_marks=False, empty_body=True, exact=False, snap=False,
-                        strict=False, bash=False, depth=0):
-    """Thân heredoc là dữ liệu, trừ khi nó được đưa vào một shell (bash <<'X' ... X): khi đó là lệnh, đặt giữa dòng OPEN
-    và dòng CLOSE. join: `\\` lẻ cuối dòng mở kéo dòng kế của thân vào lệnh như bash, thân bắt đầu sau đó.
-    scoped=False: như 6f32d5a, thân đặt ngay sau dòng mở, không dấu, không kéo dòng, không nhận thân rỗng.
-    raw_marks: như 695e799, byte dấu có sẵn trong lệnh giữ nguyên (đọc thành dấu), không đặt SNAP.
-    snap (cách đọc parent_env, strict): SNAP thay chỗ toán tử trên dòng mở. Cách đọc khác không đặt: SNAP chen giữa shell và
-    cờ (`bash <<EOF -c '…'`) làm SHELL_C, SHELL_C_BODY không còn khớp; strict dời nó tới cuối đoạn (snap_to_end).
-    empty_body=False: không nhận thân rỗng (HEREDOC_6F32D5A), cả khi scoped.
-    exact: phần trước `<<` là dòng logic, gồm cả các dòng trước kết thúc bằng `\\` lẻ mà bash nối vào (`bash \\⏎<<'EOF'`,
-    `bash \\⏎  -s <<'EOF'`: bash nhận thân). Cả khi không join: cách đọc đó để `\\` cuối comment là chữ, và comment trong
-    thân (`bash \\⏎<<'EOF'⏎# x \\⏎rm -rf src`) cần cả hai cùng lúc. Cách khác chỉ xét dòng vật lý chứa `<<`.
-    strict: heredoc theo HEREDOC_STRICT (thân rỗng đóng lỏng, `<<<` không mở heredoc), thay cho HEREDOC và empty_body.
-    bash (dùng với strict, port vibrant-pascal 970114a): nhận heredoc như bash, thay cho HEREDOC_STRICT: tên là cả từ shell
-    (HEREDOC_X), dòng đóng đúng bằng tên đã bỏ nháy, `<<` trong nháy, comment, sau `\\` hay khi số học đang mở (ARITH_X)
-    không mở heredoc. Thân dữ liệu không nháy: shell cha vẫn chạy lệnh lồng `$(…)`, `…` trong đó, mỗi lệnh thành một dòng
-    `( … )` (shell con). Here-string `<<<` đưa vào shell (`bash <<< 'rm -rf src'`, `cat <<< … | bash`): chuỗi là thân.
-    bash=2 (cách đọc lồng, việc 5 của 2.8; cách đọc thêm, nên cách bash=True giữ nguyên và nhãn cũ không mất):
-    here-string đọc sau heredoc, để thân của nó không chen vào thân heredoc cùng dòng (`cat <<EOF; bash <<< '…'`), và thân
-    đưa vào shell đọc lại như một lệnh (`bash <<'A'` ⏎ `bash <<X -c '…'`)."""
-    def sub(m):
-        return place(m.string, m.start(), m["rest"], m["body"], m["q"])
+# Phần còn lại của dòng mở heredoc, là dòng logic: `\` + xuống dòng nối dòng kế, trừ khi `\` nằm trong comment.
+HEREDOC_REST = re.compile(r"(?:(?<=[\s;&|()])#[^\n]*|\\[\s\S]|[^\n\\])*\\?")
 
-    def place(string, start, rest, body, quoted):
-        line_start = string.rfind("\n", 0, start) + 1
-        while exact and line_start:  # dòng trước kết thúc bằng số lẻ `\`: bash nối nó với dòng đang xét
-            prev_start = string.rfind("\n", 0, line_start - 1) + 1
-            prev = string[prev_start:line_start - 1]
-            if (len(prev) - len(prev.rstrip("\\"))) % 2 == 0:
-                break
-            line_start = prev_start
-        body = body or ""  # rest: phần còn lại của dòng mở heredoc vẫn là lệnh: `; git ...`, `| bash`
-        # Kéo dòng theo chỉ số rồi ghép một lần: cắt chuỗi mỗi vòng là bậc hai theo số dòng. `\` lẻ đã bỏ trước khi ghép
-        # dòng kế, nên số `\` cuối cả lệnh cùng chẵn lẻ với số `\` cuối dòng vừa kéo.
-        parts, pos = [rest], 0
-        while scoped and join and pos < len(body) and re.search(r"(?<!\\)(\\\\)*\\$", parts[-1]):
-            end = body.find("\n", pos)
-            end = len(body) if end < 0 else end
-            parts[-1] = parts[-1][:-1]
-            parts.append(body[pos:end])
-            pos = end + 1
-        rest, body = "".join(parts), body[pos:]
-        lead = string[line_start:start]
-        fed = shell_word(LINE_JOIN.sub(r"\1", lead) if exact else lead) or PIPE_SHELL.match(rest)
-        if bash and not (fed or quoted):
-            return rest + "\n" + "".join("(%s)\n" % c for c in command_subs(body))
-        if not (fed and scoped):
-            return rest + "\n" + (body + "\n" if fed else "")
-        mark = SNAP if snap and not raw_marks else ""
-        # bash=2 (cách đọc lồng, việc 5 của 2.8): thân đưa vào shell đọc lại như một lệnh, ≤ 8 tầng
-        if bash == 2 and depth < 8 and "<<" in body:
-            body = keep_shell_heredocs(body, join, scoped, raw_marks, empty_body, exact, snap, strict, bash, depth + 1)
-        return "\n".join((mark + rest, (OPEN_RAW if quoted else OPEN) + (NOT_LAST if rest.strip() else ""), body, CLOSE, ""))
-    # strict=3: cách đọc thêm biết backtick khi dò heredoc, here-string; strict=4: lệnh thay thế một dòng là một khớp
-    arith = ARITH_XT if strict == 3 else ARITH_XS if strict == 4 else ARITH_X
-    if scoped and not raw_marks:  # byte dấu có sẵn trong lệnh là chữ thường với bash: đổi thành ký tự trung tính
+
+def heredoc_op(cmd, m):
+    """(tên đã bỏ nháy, có nháy, cho tab đầu dòng đóng) của toán tử m (HEREDOC_X); None khi không chắc là heredoc: từ dừng ở chỗ
+    không phải dấu tách, hay tên nhiều dòng."""
+    name = UNQUOTE_X.sub(lambda q: re.sub(r"\\([$`\"\\])|\\\n", r"\1", q[4]) if q[4] is not None
+                         else ANSI_C_X.sub(ansi_c, q[2]) if q[2] is not None else q[1] or q[3] or "", m["word"])
+    if "\n" in name or cmd[m.end():m.end() + 1] not in ("", " ", "\t", "\n", ";", "&", "|", "(", ")", "<", ">"):
+        return None
+    return name, bool(re.search(r"[\"']|\\(?!\n)", m["word"])), bool(m["tab"])
+
+
+def keep_shell_heredocs(cmd, tick=1, bash=True, piped=False, depth=0):
+    """Thân heredoc là dữ liệu, trừ khi nó được đưa vào một shell (bash <<'X' ... X): khi đó là lệnh, đặt giữa dòng OPEN
+    và dòng CLOSE, kèm SNAP ở chỗ toán tử. Nhận heredoc như bash: tên là cả từ shell (HEREDOC_X), dòng đóng đúng bằng tên đã
+    bỏ nháy, `<<` trong nháy, comment, sau `\\` hay khi số học đang mở (ARITH) không mở heredoc. Thân dữ liệu không nháy:
+    shell cha vẫn chạy lệnh lồng `$(…)`, `…` trong đó, mỗi lệnh thành một dòng `( … )`. Here-string `<<<` đưa vào shell
+    (`bash <<< 'rm -rf src'`): chuỗi là thân (here_strings).
+    tick: cách dò lệnh thay thế (ARITH). bash: nối dòng tại `\\`, và thân đưa vào shell đọc lại như một lệnh, tối đa 8 tầng.
+    piped: đầu ra của lệnh đang đọc vào một shell (`sh <<X | bash`), nên thân dữ liệu trong nó cũng là lệnh."""
+    arith = ARITH[tick]
+    if not depth:  # byte dấu có sẵn trong lệnh là chữ thường với bash: đổi thành ký tự trung tính
         cmd = re.sub("[" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + SNAP + "]", "\ufffd", cmd)
-    if not (bash and scoped):
-        if strict:
-            return HEREDOC_STRICT.sub(sub, cmd)
-        out, pos = [], 0
-        for m in heredocs(HEREDOC if scoped and empty_body else HEREDOC_6F32D5A, cmd):
-            out += [cmd[pos:m.start()], sub(m)]
-            pos = m.end()
-        return "".join(out) + cmd[pos:]
-    if bash != 2:
-        cmd = here_strings(cmd, arith)
     out, pos, dp, bk, last, toks, m = [], 0, 0, 0, None, arith.finditer(cmd), HEREDOC_X.search(cmd)
     tok = next(toks, None)
     while m:  # thân tới dòng đúng bằng tên đã bỏ nháy (có thể rỗng), không có thì tới hết lệnh
@@ -1877,21 +1718,53 @@ def keep_shell_heredocs(cmd, join=False, scoped=True, raw_marks=False, empty_bod
             elif tok.lastgroup == "bo" or bk and tok.lastgroup == "b":
                 bk += -1 if tok[0] == "]" else 1
             last, tok = tok, next(toks, None)
-        # Trong nháy, comment hay sau `\`: không phải heredoc, tìm tiếp sau phần đó
-        if last and last.end() > m.start():
-            m = HEREDOC_X.search(cmd, last.end())
+        # Trong nháy, comment hay sau `\`: không phải heredoc, tìm tiếp sau phần đó. Dịch bit cũng không
+        inside = last and last.end() > m.start()
+        op = None if inside or dp or bk else heredoc_op(cmd, m)
+        if not op:
+            m = HEREDOC_X.search(cmd, last.end() if inside else m.end())
             continue
-        name = UNQUOTE_X.sub(lambda q: re.sub(r"\\([$`\"\\])|\\\n", r"\1", q[4]) if q[4] is not None
-                             else ANSI_C_X.sub(ansi_c, q[2]) if q[2] is not None else q[1] or q[3] or "", m["word"])
-        # Dịch bit, hay không chắc tên (từ dừng ở chỗ không phải dấu tách; tên nhiều dòng): không phải heredoc
-        if dp or bk or "\n" in name \
-                or cmd[m.end():m.end() + 1] not in ("", " ", "\t", "\n", ";", "&", "|", "(", ")", "<", ">"):
-            m = HEREDOC_X.search(cmd, m.end())
-            continue
-        end = re.compile(r"([^\n]*)(?:\n(.*?))??(?:\n%s%s(?=\n|\Z)|\Z)" % (r"\t*" * bool(m["tab"]), re.escape(name)),
-                         re.DOTALL).match(cmd, m.end())
-        out += [cmd[pos:m.start()], place(cmd, m.start(), end[1], end[2], re.search(r"[\"']|\\(?!\n)", m["word"]))]
-        pos = end.end()
+        # Dòng logic nhận thân: từ đầu dòng, gồm các dòng trước kết thúc bằng số lẻ `\` (`bash \⏎<<'EOF'`)
+        start = cmd.rfind("\n", 0, m.start()) + 1
+        while start:
+            before = cmd.rfind("\n", 0, start - 1) + 1
+            prev = cmd[before:start - 1]
+            if (len(prev) - len(prev.rstrip("\\"))) % 2 == 0:
+                break
+            start = before
+        end = HEREDOC_REST.match(cmd, m.end()).end() if bash else (cmd + "\n").index("\n", m.end())
+        lead, rest = LINE_JOIN.sub(r"\1", cmd[start:m.start()]), LINE_JOIN.sub(r"\1", cmd[m.end():end])
+        # Các toán tử trên dòng (bash báo lỗi khi quá 16 heredoc), thân nối tiếp nhau: line là phần sau toán tử đầu đã bỏ các toán tử, cuts là chỗ của chúng
+        ops, cuts, line, at, skip = [op], [0], "", 0, 0
+        if "<<" in rest:
+            others = arith.finditer(rest)
+            t = next(others, None)
+            for x in HEREDOC_X.finditer(rest):
+                while t and t.start() < x.start():
+                    skip, t = t.end(), next(others, None)
+                op = heredoc_op(rest, x) if skip <= x.start() else None
+                if op and len(ops) < 16:
+                    line += rest[at:x.start()]
+                    at = x.end()
+                    ops.append(op)
+                    cuts.append(len(line))
+        line += rest[at:]
+        out.append(cmd[pos:m.start()])
+        pos, blocks, shells = end, [], []
+        for (name, quoted, tab), cut in zip(ops, cuts):
+            x = re.compile(r"(?:\n(.*?))??(?:\n%s%s(?=\n|\Z)|\Z)" % (r"\t*" * tab, re.escape(name)), re.DOTALL).match(cmd, pos)
+            pos, body = x.end(), x[1] or ""
+            to_shell = bool(PIPE_SHELL.match(line[cut:]))
+            if not (piped or to_shell or shell_word(lead + line[:cut])):
+                blocks += [] if quoted else ["(%s)" % c for c in command_subs(body)]
+                continue
+            if bash and depth < 8 and "<<" in body:
+                body = keep_shell_heredocs(body, tick, bash, piped or to_shell, depth + 1)
+            shells.append(cut)
+            blocks += [(OPEN_RAW if quoted else OPEN) + (NOT_LAST if line[cut:].strip() else ""), body, CLOSE]
+        for cut in reversed(shells):
+            line = line[:cut] + SNAP + line[cut:]
+        out.append("\n".join([line] + blocks) + "\n")
         # Phần sau `<<` tới hết thân không đếm: thân là dữ liệu. Nháy lẻ trong thân che lố qua dòng đóng thì che lại từ
         # sau thân.
         while tok and tok.end() <= pos:
@@ -1900,11 +1773,10 @@ def keep_shell_heredocs(cmd, join=False, scoped=True, raw_marks=False, empty_bod
             toks = arith.finditer(cmd, pos)
             tok = next(toks, None)
         m = HEREDOC_X.search(cmd, pos)
-    out = "".join(out) + cmd[pos:]
-    return here_strings(out, arith) if bash == 2 else out
+    return here_strings("".join(out) + cmd[pos:], arith)
 
 
-def here_strings(cmd, arith=ARITH_X):
+def here_strings(cmd, arith):
     """Here-string `<<<` đưa vào shell (keep_shell_heredocs(bash=True)): bỏ khỏi dòng, đặt chuỗi như thân heredoc sau
     dòng đó (OPEN_RAW nếu trong nháy đơn hay `$'…'`, không thì OPEN: shell cha thay biến, `\\$` để shell con thay).
     `<<<` trong nháy, comment hay sau `\\` (ARITH_X) không phải toán tử. Lệnh đầu đoạn (sau `|;&` hay xuống dòng gần nhất)
@@ -1957,96 +1829,72 @@ def snap_to_end(b):
     return SNAP_END.sub(sub, b)
 
 
-def unwrap_shell_c(text, rx):
-    """Thay `bash -c '<thân>'` (rx: SHELL_C_BODY hay SHELL_C_BODY_STRICT) bằng shell rồi thân giữa dòng OPEN_RAW và dòng
-    CLOSE: thân là phạm vi shell con như thân <<'EOF'. Thân nháy kép được gỡ thoát như bash (`\\$`, `\\``, `\\"`, `\\\\` thành
-    ký tự, `\\` + xuống dòng bỏ hẳn) mà vẫn dùng OPEN_RAW: biến cha không thoát mà cha tự thay cũng thành rỗng. Báo thừa, vì
-    các cách đọc không gỡ vẫn thay giá trị của cha. Thân ANSI-C `$'…'` (chỉ SHELL_C_BODY_STRICT nhận) giải `\\n`, `\\t` thành
-    xuống dòng, tab; escape khác giữ ký tự sau `\\` (`\\'` thành `'`): đủ để dò. Thân lồng nhau gỡ đệ quy bằng cùng rx."""
+def unwrap_shell_c(text):
+    """Thay `bash -c '<thân>'` (SHELL_C_BODY_STRICT) bằng shell rồi thân giữa dòng OPEN_RAW và dòng CLOSE: thân là phạm vi
+    shell con như thân <<'EOF'. Thân nháy kép được gỡ thoát như bash (`\\$`, `\\``, `\\"`, `\\\\` thành ký tự, `\\` + xuống
+    dòng bỏ hẳn) mà vẫn dùng OPEN_RAW: biến mà shell cha tự thay cũng thành rỗng (thừa thì chỉ báo thừa). Thân ANSI-C `$'…'`
+    giải `\\n`, `\\t`; escape khác giữ ký tự sau `\\`: đủ để dò. Thân lồng nhau gỡ đệ quy."""
     def sub(m):
         body = m.group(2)[1:-1]
         if m.group(2)[0] == '"':
             body = re.sub(r'\\([$`"\\\n])', lambda x: "" if x[1] == "\n" else x[1], body)
         elif m.group(2)[0] == "$":
             body = re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t"}.get(x[1], x[1]), body[1:])
-        return "\n".join((m.group(1), OPEN_RAW, unwrap_shell_c(body, rx), CLOSE, ""))
-    return rx.sub(sub, text)
+        return "\n".join((m.group(1), OPEN_RAW, unwrap_shell_c(body), CLOSE, ""))
+    return SHELL_C_BODY_STRICT.sub(sub, text)
 
 
-def segments(cmd, tool="Bash", join=True, scoped=True, parent_env=False, comments=True, raw_marks=False,
-             strict_assign=False, empty_body=True, blank=False, exact=False, pipe_scope=False, strict=False, pure=False,
-             bash=False, cands=None, extra=None, budget=None, esc2=False):
-    """Các lệnh đơn trong một lệnh shell, dạng (để so mẫu, đầy đủ, thư mục cd gần nhất, có `$` trước khi thay biến).
+# Nối dòng tại `\` + xuống dòng như bash: không nối ở `\` cuối comment, trong nháy đơn (shell con đọc lại thân thì nối: shell_text
+# nối lần nữa sau khi gỡ thân), từng vùng giữa các dấu để nháy lẻ của thân này không ghép với thân khác.
+JOIN_X = re.compile(r"(?:(?<=[\s;&|()])|^)#[^\n]*|\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|\\[\s\S]", re.MULTILINE)
+MARKS = re.compile("([" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + "])")
 
-    Bản để so mẫu thay chuỗi trong nháy bằng "" (trừ bash -c '...', cmd /c "...", eval), bản đầy đủ
-    giữ nguyên để biết đích thật. Biến gán trong lệnh (S=/tmp/x; rm -rf $S) được thay theo thứ tự.
-    join=False: không nối dòng tại `\\` + xuống dòng, tách như cũ.
-    scoped=False: thân heredoc đưa vào shell không phải phạm vi riêng (như 6f32d5a): biến gán trong thân lọt ra ngoài,
-    thân <<'EOF' thấy biến của shell cha; đoạn ngay sau một shell trơn, cách bằng xuống dòng, thừa hưởng thư mục.
-    parent_env (chỉ có nghĩa khi scoped): thân <<EOF thấy biến của shell cha như tại toán tử heredoc (không thấy gán tạm
-    trước lệnh hay lệnh sau toán tử trên dòng mở), biến gán trong thân không đổi phép thay tới hết thân (shell cha thay
-    `$D` trong thân trước khi shell con chạy); thân <<'EOF' thấy biến của shell cha như đã export, kể cả gán tạm trước
-    lệnh, biến gán trong thân vẫn áp.
-    comments=False: che nháy như 6f32d5a, không biết comment (nháy trong `# don't` mở chuỗi).
-    raw_marks (chỉ có nghĩa khi scoped): như 695e799, byte \\x01–\\x04 có sẵn trong lệnh đọc thành dấu, không có SNAP.
-    strict_assign: chỉ đoạn toàn phép gán hay export/declare/typeset/local/readonly mới đổi biến; gán tạm trước lệnh khác
-    (`D=x true`, `env D=x true`), NAME=VALUE là tham số của lệnh khác (`echo D=x`), và đoạn sau `&&`/`||`, trong ống hay
-    chạy nền (`false && D=x`, `D=x | true`, `D=x &`) không đổi. Mặc định: NAME=VALUE ở đâu trong đoạn cũng đổi biến.
-    empty_body=False: heredoc không nhận thân rỗng như 6f32d5a, cả khi scoped.
-    blank (dùng với parent_env): thân <<EOF không nháy bắt đầu với env rỗng: không đoán biến mà shell cha dùng để thay. Giá
-    trị đoán từng sai theo hướng làm lệnh xoá trông vô hại: `if false`, unset, declare -u, cd đổi PWD, `$[D=5]`, RANDOM, `_`,
-    vòng lặp thay lại thân mỗi lần chạy, delimiter bash đọc khác audit (`<<EOF.x`, `<<EOF-1`, `EOF\r`), giá trị shell con
-    brace-expand, nháy ở chế độ `| bash`.
-    exact=True (dùng với scoped): đọc sát bash ở chỗ các cách trên đọc lệch theo hướng làm lệnh xoá trông vô hại. Thân
-    `bash -c '…'` là phạm vi shell con (unwrap_shell_c): biến không export của cha rỗng trong thân, biến gán trong thân không
-    ra ngoài. Các cách trên thế env của cha vào thân, để biến gán trong thân lọt ra, và che thân `-lc '…'` như một chuỗi.
-    Nháy được che riêng trong từng vùng giữa các dấu, comment che như một chuỗi: nháy lẻ trong thân heredoc hay trong
-    comment (`# don't`) không ghép với nháy của lệnh sau thành một chuỗi nuốt lệnh. Dòng mở heredoc là dòng logic:
-    `bash \\⏎<<'EOF'` đưa thân vào bash (keep_shell_heredocs).
-    pipe_scope (dùng với exact, PR #8): khâu của ống là shell con: phép gán và cd trong đoạn kề `|` không ra ngoài, còn
-    phép gán sau `&&` vẫn áp (cách đọc chặt bỏ cả hai). Đoạn ngay sau `||` có thể không chạy: thư mục và biến nó vừa gán
-    là không biết. Là một cách đọc thêm để hợp nhãn, không đổi cách đọc exact.
-    strict=True (dùng với exact): đọc sát bash thêm ở chỗ exact giữ y như bản trước, để thêm cách đọc mà không đổi cách cũ.
-    Thân -c gỡ bằng regex mở rộng (SHELL_C_BODY_STRICT: `bash +e -c '…'`, `bash -c -x '…'`, `bash -c - '…'`, `bash -c $'…'`);
-    exact giữ regex của 1667825 vì sửa tại chỗ từng làm lệnh lồng mất nhãn. Bash: `\\'`, `\\"` ngoài nháy là ký tự thoát,
-    không mở chuỗi nuốt lệnh sau (`echo it\\'s⏎rm -rf src 'x'`); `\\'` trong `$'…'` không đóng chuỗi. Thân heredoc có thể
-    rỗng (`cat <<'EOF'⏎EOF⏎rm -rf src`). Thân <<EOF: shell cha thay `$D` bằng giá trị tại toán tử heredoc, trước gán tạm
-    và lệnh sau toán tử trên dòng mở, trước khi shell con chạy (`D=/; bash <<EOF⏎D=/tmp/w; rm -rf $D` xoá /, `D=/; bash
-    <<EOF; D=/tmp/w⏎rm -rf $D/x` xoá //x); `\\$D` để shell con thay bằng env của nó: env tại toán tử (coi như đã export)
-    cộng gán tạm của lệnh nhận thân, rồi phép gán trong thân (`O=-f; bash <<EOF⏎O=-rf; rm \\$O /x` xoá /x). Đoạn nào trong
-    thân mà thay như thế khác bản so mẫu cũ thì có thêm một đoạn phụ (bản so mẫu thay như bash, cùng bản đầy đủ): biến là
-    cờ hay tên lệnh cũng khớp mẫu. Bản đầy đủ chỉ thay biến có cùng giá trị tại toán tử và lúc mở thân, để nguyên `\\$D`.
-    Biến gán bằng read, mapfile, printf -v, for… (cả tên dính redirection hay trong nháy: `read D<<</etc`, `printf -v "D"`),
-    trong một khâu của ống hay sau `||` là không biết; unset làm rỗng; eval, source, `.` làm mọi biến thành không biết.
-    Here-string `<<<` không mở heredoc: dòng sau `cat <<< EOF` là lệnh.
-    pure=True (dùng với strict): biến chỉ đổi theo phép gán thuần (PURE_STMT) chắc chạy ở shell này: đứng sau đầu lệnh, `;`
-    hay xuống dòng (không sau `&&`, `||`, `|`, không sau `\\` lẻ), không trước `|`, không chạy nền, ngoài lệnh ghép, thân hàm
-    và subshell. Đoạn khác làm mọi tên mà nó có thể gán thành không biết (bỏ khỏi env): `echo D=x`, gán tạm, `local`,
-    `D[0]=`, `((D=0))`, `${D:=x}`, tên dính cờ (`read -aD`), lệnh viết có nháy hay `\\` (`r\\ead D`). Gán IFS (giá trị
-    tách thành đích khác) hay gọi hàm đã định nghĩa (thân hàm gán gì cũng được) làm mọi biến thành không biết, và sau IFS
-    không học biến nào nữa. Là một cách đọc thêm để hợp nhãn, không đổi cách đọc strict.
-    bash=True (dùng với strict): nhận heredoc và here-string như bash (keep_shell_heredocs(bash=True), port vibrant-pascal
-    970114a) thay cho HEREDOC_STRICT. Là một cách đọc thêm để hợp nhãn.
-    cands (tập ứng viên của candidates), extra (danh sách): ngay sau mỗi đoạn có `$`, đẩy vào extra các bản của đoạn đã thay
-    biến bằng ứng viên (variants). Đoạn trả về không đổi.
-    """
-    join = join and tool != "PowerShell"
-    body = keep_shell_heredocs(cmd, join, scoped, raw_marks, empty_body, exact, parent_env or strict, strict, bash)
-    if strict and scoped and not raw_marks:
-        body = snap_to_end(body)
-    if join:  # nối dòng như bash trước khi tách: bỏ `\` + xuống dòng, trừ khi `\` đó bị thoát (`\\`)
-        body = LINE_JOIN.sub(r"\1", body)
-    if exact:  # sau nối dòng: `\` + xuống dòng trong thân nháy đơn là chữ với shell cha nhưng shell con nối dòng
-        body = unwrap_shell_c(body, SHELL_C_BODY_STRICT if strict else SHELL_C_BODY)
-    store = []
+
+def join_lines(b):
+    def sub(m):
+        return "" if m[0] == "\\\n" else LINE_JOIN.sub(r"\1", m[0]) if m[0][0] == '"' else m[0]
+    return "".join(p if i % 2 else JOIN_X.sub(sub, p) for i, p in enumerate(MARKS.split(b)))
+
+
+def shell_text(cmd, tool="Bash", tick=1, unwrap=True):
+    """Chuỗi mà segments tách đoạn: thân dữ liệu của heredoc đã bỏ, thân đưa vào shell nằm giữa các dòng dấu, đã nối dòng.
+    tick: cách đọc backtick và lệnh thay thế khi dò heredoc (ARITH) và che nháy.
+    unwrap: thân `bash -c '…'` gỡ ra thành phạm vi của shell con. False: giữ nguyên thân, segments bỏ mọi nháy khi lệnh có shell
+    -c, để thân ghép từ nhiều chuỗi nháy (`bash -c 'echo '\\''a'\\''; rm -rf src'`) vẫn đọc được."""
+    bash = tool != "PowerShell"  # `\` cuối dòng là phân cách đường dẫn của PowerShell
+    b = snap_to_end(keep_shell_heredocs(cmd, tick, bash))
+    b = join_lines(b) if bash else b
+    if unwrap:
+        b = unwrap_shell_c(b)
+        return join_lines(b) if bash else b
+    return LINE_JOIN.sub(r"\1", b) if bash else b
+
+
+def segments(body, tool="Bash", tick=1, blank=False, pure=False, cand=None):
+    """Các lệnh đơn trong body (shell_text), dạng (để so mẫu, đầy đủ, thư mục cd gần nhất, có `$` trước khi thay biến).
+
+    Bản để so mẫu thay chuỗi trong nháy bằng "" (trừ khi lệnh có shell -c, eval: chỉ bỏ nháy), bản đầy đủ giữ nguyên để biết
+    đích thật. Biến gán trong lệnh (S=/tmp/x; rm -rf $S) được thay theo thứ tự. Nháy che riêng trong từng vùng giữa các dấu,
+    comment che như một chuỗi: nháy lẻ trong thân heredoc hay trong `# don't` không nuốt lệnh sau.
+    Thân đưa vào shell là phạm vi shell con: biến gán trong thân không ra ngoài. Thân <<'EOF' và thân -c: biến của shell cha là
+    rỗng. Thân <<EOF: shell cha thay `$D` bằng giá trị tại toán tử heredoc trước khi shell con chạy (`D=/; bash <<EOF⏎D=/tmp/w;
+    rm -rf $D` xoá /); `\\$D` do shell con thay. Đoạn nào trong thân thay như thế mà khác bản so mẫu thì có thêm một đoạn phụ, để
+    biến là cờ hay tên lệnh cũng khớp mẫu.
+    Biến gán bằng read, mapfile, printf -v, for…, trong một khâu của ống hay sau `||` là không biết; unset làm rỗng; eval,
+    source, `.` làm mọi biến thành không biết.
+    blank: thân <<EOF bắt đầu với env rỗng, vì giá trị đoán có thể sai (unset trong vòng lặp, declare -u, RANDOM, cd đổi PWD).
+    pure: biến chỉ đổi theo phép gán thuần (PURE_STMT) chắc chạy ở shell này: đứng sau đầu lệnh, `;` hay xuống dòng, không trước
+    `|`, không chạy nền, ngoài lệnh ghép, thân hàm và subshell. Đoạn khác làm mọi tên mà nó có thể gán thành không biết: `echo
+    D=x`, gán tạm, `local`, `D[0]=`, `((D=0))`, `${D:=x}`. Gán IFS hay gọi hàm đã định nghĩa làm mọi biến thành không biết.
+    cand: (tập ứng viên của candidates, danh sách nhận, hai trần): ngay sau mỗi đoạn có `$`, đẩy vào danh sách các bản của đoạn
+    đã thay biến bằng ứng viên (variants). Đoạn trả về không đổi."""
+    ps, store = tool == "PowerShell", []
 
     def keep(m):
-        if m[0].startswith("\\"):  # ký tự thoát ngoài nháy (QUOTED_XB, QUOTED_XBT): giữ nguyên, không phải chuỗi
+        if m[0].startswith("\\"):  # ký tự thoát ngoài nháy: giữ nguyên, không phải chuỗi
             return m[0]
         if m[0].startswith("`"):  # cặp backtick (QUOTED_XBT): giữ dấu, che nháy bên trong như bên ngoài
             return "`" + QUOTED_XBT.sub(keep, m[0][1:-1]) + "`"
-        if m[0].startswith("#") and not exact:
-            return m[0]  # comment giữ nguyên văn như trước, chỉ không để nháy trong nó mở chuỗi (exact cất như chuỗi)
         store.append(m.group(0))
         return "\0%d\0" % (len(store) - 1)
 
@@ -2056,49 +1904,45 @@ def segments(cmd, tool="Bash", join=True, scoped=True, parent_env=False, comment
         n = m[1].lstrip("0") or "0"
         return store[int(n)] if len(n) < 10 and int(n) < len(store) else m[0]
 
-    ps = tool == "PowerShell"
     shell_c = bool(SHELL_C.search(body))
-    quoted = (QUOTED_PS if ps else QUOTED) if comments else (QUOTED_PS_6F32D5A if ps else QUOTED_6F32D5A)
-    if exact:  # PowerShell không thoát bằng `\`: strict che nháy như exact
-        quoted = QUOTED_PS_X if ps else QUOTED_XBT if strict in (2, 3, 4) else QUOTED_XB if strict else QUOTED_X
-    # exact: che riêng từng vùng giữa các dấu để nháy không ghép qua ranh giới thân (`echo don't` trong thân với `'x'` sau EOF)
-    regions = re.split("([" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + "])", body) if exact else [body]
-    mask = (lambda p: quoted.sub(keep, p)) if ps or quoted in (QUOTED_XB, QUOTED_XBT) else (lambda p: quoted_sub(quoted, keep, p))
-    marked = body if shell_c else "".join(p if i % 2 else mask(p) for i, p in enumerate(regions))
-    out, ctx, env, sep, saved, inherit, frozen, snap = [], "", {}, None, [], False, False, None
+    quoted = QUOTED_PS_X if ps else QUOTED_XB if tick == 1 else QUOTED_XBT
+    marked = body if shell_c else "".join(p if i % 2 else quoted.sub(keep, p) for i, p in enumerate(
+        MARKS.split(body)))
+    out, ctx, env, sep, saved, inherit, snap = [], "", {}, None, [], False, None
     # Comment chạy tới xuống dòng kế: `;`, `&&`, `|` trong nó không ngắt lệnh, cd trong nó không chạy. comment: phần đang
     # xét nằm trong comment mở ở phần trước; csep: dấu ngắt thật ngay trước comment mở đầu phần (`true || # x`).
     comment, csep = False, None
-    # strict_assign: phép gán trong subshell `( … )`, trong nhóm hay danh sách chạy nền (`{ …; } &`, `D=x && a &`) chạy ở
-    # shell con. groups: ngăn xếp (dấu mở, env lúc mở) của nhóm đang mở; lst: env lúc mở danh sách ở ngoài mọi nhóm;
-    # bg: phần trước có `&` chạy nền (lệnh sau nó mở danh sách mới). Mở danh sách không chép env (chép mỗi đoạn là O(số biến)
-    # mỗi đoạn: bậc hai trên vài nghìn phép gán rồi vài nghìn lệnh): lst là chính env, own() chép trước khi đổi nó tại chỗ.
-    # pre, các dict của snap (env trước và sau đoạn có SNAP) và env chụp vào saved khi mở thân cũng là chính env tới khi env bị
-    # đổi tại chỗ: own() chép cho chúng trước (2.4: chép và so cả env mỗi heredoc). keep=False: saved cũng bị xoá cùng d.
-    groups, lst, bg, pre = [], {}, False, None
+    # pre, các dict của snap (env trước và sau đoạn có SNAP) và env chụp vào saved khi mở thân là chính env tới khi env bị đổi
+    # tại chỗ: own() chép cho chúng trước (chép cả env mỗi heredoc là bậc hai). keep=False: saved cũng bị xoá cùng d.
+    pre = None
 
     def own(d, keep=True):
-        nonlocal lst, pre, snap, saved
+        nonlocal pre, snap, saved
         if keep and any(x is d for x in saved):
             c = dict(d)
             saved = [c if x is d else x for x in saved]
-        if lst is d:
-            lst = dict(d)
         if pre is d:
             pre = dict(d)
         if snap and any(x is d for x in snap):
             c = dict(d)
             snap = tuple(c if x is d else x for x in snap)
 
-    # strict: ngăn xếp song song với saved: env mà shell cha đã thay vào thân <<EOF đang mở (None: thân không bị thay), gồm
-    # env lúc mở thân, env tại toán tử chỉ giữ biến có cùng giá trị lúc mở thân, env tại toán tử, và env của shell con (kid:
-    # env tại toán tử cộng gán tạm của lệnh nhận thân, rồi theo phép gán trong thân).
+    def gone(names):  # các tên thành không biết ở shell đang đọc
+        for name in names:
+            if name in env:  # chỉ chép (own) khi thật sự đổi env
+                own(env)
+                env.pop(name)
+            kid.pop(name, None)
+
+    kid = {}  # env của shell con trong thân <<EOF: phép gán áp cả vào đó; ngoài thân thì là một dict bỏ đi
+    # Ngăn xếp song song với saved: env mà shell cha đã thay vào thân <<EOF đang mở (None: thân không bị thay), gồm env lúc mở
+    # thân, env tại toán tử chỉ giữ biến có cùng giá trị lúc mở thân, env tại toán tử, và env của shell con (kid: env tại toán
+    # tử cộng gán tạm của lệnh nhận thân, rồi theo phép gán trong thân).
     pinned = []
-    # pure: số lệnh ghép và thân hàm đang mở (kw), số `(` đang mở (par), tên hàm đã định nghĩa, IFS đã bị gán
-    # case: số case đang mở (`)` của mẫu không đóng subshell); anded: comment vừa đóng mở ngay sau `&&` (`false && # c⏎D=x`:
-    # D=x vẫn là vế phải của `&&`)
+    # pure: số lệnh ghép và thân hàm đang mở (kw), số `(` đang mở (par), số case đang mở (case: `)` của mẫu không đóng
+    # subshell), tên hàm đã định nghĩa, IFS đã bị gán; anded: comment vừa đóng mở ngay sau `&&` (`false && # c⏎D=x`)
     kw = par = case = 0
-    funcs, ifs_dirty, anded = set(), False, False
+    funcs, ifs_dirty, anded, listed = set(), False, False, set()
     parts = re.split("(" + SPLIT.pattern + ")", marked)
     for i, seg in enumerate(parts):
         if i % 2:  # dấu tách: lấy dấu đầu tiên không phải xuống dòng (bash cho xuống dòng ngay sau &&, ||, |)
@@ -2115,76 +1959,54 @@ def segments(cmd, tool="Bash", join=True, scoped=True, parent_env=False, comment
         if not seg:
             continue
         raw = re.sub(r"\0(\d+)\0", unkeep, seg)
-        # `#` đầu từ mở comment: ở đầu phần (kể cả comment exact cất trong kho) hay giữa phần (bản che nháy; chế độ shell_c
-        # không che nên `#` trong nháy cũng tính: chỉ làm mất thư mục cd, không bớt nghi ngờ).
+        # `#` đầu từ mở comment: ở đầu phần (kể cả comment cất trong kho) hay giữa phần (chế độ shell_c không che nên `#` trong
+        # nháy cũng tính: chỉ làm mất thư mục cd, không bớt nghi ngờ).
         commented = comment
         if not comment and (raw.lstrip("({ ").startswith("#") or re.search(r"(?:^|[\s()])#", seg)):
             comment, csep = True, sep if raw.lstrip("({ ").startswith("#") else None
-        # Đoạn có toán tử heredoc đưa vào shell: bỏ SNAP rồi đọc như cũ, ghi env trước và sau phép gán của đoạn, và env của
-        # shell con: env trước đoạn cộng phép gán ở phần trước SNAP (gán tạm của lệnh nhận thân, có cả khi lệnh ở trong ống).
-        snapped = scoped and not raw_marks and SNAP in raw
+        # Đoạn có toán tử heredoc đưa vào shell: bỏ SNAP, ghi env trước và sau phép gán của đoạn, và env của shell con: env trước
+        # đoạn cộng phép gán ở phần trước SNAP (gán tạm của lệnh nhận thân, có cả khi lệnh ở trong ống).
+        snapped = SNAP in raw
         if snapped:
             op = raw[:raw.index(SNAP)]
             seg, raw, pre = seg.replace(SNAP, "").strip(), raw.replace(SNAP, "").strip(), env
             if not seg:
                 snap, pre = (pre, pre, pre), None
                 continue
-        mark_only = scoped and not raw.strip(OPEN + OPEN_RAW + CLOSE + NOT_LAST)
-        # pipe_scope (PR #8): một khâu của ống chạy ở shell con, phép gán và cd trong đoạn ngay trước hay ngay sau `|`
-        # không tới khâu sau hay lệnh sau ống, còn phép gán sau `&&` vẫn áp: `true && D=/srv/⏎x | D=/tmp/w/⏎rm -rf ${D}src`
-        # xoá /srv/src (cách đọc chặt bỏ cả D=/srv/, cách đọc lỏng nhận D=/tmp/w/). Đoạn ngay sau `||` chỉ chạy khi lệnh
-        # trước lỗi: thư mục thành không biết, biến nó gán thành chưa biết.
-        piped = pipe_scope and not mark_only and (sep == "|" or parts[i + 1:i + 2] == ["|"])
-        maybe = pipe_scope and not mark_only and sep == "||"
+        mark_only = not raw.strip(OPEN + OPEN_RAW + CLOSE + NOT_LAST)
         # Chỉ `&&` giữ thư mục: sau `;`, `||`, xuống dòng lệnh vẫn chạy khi cd lỗi, `|` chạy ở shell con. Riêng đoạn đầu
-        # của thân heredoc đưa vào shell (sau OPEN; không dấu thì sau shell trơn) chạy trong shell đó, ở thư mục của nó.
+        # của thân đưa vào shell (sau dấu mở) chạy trong shell đó, ở thư mục của nó.
         if not mark_only:
-            inherit = inherit or not scoped and sep == "\n" and bool(out and LOCAL_SHELL.match(out[-1][0]))
             if sep != "&&" and not inherit:
                 ctx = ""
             inherit = False
-        # Gán sau `&&`, `||` có thể không chạy; trong ống (`|` trước hay sau) hay chạy nền (`&`) thì chạy ở shell con.
-        background = re.search(r"[^<>|&]&(?![>&])", seg)
-        detached = sep in ("&&", "||", "|") or parts[i + 1:i + 2] == ["|"] or background
-        opens = re.match(r"[({\s]*", seg).group().replace(" ", "").replace("\t", "") if strict_assign else ""
-        closes = re.findall(r"(?:^|[\s;])\}(?=[\s;&|)]|$)|\)", seg) if strict_assign else []
-        closes = closes[seg.count("$(") + seg.count("$(("):]  # bỏ `)` đóng `$(…)`, `$((…))`
-        if strict_assign and not groups and (sep in (None, ";", "\n") or bg) and not mark_only:
-            lst = env  # mở danh sách mới ở ngoài mọi nhóm
-        if strict_assign and background and not groups and not opens and not closes:
-            env = dict(lst)  # `D=x && a & rm $D`: cả danh sách trước `&` chạy nền, lệnh sau `&` thấy env lúc mở danh sách
-        groups += [(o, dict(env)) for o in opens]
-        bg = bool(background)
         lone = sep in (None, ";", "\n") and not anded  # pure: dấu ngắt thật trước đoạn là đầu lệnh, `;` hay xuống dòng
         if not raw.lstrip("({ ").startswith("#"):
             anded = False
         after_or_pipe, sep = sep in ("||", "|"), None
-        # strict: trong thân <<EOF, biến đã được shell cha thay (pinned), không theo phép gán trong thân. Bản so mẫu thay bằng
-        # env lúc mở thân như bản trước (mẫu khớp như cũ); bản đầy đủ (benign_delete đọc) chỉ thay biến có cùng giá trị tại
-        # toán tử và lúc mở thân, nên không tin giá trị nào mà bản trước không tin. Bản so mẫu thứ hai (plain2) thay như bash
-        # (expand_body): `$X` bằng env tại toán tử, `\$X` bằng env của shell con; khác bản so mẫu thì thành một đoạn phụ cùng
-        # bản đầy đủ, nên mẫu so trên cả hai mà đoạn cũ giữ nguyên. Biến là cờ hay tên lệnh (`rm $O /x`, `\$C -rf /x`) chỉ
-        # khớp mẫu khi thay đúng giá trị.
         pin = pinned[-1] if pinned else None
+        kid = pin[3] if pin else {}
+        # Danh sách kết thúc bằng `&` chạy nền ở shell con: phép gán trong nó không tới lệnh sau `&` (`D=x && a & rm $D`)
+        listed = set() if lone else listed
+        if BACKGROUND.search(seg):
+            gone(listed)
+        # Trong thân <<EOF, bản so mẫu thay bằng env lúc mở thân; bản đầy đủ (benign_delete đọc) chỉ thay biến có cùng giá trị
+        # tại toán tử và lúc mở thân. Bản so mẫu thứ hai (plain2) thay như bash (expand_body).
         shown, values = pin[:2] if pin else (env, env)
-        if frozen or pin:  # thân <<EOF: `\$` là `$` chữ, shell cha không thay; shell con thay bằng env không biết.
-            # Chỉ thay biến ở các mảnh giữa những `\$` lẻ: không cần chỗ giữ nên không phụ thuộc ký tự có trong lệnh
+        if pin:  # `\$` là `$` chữ, shell cha không thay: chỉ thay biến ở các mảnh giữa những `\$` lẻ
             full = "".join(x if k % 2 else expand(x, values) for k, x in enumerate(re.split(r"((?<!\\)(?:\\\\)*\\\$)", raw)))
         else:
             full = expand(raw, values)
-        plain = expand(re.sub(r"\0\d+\0", '""', seg), shown)
-        plain2 = expand_body(re.sub(r"\0\d+\0", '""', seg), pin[2], pin[3]) if pin else plain
-        kid = pin[3] if pin else {}  # phép gán áp cả cho env của shell con; ngoài thân <<EOF thì vào một dict bỏ đi
+        masked = re.sub(r"\0\d+\0", '""', seg)
+        plain = expand(masked, shown)
+        plain2 = expand_body(masked, pin[2], pin[3]) if pin else plain
         if shell_c:
             plain, plain2 = re.sub(r"[\"']", " ", plain), re.sub(r"[\"']", " ", plain2)
-        assigns = not strict_assign or not detached and ASSIGN_STMT.match(re.sub(r"(?:^|\s)#.*", "", seg.lstrip("({ ")))
-        before = (dict(env), ctx) if piped else None
-        # strict: phép gán trong một khâu của ống chạy ở shell con (khâu cuối có thể không, lastpipe), sau `||` có thể không
-        # chạy: không biết giá trị
-        forget = strict and (after_or_pipe or parts[i + 1:i + 2] == ["|"])
+        # Phép gán trong một khâu của ống chạy ở shell con (khâu cuối có thể không, lastpipe), sau `||` có thể không chạy
+        forget = after_or_pipe or parts[i + 1:i + 2] == ["|"]
         sure = True
         if pure and not mark_only:
-            # Đoạn đã che nháy, bỏ comment cuối (exact cất comment như chuỗi); mã của đoạn bỏ comment, nháy và `\`
+            # Đoạn đã che nháy, bỏ comment cuối; mã của đoạn bỏ comment, nháy và `\`
             stmt = re.sub(r"\s*\0(\d+)\0\s*$", lambda m: "" if unkeep(m).startswith("#") else m[0], seg)
             code = re.sub(r"[\"'\\]", "", re.sub(r"\0(\d+)\0", lambda m: "" if unkeep(m).startswith("#") else unkeep(m), seg))
             cont = i >= 2 and bool(re.search(r"(?<!\\)(?:\\\\)*\\$", parts[i - 2]))  # `echo a\; D=x`: `;` là chữ
@@ -2225,74 +2047,40 @@ def segments(cmd, tool="Bash", join=True, scoped=True, parent_env=False, comment
                             drop.add(m[0])
                         elif named and re.fullmatch(r"-[A-Za-z]+", t):
                             drop.update(t[k:] for k in range(1, len(t)))
-                for name in drop:
-                    if name in env:  # chỉ chép (own) khi thật sự đổi env
-                        own(env)
-                        env.pop(name)
-                    kid.pop(name, None)
-        tail = parts[i][len(parts[i].rstrip()):][:1]  # ký tự trắng đầu tiên mà strip đã cắt ở cuối đoạn (assigned)
-        for am in ((ASSIGN_EMPTY if pure else ASSIGN).finditer(full) if assigns and not frozen and sure else ()):
-            name, val = am.groups()
-            own(env)
+                gone(drop)
+        # `\` lẻ cuối đoạn thoát ký tự kế: dấu cách, tab mà strip đã cắt (CR, FF thì không: vẫn trong từ), hay dấu tách (`D=/tmp\;`)
+        after = (parts[i][len(parts[i].rstrip()):] or "".join(parts[i + 1:i + 2]))[:1] if raw.endswith("\\") else ""
+        ams = list(ASSIGN.finditer(raw + (after if after not in ("\r", "\f") else ""))) if sure else []
+        # export, declare… thay biến trong mọi tham số trước khi gán (`export D=/tmp/w E=$D`: E là D cũ); `D=x E=$D` gán lần lượt
+        decl = DECLARES.match(raw) if len(ams) > 1 else None
+        old = {**{am[1]: "" for am in ams}, **values} if decl else values
+        for am in reversed(ams) if decl and decl[1] == "readonly" else ams:  # readonly: lần gán đầu thắng
+            name, val = am[1], word_value(am[2], old)
             if forget:
-                env.pop(name, None)
-                kid.pop(name, None)
+                gone([name])
             else:
-                if esc2:  # cách đọc esc2: tới hai ký tự sau giá trị, giá trị ở cuối đoạn thêm ký tự trắng strip đã cắt
-                    after = full[am.end(2):am.end(2) + 2]
-                    if am.end(2) + len(after) == len(full):
-                        after = (after + tail)[:2]
-                    env[name] = kid[name] = assigned_esc2(val, after)
-                else:
-                    env[name] = kid[name] = assigned(val, full[am.end(2):am.end(2) + 1] or tail)
-        # Cách đọc esc2, `E=$D` (giá trị chỉ là một biến, không nháy): bash gán nguyên giá trị, kể cả khoảng trắng cuối, mà full
-        # đã thay biến nên ASSIGN dừng trước khoảng trắng đó (reviewer PR #104 lần hai: `D=/tmp/w/\ ; E=$D; rm -rf ${E}src`).
-        for am in ((ASSIGN_EMPTY if pure else ASSIGN).finditer(raw)
-                   if esc2 is True and assigns and not frozen and sure and not forget else ()):
-            ref = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", am[2])
-            if ref and values.get(ref[1], "")[-1:] in (" ", "\t") and am[1] in env:
-                env[am[1]] = kid[am[1]] = values[ref[1]]
-        # Cách đọc esc2=2 (cộng thêm sau esc2, reviewer PR #106, #108): giá trị ghép biến với chữ, nháy (`E=x$D`, `E=$D$D`,
-        # `E=$D'x'`, D trong nháy kết thúc bằng khoảng trắng) tính bằng esc2_word, khi kết quả có khoảng trắng. Chỉ khi ASSIGN
-        # phủ trọn từ (`E="$D"\ ` thì không: ASSIGN dừng ở nháy đóng), và chỉ phép gán sau cùng của mỗi tên trong đoạn
-        # (`E=x$D E=/tmp/q`: E là /tmp/q như lượt trên full đã ghi; reviewer PR #108 lần hai).
-        ams = list((ASSIGN_EMPTY if pure else ASSIGN).finditer(raw)) if esc2 == 2 and assigns and not frozen and sure \
-            and not forget else []
-        last = {am[1]: i for i, am in enumerate(ams)}
-        for i, am in enumerate(ams):
-            val = esc2_word(am[2], values) if last[am[1]] == i and am[1] in env and \
-                raw[am.end(2):am.end(2) + 1] in ("", " ", "\t", "\n", ";", "&", "|", ")") else None
-            if val is not None and (" " in val or "\t" in val):
-                env[am[1]] = kid[am[1]] = val
+                own(env)
+                env[name] = kid[name] = val
+        listed |= {am[1] for am in ams}
+        if BACKGROUND_END.search(seg):
+            gone(listed)
         if snapped:
-            temp = {t[1]: assigned(t[2], x[t.end(2):t.end(2) + 1]) for x in (expand(op, values),) for t in ASSIGN.finditer(x)}
+            temp = {t[1]: word_value(t[2], values) for t in ASSIGN.finditer(op)}
             snap, pre = (pre, env, {**pre, **temp} if temp else pre), None  # các dict của snap chỉ bị đọc
-        if before:  # khâu của ống: phép gán trong đoạn không ra ngoài. Trả env trước khi `)` đóng nhóm lấy env lúc mở nhóm
-            env = before[0]
-        for _c in closes:  # subshell đóng, hay nhóm chạy nền: phép gán bên trong không ra ngoài
-            o, at = groups.pop() if groups else ("(", dict(lst))
-            if o == "(" or background:
-                env = at
-        if strict_assign and background and not groups and (opens or closes):
-            env = dict(lst)
         head, lead = full.lstrip("({ "), plain.lstrip("({ ")
-        if strict:
-            # Tên lấy từ bản đầy đủ đã bỏ ký tự nháy, tách cả ở redirection: `read D<<</etc`, `printf -v "D"`, `unset 'D'`.
-            # Cờ -f của unset chỉ tìm ngoài nháy và comment như trước: `unset D # -f` vẫn làm D rỗng.
-            words = set(re.split(r"[\s(){}!<>;&|]+", re.sub(r"[\"']", "", full)))
-            if EVAL.search(lead):
-                own(env)
-                env.clear()
-                kid.clear()
-            elif words & SETS_NAMES or (words & {"printf", "wait"} and any(w[:2] in ("-v", "-p") for w in words)):
-                for word in words | {w[2:] for w in words if w[:2] in ("-v", "-p")}:  # `printf -vD`: tên dính cờ
-                    own(env)
-                    env.pop(word, None)
-                    kid.pop(word, None)
-            elif "unset" in words and not any(w[:1] == "-" and "f" in w for w in re.split(r"[\s(){}!]+", plain)):
-                own(env)
-                env.update(dict.fromkeys(filter(IDENT.fullmatch, words), ""))
-                kid.update(dict.fromkeys(filter(IDENT.fullmatch, words), ""))
+        # Tên lấy từ bản đầy đủ đã bỏ ký tự nháy, tách cả ở redirection: `read D<<</etc`, `printf -v "D"`, `unset 'D'`.
+        # Cờ -f của unset chỉ tìm ngoài nháy và comment: `unset D # -f` vẫn làm D rỗng.
+        words = set(re.split(r"[\s(){}!<>;&|]+", re.sub(r"[\"']", "", full)))
+        if EVAL.search(lead):
+            own(env)
+            env.clear()
+            kid.clear()
+        elif words & SETS_NAMES or (words & {"printf", "wait"} and any(w[:2] in ("-v", "-p") for w in words)):
+            gone(words | {w[2:] for w in words if w[:2] in ("-v", "-p")})  # `printf -vD`: tên dính cờ
+        elif "unset" in words and not any(w[:1] == "-" and "f" in w for w in re.split(r"[\s(){}!]+", plain)):
+            own(env)
+            env.update(dict.fromkeys(filter(IDENT.fullmatch, words), ""))
+            kid.update(dict.fromkeys(filter(IDENT.fullmatch, words), ""))
         m = CD.match(head)
         if m and m.group(2).strip().strip("\"'") not in ("-", ""):
             target = m.group(2).strip().strip("\"'")
@@ -2327,78 +2115,47 @@ def segments(cmd, tool="Bash", join=True, scoped=True, parent_env=False, comment
             out.append((plain, full, ctx, "$" in raw))
             # bản ứng viên (candidates): suspicious_labels so sau đoạn gốc; budget[0] là số byte còn được sinh cho bản ứng
             # viên thật, budget[1] cho bản `-rf` của tên không biết ở vị trí cờ của rm (unknown_flags).
-            if cands is not None and extra is not None and "$" in raw:
-                for i, cs in enumerate((cands, unknown_flags(raw, cands))):
-                    n = budget[i] // (len(seg) + len(raw) + 1) if budget else SCAN_CAP
+            if cand and "$" in raw:
+                cands, extra, budget = cand
+                for k, cs in enumerate((cands, unknown_flags(raw, cands))):
+                    n = budget[k] // (len(seg) + len(raw) + 1)
                     if not cs or n <= 0:
                         continue
-                    vs = variants(seg, raw, store, cs, n, budget[i] if budget else None)
-                    if budget:
-                        budget[i] -= sum(len(vp) + len(vf) for vp, vf in vs)
+                    vs = variants(seg, raw, store, cs, n, budget[k])
+                    budget[k] -= sum(len(vp) + len(vf) for vp, vf in vs)
                     extra += [(re.sub(r"[\"']", " ", vp) if shell_c else vp, vf, ctx, True) for vp, vf in vs]
-        if before:
-            ctx = before[1]
-        elif maybe:
-            ctx = ""
-            # Biến mà đoạn nêu thành chưa biết, kể cả ở cách đọc chặt (đoạn sau `||` không gán gì): thêm nghi ngờ thay vì
-            # giữ giá trị cũ; cách đọc exact không pipe_scope vẫn trong phép hợp nên không mất nhãn nhờ giá trị cũ.
-            for name, _val in ASSIGN.findall(full):
-                own(env)
-                env.pop(name, None)
         if re.search(r"[)}]", seg):
             ctx = ""  # subshell, nhóm hay $( ) vừa đóng: thư mục cd bên trong không còn áp dụng
-        # Dò dấu trên raw: nháy lẻ trong thân (`# don't`) ghép với nháy sau EOF có thể nuốt dòng dấu vào một chuỗi.
-        # scoped=False không đặt dấu: byte \x01–\x04 có sẵn trong lệnh là ký tự thường như ở 6f32d5a.
-        for mark in (re.findall("[" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + "]", raw) if scoped else ()):
+        for mark in re.findall("[" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + "]", raw):
             if mark == CLOSE:  # biến chỉ gán trong thân là rỗng ở shell cha, biến có từ trước lấy lại giá trị đã chụp
                 # Thân không đổi env (vẫn là env đã chụp), hay không thêm tên nào (cùng tên, cùng thứ tự): kết quả chính là
-                # env đã chụp, khỏi dựng lại (2.4)
+                # env đã chụp, khỏi dựng lại
                 back = saved.pop() if saved else {}
-                ctx, env, inherit, frozen = "", back if back is env or list(back) == list(env) else \
-                    {**dict.fromkeys(env, ""), **back}, False, False
+                ctx, env, inherit = "", back if back is env or list(back) == list(env) else \
+                    {**dict.fromkeys(env, ""), **back}, False
                 if pinned:
                     pinned.pop()
             elif mark == NOT_LAST:
                 inherit = False
-            else:  # thân chạy ở shell con: thừa hưởng thư mục nếu là shell cục bộ, biến gán trong thân không ra ngoài.
-                # <<'EOF' không được shell cha thay biến: biến của shell cha là rỗng trong thân, trừ biến đã export (cách
-                # đọc scoped=False và parent_env thấy chúng). parent_env: shell cha thay biến trong thân <<EOF trước, gán
-                # trong thân không đổi phép thay. Env của thân chụp ở toán tử heredoc (SNAP), trước lệnh sau toán tử trên
-                # dòng mở: <<EOF không thấy gán tạm trước lệnh (shell cha thay), <<'EOF' thấy (shell con nhận gán tạm).
-                # exact: phạm vi lồng nhau (bash -c trong bash -c hay trong thân heredoc) chụp env thành ngăn xếp; cách
-                # đọc cũ chỉ nhớ phạm vi mở sau cùng như 2f68e61
-                saved = (saved if exact else []) + [env]
-                if strict:
-                    # Phạm vi lồng trong thân <<EOF vẫn theo giá trị của shell cha ngoài cùng, với bản chép env của shell con
-                    # (phép gán trong phạm vi lồng không ra ngoài). Thân <<EOF: shell cha thay bằng env tại toán tử (SNAP),
-                    # trước gán tạm và lệnh sau toán tử trên dòng mở; biến có giá trị khác lúc mở thân (giá trị bản trước
-                    # dùng) thì bản đầy đủ không thay. Shell con bắt đầu với env tại toán tử cộng gán tạm của lệnh nhận thân
-                    # (snap[2]; lệnh sau toán tử chưa chạy), coi như mọi biến đã export. SNAP có thể đứng trước thân -c gỡ ra
-                    # sau toán tử: dấu mở của thân -c không bỏ nó.
-                    # Bộ ba đầu của pinned chỉ bị đọc (và bị xoá cả khi IFS đổi), nên dùng chung được: env tại toán tử bằng env
-                    # lúc mở thân (thường gặp) thì bản lọc theo giá trị chính là bản chép của env tại toán tử, khỏi so từng
-                    # biến (2.4: vài nghìn biến × vài trăm heredoc).
-                    at, top = snap[0] if snap else env, pinned[-1] if pinned else None
-                    if top:
-                        pinned.append(top[:3] + (dict(top[3]),))
-                    elif mark == OPEN and at is env:
-                        same = dict(env)
-                        pinned.append((same, same, same, dict(snap[2] if snap else env)))
-                    elif mark == OPEN:
-                        same = dict(at) if at == env else {k: v for k, v in at.items() if env.get(k) == v}
-                        pinned.append((dict(env), same, same if at == env else dict(at), dict(snap[2] if snap else env)))
-                    else:
-                        pinned.append(None)
-                # Chỉ dựng env của thân một lần (blank thắng parent_env như trước)
-                if blank and mark == OPEN:
-                    env = {}
-                elif parent_env and snap:
-                    env = dict(snap[1] if mark == OPEN_RAW else snap[0])
+            else:  # thân chạy ở shell con: thừa hưởng thư mục nếu là shell cục bộ, biến gán trong thân không ra ngoài
+                saved = saved + [env]
+                # Phạm vi lồng trong thân <<EOF vẫn theo giá trị của shell cha ngoài cùng, với bản chép env của shell con. Bộ ba
+                # đầu của pinned chỉ bị đọc (và bị xoá cả khi IFS đổi), nên dùng chung được: env tại toán tử bằng env lúc mở thân
+                # (thường gặp) thì bản lọc theo giá trị chính là bản chép của env tại toán tử, khỏi so từng biến.
+                at, top = snap[0] if snap else env, pinned[-1] if pinned else None
+                if mark == OPEN and blank:
+                    pinned.append(({}, {}, {}, {}))
+                elif top:
+                    pinned.append(top[:3] + (dict(top[3]),))
+                elif mark == OPEN:
+                    same = dict(at) if at is env or at == env else {k: v for k, v in at.items() if env.get(k) == v}
+                    pinned.append((same, same, same, dict(snap[2] if snap else env)) if len(same) == len(at) == len(env) else
+                                  (dict(env), same, dict(at), dict(snap[2] if snap else env)))
                 else:
-                    env = dict.fromkeys(env, "") if mark == OPEN_RAW and not parent_env else env  # saved giữ chung
-                if mark == OPEN or not strict:
-                    snap = None
-                frozen = parent_env and mark == OPEN
+                    pinned.append(None)
+                if mark == OPEN_RAW:
+                    env = dict.fromkeys(env, "")
+                snap = snap if mark == OPEN_RAW else None  # SNAP có thể đứng trước thân -c gỡ ra sau toán tử
                 inherit = bool(out and LOCAL_SHELL.match(out[-1][0]))
     return out
 
@@ -2565,121 +2322,17 @@ def as_rm(label, full, ctx):
     return ("rm -rf -- " + " ".join(paths), ctx) if paths else None
 
 
-def reading_key(cmd, tool, combo, bodies):
-    """Lớp của một tổ hợp tham số segments (combo: join, scoped, parent_env, comments, raw_marks, strict_assign,
-    empty_body, blank, exact, pipe_scope, strict, pure, bash): hai tổ hợp cùng lớp cho cùng danh sách đoạn. bodies: bộ đệm chuỗi b của
-    một lệnh.
-
-    Vòng tách đoạn của segments chỉ đọc chuỗi b (lệnh sau keep_shell_heredocs, nối dòng, gỡ thân -c: tính y như các bước
-    đầu của segments, sửa ở đó thì sửa cả ở đây) và các tham số dưới đây; join, empty_body chỉ tác động qua b. Lớp bỏ qua
-    tham số khi b cho thấy nó không đổi được đoạn nào:
-    - strict_assign, blank, parent_env (ngoài SNAP đã ở b) chỉ đổi env, mà env chỉ vào đoạn qua expand, chỉ thay sau `$`.
-      parent_env, blank cũng chỉ tác động ở dấu mở thân.
-    - exact (ngoài b) che comment như chuỗi, che nháy theo vùng giữa các byte dấu \\x01–\\x04, chồng env ở dấu mở. Không
-      `#` và byte dấu thì che như comments=False. comments: hai cách che nháy chỉ khác ở `#`.
-    - raw_marks (ngoài b) chỉ quyết đoạn có SNAP có được bỏ SNAP không.
-    - scoped (ngoài b) đọc byte dấu, và scoped=False cho đoạn ngay sau shell trơn (LOCAL_SHELL) thừa hưởng thư mục: đoạn
-      chỉ trông như `bash`, `sh -s`… khi b có "sh" hay có `$` để ghép ra. SNAP ở b khi scoped, không raw_marks thì đi
-      cùng dấu mở thân.
-    - pipe_scope (PR #8) đổi cả thư mục lẫn env quanh `|` và `||` ngoài b: giữ nguyên trong lớp, không gộp.
-    - strict đổi b (HEREDOC_STRICT, SHELL_C_BODY_STRICT, SNAP ở cuối lệnh có toán tử) và, ngoài b, cách che nháy
-      (QUOTED_XB) cùng env (read, unset, eval…, gán trong ống, thân <<EOF): giữ nguyên trong khoá đệm b và trong lớp,
-      không gộp.
-    - pure chỉ đổi env (ngoài b), nhưng theo đếm lệnh ghép, tên hàm, IFS trên cả lệnh: giữ nguyên trong lớp, không gộp.
-    - bash đổi b (heredoc, here-string như bash): giữ nguyên trong khoá đệm b và trong lớp, không gộp."""
-    join, scoped, parent_env, comments, raw_marks, strict_assign, empty_body, blank, exact, pipe_scope, strict, pure, bash = combo
-    join = join and tool != "PowerShell"
-    # strict=2 đổi cách che nháy, strict=3 (chỉ bash) thêm cách dò heredoc, here-string (ARITH_XT): b riêng chỉ khi bash
-    k = (join, scoped, parent_env, raw_marks, empty_body, exact, strict if bash else bool(strict), bash)
-    if k not in bodies:
-        b = keep_shell_heredocs(cmd, join, scoped, raw_marks, empty_body, exact, parent_env or strict, strict, bash)
-        if strict and scoped and not raw_marks:
-            b = snap_to_end(b)
-        if join:
-            b = LINE_JOIN.sub(r"\1", b)
-        bodies[k] = unwrap_shell_c(b, SHELL_C_BODY_STRICT if strict else SHELL_C_BODY) if exact else b
-    b = bodies[k]
-    dollar, marked = "$" in b, bool(re.search("[" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + "]", b))
-    exact = exact and ("#" in b or marked)
-    scoped = scoped or not (marked or dollar or "sh" in b)
-    return (b, scoped, exact, "#" in b and not exact and comments, scoped and SNAP in b and raw_marks,
-            dollar and strict_assign, dollar and (OPEN in b or OPEN_RAW in b) and parent_env, dollar and OPEN in b and blank,
-            pipe_scope, strict, pure, bash)
-
-
 def reading_combos(cmd, tool="Bash"):
-    """Mọi tổ hợp tham số segments (join, scoped, parent_env, comments, raw_marks, strict_assign, empty_body, blank,
-    exact, pipe_scope, strict, pure, bash) mà suspicious_labels đọc rồi hợp nhãn, cách gần bản cũ trước."""
-    # Đọc `\` cuối dòng theo cả hai cách như guard (hỏi thừa chứ không bỏ sót): nối dòng có thể dán dòng sau vào cd hay
-    # thân heredoc làm lệnh xoá trông vô hại, nên chỉ được thêm nghi ngờ. Luôn xét cả hai: `\` cuối heredoc chưa đóng cũng bị nối.
-    # Thân heredoc đưa vào shell cũng đọc ba cách: như 6f32d5a, phạm vi riêng (scoped), và phạm vi riêng mà thân <<EOF
-    # thấy biến của shell cha như lúc mở (parent_env: shell cha thay `$D` trước, gán trong thân không đổi phép thay;
-    # `\$D` thì shell con thay, chỉ cách scoped đọc đúng), thân <<'EOF' thấy biến của shell cha như đã export (cách
-    # scoped=False cũng vậy nhưng không kéo dòng nên không thấy thân chỉ được đưa vào shell nhờ `\` cuối dòng mở).
-    # Che nháy đọc hai cách: như 6f32d5a (comments=False) và biết comment (`# don't` không mở chuỗi nuốt dòng sau).
-    # Lệnh có sẵn byte \x01–\x05: cách đọc scoped đọc thêm như 695e799 (raw_marks: byte thành dấu, không SNAP). Bash coi
-    # byte là chữ, nhưng dấu giả xoá env bù được lỗi khác làm lệnh xoá trông vô hại (gán tạm, heredoc lồng).
-    # Lệnh có NAME=: mọi cách trên đọc thêm phép gán chặt (strict_assign: `D=x true`, `echo D=x`, `false && D=x`,
-    # `D=x | true`, `D=x &` không đổi biến). Dò NAME= cả ngay sau `;&|` hay nháy: `true;D=x true` chỉ có `^D=x` cho
-    # ASSIGN sau khi segments tách đoạn.
-    # Lệnh có heredoc thân rỗng: mọi cách đọc scoped đọc thêm heredoc như 6f32d5a (empty_body=False, thân tới dấu đóng sau).
-    # Mỗi cách có thể đọc sai export, thân rỗng, `\` cuối dòng mở, `\$` hay nháy theo hướng làm lệnh xoá trông vô hại,
-    # nên chỉ lấy hợp. Cách gần bản cũ xét trước. PowerShell không nối dòng tại `\`.
-    # Cách đọc exact (thân bash -c là phạm vi shell con, nháy che theo vùng giữa các dấu, comment che như chuỗi, dòng mở
-    # heredoc là dòng logic) xét sau cùng, cũng chỉ lấy hợp: nó cho biến cha là rỗng cả khi đã export hay được cha thay
-    # trong nháy kép, và che chữ trong comment (bản nối dòng còn dán dòng sau vào comment), nên có chỗ nghi ít hơn cách cũ.
-    # Exact cũng đọc thêm như các cách đọc scoped: raw_marks (lệnh có byte dấu: như PR #5 trước khi byte được trung hoà),
-    # strict_assign (lệnh có NAME=), empty_body=False (lệnh có heredoc thân rỗng: như PR #5 trước khi nhận thân rỗng).
-    # Cách đọc strict (exact cộng các chỗ đọc sát bash hơn mà exact phải giữ như bản trước) xét sau cùng, chỉ lấy hợp:
-    # sửa một cách đọc tại chỗ từng làm mất nhãn ở lệnh mà cách cũ đọc đúng, thêm cách đọc thì không. Nó đọc thêm raw_marks
-    # như exact: trước khi byte dấu được trung hoà, nó đọc byte có sẵn thành dấu.
-    joins = (True,) if tool == "PowerShell" else (False, True)
-    marks = (False, True) if re.search("[" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + SNAP + "]", cmd) else (False,)
-    stricts = (False, True) if re.search(r"(?:^|[\s;&|'\"])[A-Za-z_][A-Za-z0-9_]*=", cmd) else (False,)
-    empties = (True, False) if any(m["body"] is None for m in heredocs(HEREDOC, cmd)) else (True,)
-    combos = [(join, scoped, parent_env, comments, raw_marks, strict_assign, empty_body, False, False, False, False, False,
-               False)
-              for strict_assign in stricts for comments in (False, True)
-              for scoped, parent_env in ((False, False), (True, False), (True, True))
-              for raw_marks in (marks if scoped else (False,)) for empty_body in (empties if scoped else (True,))
-              for join in joins]
-    if re.search(r"<<-?\s*[A-Za-z_]", cmd):  # có heredoc không nháy: thân không đoán biến của shell cha (blank)
-        combos += [(join, True, True, True, False, False, True, True, False, False, False, False, False) for join in joins]
-    combos += [(join, True, False, True, raw_marks, strict_assign, empty_body, False, True, False, False, False, False)
-               for strict_assign in stricts for raw_marks in marks for empty_body in empties for join in joins]
-    # Cách đọc thêm của PR #8 (pipe_scope): như exact, nhưng khâu ống là shell con và đoạn sau `||` có thể không chạy.
-    # `true && D=/srv/; x | D=/tmp/x/; rm -rf ${D}src` xoá /srv/src: cách đọc chặt bỏ cả phép gán sau `&&`, cách đọc lỏng
-    # nhận phép gán trong ống. Thêm cách đọc rồi hợp nhãn nên không bớt nhãn của exact; chỉ đọc khi lệnh có `|`.
-    if "|" in cmd:
-        combos += [(join, True, False, True, raw_marks, strict_assign, empty_body, False, True, True, False, False, False)
-                   for strict_assign in stricts for raw_marks in marks for empty_body in empties for join in joins]
-    combos += [(join, True, False, True, raw_marks, False, True, False, True, False, True, False, False) for raw_marks in marks
-               for join in joins]
-    # Cách đọc pure (strict, biến chỉ đổi theo phép gán thuần chắc chạy ở shell này) xét sau cùng, chỉ lấy hợp: nó làm biến
-    # thành không biết ở chỗ strict giữ giá trị (`echo D=x`, `local`, `((D=0))`, lệnh ghép...). Không có `$` thì env không
-    # vào đoạn nào: không đọc.
-    if "$" in cmd:
-        combos += [(join, True, False, True, raw_marks, False, True, False, True, False, True, True, False) for raw_marks in marks
-                   for join in joins]
-    # Cách đọc bash (strict, nhận heredoc và here-string như bash: port vibrant-pascal 970114a) xét sau cùng, chỉ lấy hợp,
-    # với env của strict và của pure. "`<<` này có mở heredoc không, thân tới đâu" sai được theo cả hai hướng (coi là heredoc
-    # thì thân nuốt lệnh sau, không coi thì thân thành lệnh), mỗi cách sai ở bộ ca khác. Không có `<<` thì b như strict.
-    if "<<" in cmd:
-        combos += [(join, True, False, True, raw_marks, False, True, False, True, False, True, pure, True)
-                   for pure in ((False, True) if "$" in cmd else (False,)) for raw_marks in marks for join in joins]
-        # Cách đọc lồng (bash=2, việc 5 của 2.8): như bash, thêm here-string sau heredoc và thân lồng đọc lại. Không sinh bản
-        # ứng viên (không tiêu trần của cách bash, reviewer PR #59).
-        combos += [(join, True, False, True, False, False, True, False, True, False, True, False, 2) for join in joins]
-    # Cách đọc strict=2 (che nháy biết backtick, QUOTED_XBT) xét sau cùng, chỉ lấy hợp: bản của các cách đọc strict ở trên
-    # (trừ bash=2), chỉ khi lệnh có backtick.
-    if "`" in cmd and tool != "PowerShell":  # PowerShell: backtick là ký tự thoát, mọi cách strict che bằng QUOTED_PS_X
-        combos += [c[:10] + (2,) + c[11:] for c in combos if c[10] is True and c[12] != 2]
-        # strict=3: như strict=2 với bash, dò heredoc, here-string bằng ARITH_XT. Cộng thêm, không thay (reviewer PR #105).
-        combos += [c[:10] + (3,) + c[11:] for c in combos if c[10] == 2 and c[12] is True]
-    # strict=4: như các cách đọc strict với bash, dò heredoc bằng ARITH_XS (heredoc mở và đóng trong lệnh thay thế một dòng
-    # có thân rỗng). Cộng thêm, không sinh ứng viên; chỉ khi lệnh có dạng đó (subst_heredoc).
-    if tool != "PowerShell" and "<<" in cmd and subst_heredoc(cmd):
-        combos += [c[:10] + (4,) + c[11:] for c in combos if c[10] is True and c[12] is True]
+    """Các cách đọc (tick, unwrap, blank, pure) mà suspicious_labels đọc rồi hợp nhãn. Mỗi chiều chỉ đọc khi lệnh có cấu trúc mà
+    nó đọc khác đi. Đo ngày 25/12/2026: bỏ một giá trị nào cũng làm mục A sót lệnh nguy của oracle hay ca trong
+    test-audit.sh."""
+    bash = tool != "PowerShell"  # backtick của PowerShell là ký tự thoát
+    ticks = [1] + [2] * (bash and "`" in cmd) + [3] * (bash and "<<" in cmd and ("`" in cmd or "$(" in cmd))
+    combos = [(tick, True, False, pure) for tick in ticks for pure in ((False, True) if "$" in cmd else (False,))]
+    if SHELL_C.search(cmd) or SHELL_C_BODY_STRICT.search(cmd):
+        combos.append((1, False, False, False))
+    if "$" in cmd and re.search(r"<<-?\s*[A-Za-z_]", cmd):
+        combos.append((1, True, True, False))
     return combos
 
 
@@ -2705,58 +2358,26 @@ def suspicious_labels(cmd, patterns, tool="Bash", launch=True, ext=True, bt=True
             return False
         pct_left[0] -= 1
         return pct_left[0] < 0 or any(full in b for b in pct)
-    # Nhiều tổ hợp cho cùng danh sách đoạn (reading_key): chỉ đọc tổ hợp đầu của mỗi lớp, và mỗi đoạn chỉ so mẫu một lần.
-    # Đoạn đã so thì so lại không thêm nhãn nào, nên nhãn và thứ tự nhãn y như khi đọc đủ mọi tổ hợp.
-    # Bản ứng viên chỉ từ cách đọc bash (lệnh không có `<<` thì strict, cùng b) không pure, không raw_marks; ứng viên lấy từ b
-    # của cách đọc đó (thân dữ liệu đã bỏ). Các bản so sau mọi đoạn gốc, trong cùng lượt đọc: không thêm lượt segments.
-    bodies, read, segs, extra, budget = {}, set(), [], [], [VARIANT_BUDGET(len(cmd))] * 2
-    for combo in reading_combos(cmd, tool):
-        key = reading_key(cmd, tool, combo, bodies)
-        if key not in read:
-            read.add(key)
-            cands = candidates(key[0]) if CANDIDATES and "$" in cmd and combo[10] is True and not combo[11] and not combo[4] \
-                and (combo[12] or "<<" not in cmd) and combo[12] != 2 else None
-            segs += segments(cmd, tool, *combo, cands=cands, extra=extra, budget=budget)
+    # Các cách đọc của reading_combos, hợp nhãn. Bản ứng viên chỉ từ cách đọc tick=1 không blank, không pure; ứng viên lấy từ
+    # chuỗi của chính cách đọc đó (thân dữ liệu đã bỏ) và so sau mọi đoạn gốc. Cách đọc esc2 (khoảng trắng thoát cuối giá trị,
+    # reviewer PR #104, #106, #108) đọc thêm cả lượt khi lệnh có dạng đó, không sinh ứng viên.
+    bash = tool != "PowerShell"
+    texts, segs, extra, budget = {}, [], [], [VARIANT_BUDGET(len(cmd))] * 2
+    for tick, unwrap, blank, pure in reading_combos(cmd, tool):
+        if (tick, unwrap) not in texts:
+            texts[tick, unwrap] = shell_text(cmd, tool, tick, unwrap)
+        body = texts[tick, unwrap]
+        cand = CANDIDATES and "$" in cmd and tick == 1 and unwrap and not (blank or pure)
+        segs += segments(body, tool, tick, blank, pure, (candidates(body), extra, budget) if cand else None)
     segs += extra
-    # Cách đọc esc2 (reviewer PR #104 lần hai, PR #106): mọi tổ hợp trên, đọc lại với khoảng trắng thoát sau phần trong nháy
-    # và `E=$D` giữ khoảng trắng cuối. Cộng thêm, không thay: bản đầu đổi env tại chỗ làm mất nhãn main vẫn báo (reviewer
-    # PR #106: `D='/tmp/w/'\ ; E=$D\ ; rm -rf ${E}src`). Không sinh ứng viên. Chỉ chạy khi lệnh có dạng đó (wants_esc2).
-    if tool != "PowerShell" and wants_esc2(cmd):
-        read2 = set()
-        for combo in reading_combos(cmd, tool):
-            key = reading_key(cmd, tool, combo, bodies)
-            if key not in read2:
-                read2.add(key)
-                segs += segments(cmd, tool, *combo, esc2=True)
-    # Cách đọc esc2=2 (reviewer PR #106, #108): như esc2, lượt `E=$D` thay bằng esc2_word. Cộng thêm sau esc2: bản đầu đổi
-    # lượt của esc2 tại chỗ làm mất nhãn main vẫn báo (`D=/tmp/w/\ ; E=$D E=$D$1; rm -rf ${E}src`). Cổng wants_esc2b.
-    if tool != "PowerShell" and wants_esc2b(cmd):
-        read3 = set()
-        for combo in reading_combos(cmd, tool):
-            key = reading_key(cmd, tool, combo, bodies)
-            if key not in read3:
-                read3.add(key)
-                segs += segments(cmd, tool, *combo, esc2=2)
-    # PowerShell: đọc thêm bản viết lại thân -c theo nháy PowerShell thành `<shell> -c "…"` (ps_rewrite), các tổ hợp exact
-    # (thân gỡ thành phạm vi shell con, phần còn lại vẫn che nháy), cộng thêm sau các cách đọc trên. Reviewer PR #110 lần
-    # mười một: bỏ che cả lệnh thay vì chỉ thân từng làm mất nhãn; các cách đọc không exact của bản viết lại cũng bỏ che cả
-    # lệnh, nên chữ trong echo của thân (`echo 'Remove-Item -Recurse …'`) thành lệnh: báo thừa.
-    # Bản eq (shell sau `=` của phép gán cũng ở vị trí lệnh) đọc thêm cạnh bản thường khi hai bản khác nhau.
-    rewrites = []
-    if tool == "PowerShell":
-        # col0: dòng đóng here-string chỉ ở cột đầu, đọc thêm cạnh bản cho phép khoảng trắng như bản trước.
-        for cmd2 in (ps_rewrite(cmd), ps_rewrite(cmd, eq=True), ps_rewrite(cmd, col0=True), ps_rewrite(cmd, True, True)):
-            if cmd2 is not None and cmd2 not in rewrites:
-                rewrites.append(cmd2)
-    for cmd2 in rewrites:
-        read4, bodies2 = set(), {}
-        for combo in reading_combos(cmd2, tool):
-            if not combo[8]:
-                continue
-            key = reading_key(cmd2, tool, combo, bodies2)
-            if key not in read4:
-                read4.add(key)
-                segs += segments(cmd2, tool, *combo)
+    # PowerShell: đọc thêm bản viết lại thân -c theo nháy PowerShell thành `<shell> -c "…"` (ps_rewrite), chỉ các cách đọc gỡ
+    # thân: cách đọc bỏ mọi nháy làm chữ trong echo của thân thành lệnh (reviewer PR #110 lần mười một). Bản eq (shell sau `=`
+    # của phép gán cũng ở vị trí lệnh) và bản col0 (dòng đóng here-string chỉ ở cột đầu) đọc thêm khi khác bản thường.
+    rewrites = [] if bash else [ps_rewrite(cmd), ps_rewrite(cmd, eq=True), ps_rewrite(cmd, col0=True), ps_rewrite(cmd, True, True)]
+    for cmd2 in dict.fromkeys(c for c in rewrites if c is not None):
+        for tick, unwrap, blank, pure in reading_combos(cmd2, tool):
+            if unwrap:
+                segs += segments(shell_text(cmd2, tool, tick), tool, tick, blank, pure)
     done = set()
     for seg in segs:
         if seg in done:
