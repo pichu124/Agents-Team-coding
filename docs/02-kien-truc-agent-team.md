@@ -85,17 +85,31 @@ Khuyến nghị:
 | 4. Agents, skills, CLAUDE.md | `.claude/agents/`, `.claude/skills/`, [`CLAUDE.md`](../CLAUDE.md) | Agent thường tuân theo nhưng có thể bỏ qua |
 | 5. Người review | Bạn, trên PR có bằng chứng | Không mở rộng được theo số PR |
 
-Quy tắc: **mỗi rule trong CLAUDE.md phải ghi rõ thứ thực thi nó.** Bảng rule nằm ở cuối [`CLAUDE.md`](../CLAUDE.md). Rule nào chỉ có "lời nhắc" làm thứ thực thi mà vẫn bị vi phạm lặp lại thì phải được đẩy lên tầng cao hơn.
+Quy tắc: **mỗi rule trong CLAUDE.md phải ghi rõ thứ thực thi nó.** Bảng rule nằm ở cuối [`CLAUDE.md`](../CLAUDE.md). Rule chỉ cần khi sửa hook, script hay test của kit nằm ở [`.claude/rules/kit-dev.md`](../.claude/rules/kit-dev.md), Claude Code chỉ nạp nó khi đọc các file đó. Rule nào chỉ có "lời nhắc" làm thứ thực thi mà vẫn bị vi phạm lặp lại thì phải được đẩy lên tầng cao hơn.
 
 ## 6. Ma trận tự chủ
 
 | Loại hành động | Ví dụ | Chính sách | Thực thi bởi |
 |---|---|---|---|
-| Đọc, phân tích | grep, đọc file, `git log` | Tự làm | `permissions.allow` |
+| Đọc, phân tích | grep, đọc file, `git status`, `git log` | Tự làm | Lệnh chỉ đọc của Claude Code, `permissions.allow` |
 | Sửa code trong branch hoặc worktree | Edit, commit cục bộ | Tự làm | Permission mode, auto mode |
 | Hành động ra ngoài nhưng đảo ngược được | Mở PR, comment, chạy CI | Tự làm, báo lại | Auto mode classifier |
-| **Không đảo ngược được** | Force-push, push thẳng lên `main`, `git reset --hard`, `rm -rf` thư mục rộng, `DROP TABLE`, deploy, publish | **Luôn hỏi người** | `guard-irreversible.sh` (PreToolUse → `ask`) |
+| **Không đảo ngược được** | Force-push, push thẳng lên `main`, `git reset --hard`, `rm -rf` thư mục rộng, `DROP TABLE`, deploy, publish | **Luôn hỏi người** | `guard-irreversible.sh` (PreToolUse → `ask`) với các lệnh hay gặp; phần còn lại dựa vào quy ước trong CLAUDE.md |
 | Bí mật | `.env`, khoá, `secrets/` | Không đọc | `permissions.deny` |
+
+### Guard không hỏi những gì
+
+Guard so chữ của lệnh với một danh sách mẫu, trước khi lệnh chạy. Nó là lưới đỡ cho các lệnh nguy hay gặp, không phải hộp cát. Nó **cho qua**:
+
+- **Git trên máy:** `git merge` khi đang ở `main` (chỉ hỏi lúc push), `git checkout -- .`, `git restore .`, `git stash clear`, `git branch -D`, `git commit --amend`, `git rebase`. Các lệnh này có thể làm mất commit hoặc thay đổi chưa commit.
+- **Push nhánh thường và tag:** `git push origin feat/x`, `git push --tags`.
+- **Xoá một thư mục cụ thể:** `rm -rf src`, `rm -rf packages/app`, `rm -rf ~/projects/app`, `rm -rf ../repo-khác`, `rm -rf "$DIR"`, xoá từng file, `find src -delete`. Guard chỉ hỏi với đích rộng như `/`, `~`, `.`, `..`, `.git`, `*`, một cấp dưới gốc hay dưới thư mục nhà.
+- **Việc nằm trong script:** `./cleanup.sh`, `python -c "shutil.rmtree(…)"`, `npm run ship`, `make release`, `./publish.sh`, `.\deploy.ps1` (đường dẫn viết bằng `\`), `psql -f drop.sql`. Guard không mở file ra đọc. Nó chỉ nhận theo tên: script tên `deploy` (`./deploy.sh`, `python deploy.py`), target tên `deploy` hay `publish` của `make`, `just`, `npm run`, và `npm run release`.
+- **Công cụ ngoài danh sách:** `curl -X DELETE`, `aws ec2 terminate-instances`, `az group delete`, `ansible-playbook`, `dd`, `mkfs`, `docker system prune -a`, `gh workflow run`.
+- **Thao tác không qua Bash hay PowerShell:** tool MCP, Edit, Write. Hook chỉ gắn với matcher `Bash|PowerShell`.
+- **Cách viết hiếm** để giấu chữ lệnh: danh sách ở [viec-can-lam.md](viec-can-lam.md).
+
+Dự án có lệnh nguy riêng thì thêm luật `ask` hay `deny` trong `permissions` của `.claude/settings.json`, hoặc thêm hook riêng. Quyền ở phía máy chủ vẫn là chốt chính: branch protection cho `main`, token chỉ đủ quyền cần dùng, bản sao lưu cho database.
 
 ## 7. Brief chuẩn khi giao việc cho subagent
 

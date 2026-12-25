@@ -319,13 +319,17 @@ for key in ("allow", "deny"):
     for rule in kit["permissions"][key]:
         if rule not in rules:
             rules.append(rule)
+# Luật allow kit từng có rồi bỏ, vì `--output=<file>` ghi đè được file mà không hỏi: có thể là luật của dự án nên chỉ báo.
+for rule in ("Bash(git diff *)", "Bash(git log *)", "Bash(git show *)"):
+    if rule in perm["allow"] and rule not in kit["permissions"]["allow"]:
+        print("allow", rule)
 # So hook theo tên file, không theo cả câu lệnh: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/x.sh"` cũng là hook x.sh của kit.
 # Chỉ tính khi đường dẫn là của dự án này (tương đối, CLAUDE_PROJECT_DIR, đường tuyệt đối của repo đích): x.sh ở thư mục nhà
 # hay repo khác không thay được hook của dự án. validate-kit.sh có bản y hệt (file chạy riêng ở repo đích), sửa thì sửa cả hai.
 def hook_name(cmd, root):
     roots = {p.replace("\\", "/").rstrip("/") for p in (root, os.path.realpath(root))}
     roots |= {"/" + p[0].lower() + p[2:] for p in roots if p[1:2] == ":"}
-    own = [r"\./", r"\$\{?(?:env:)?CLAUDE_PROJECT_DIR(?::?-[^}]*)?\}?/", "%CLAUDE_PROJECT_DIR%/"] + [re.escape(p + "/") for p in roots]
+    own = [r"\./", r"\$\{?(?:env:)?CLAUDE_PROJECT_DIR(?::?-[^}]*)?\}?/", "%CLAUDE_PROJECT_DIR%/", r"\$\(git rev-parse --show-toplevel\)/"] + [re.escape(p + "/") for p in roots]
     cmd = re.sub(r"[\"\x27]", "", cmd or "").replace("\\ ", " ").replace("\\", "/")
     m = re.search(r"(?:^|[\s;&|(])(?:" + "|".join(own) + r")?\.claude/hooks/([\w.-]+)", cmd, re.I if os.name == "nt" else 0)
     return m.group(1) if m else None
@@ -410,6 +414,10 @@ fi
 if [ -n "$settings_msg" ]; then
   echo "$settings_msg"
   [ -f "$work/raised" ] && tr -d '\r' < "$work/raised" | while read -r name old new; do
+    if [ "$name" = allow ]; then
+      echo "⚠ kit đã bỏ luật allow $old $new: lệnh có --output=<file> ghi đè được file mà không hỏi. Không cần thì xoá khỏi permissions.allow trong .claude/settings.json" >&2
+      continue
+    fi
     echo "✔ nâng timeout của $name từ $old lên $new giây: thấp hơn thì hook có thể bị giết trước khi trả lời"
   done
 else

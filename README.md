@@ -11,7 +11,7 @@ Bộ khởi động để xây dựng **đội AI agent hỗ trợ lập trình*
 3. [docs/03-lo-trinh-trien-khai.md](docs/03-lo-trinh-trien-khai.md): 6 cấp độ trưởng thành, kế hoạch 30 ngày, cách cài, prompt mẫu, chỉ số.
 4. [docs/04-thu-nghiem-vnstock-dashboard.md](docs/04-thu-nghiem-vnstock-dashboard.md): triển khai thử vào một dự án Python thật trên Windows, từng bước.
 5. [docs/05-cai-cho-moi-du-an.md](docs/05-cai-cho-moi-du-an.md): cài dạng plugin một lần cho mọi dự án trên máy (CLI và app).
-6. [docs/viec-can-lam.md](docs/viec-can-lam.md): việc còn tồn, ai đang làm, việc cần bạn quyết. Xong việc nào thì xoá việc đó.
+6. [docs/viec-can-lam.md](docs/viec-can-lam.md): việc còn mở, việc cần bạn quyết. Xong việc nào thì xoá việc đó. Ghi chép kỹ thuật của việc đã làm nằm ở [docs/lich-su-viec-da-lam.md](docs/lich-su-viec-da-lam.md).
 
 ## Trong bộ kit có gì
 
@@ -33,10 +33,11 @@ plugin/                           hooks.json + run-hook.sh: hook của plugin (S
     correct/                      /correct: mã hoá bài học vào type, lint, hook, test
     agent-audit/                  /agent-audit: dò sự cố từ file phiên, sửa kèm test, mở PR nháp
     verify-kit/                   verify-kit: kiểm chứng chính kit trên repo đã cài (chỉ ở repo kit, không cài, không vào plugin)
+  rules/kit-dev.md                rule khi sửa hook, script, test của kit (chỉ ở repo kit, không cài)
   hooks/
     stop-gate.sh                  Stop: chưa được "báo xong" khi check còn đỏ
     guard-irreversible.sh         PreToolUse(Bash|PowerShell): hỏi người trước force-push, deploy, xoá dữ liệu...
-    post-edit-format.sh           PostToolUse: format bằng formatter dự án đã cấu hình
+    post-edit-format.sh           PostToolUse: format bằng formatter dự án đã cấu hình; file .go thì luôn dùng gofmt
 scripts/
   check.sh                        THE check: một lệnh cho agent, hook và CI
   validate-kit.sh                 kiểm tra frontmatter, link, hook, cú pháp shell, grep -q đọc từ pipe (chỉ file của kit)

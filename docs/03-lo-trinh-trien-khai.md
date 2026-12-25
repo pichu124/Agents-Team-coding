@@ -30,7 +30,7 @@ Phần lớn đội nên ở cấp **1–2** trong vài tuần đầu. Cấp 1 l
 1. Dùng `/team-lead <task>` cho mọi việc không tầm thường.
 2. So sánh kết luận của verifier với cảm nhận của bạn. Khi verifier sai, sửa skill `verify-<app>` hoặc feature map, đừng sửa bằng lời.
 3. Chạy `/correct` lần đầu với các lỗi đã ghi ở tuần 1. Mục tiêu: **ít nhất 2 lớp lỗi được mã hoá thành check**, và có bằng chứng check đó fail trên lỗi cũ.
-4. Đặt CI (`.github/workflows/check.yml`) làm required check cho PR.
+4. Chép mẫu CI ở mục 3 vào dự án, rồi đặt job `check` làm required check cho PR trong phần cài đặt nhánh của GitHub. Installer không chép file CI.
 
 ### Tuần 3: Song song (cấp 2 → 3)
 1. Chạy 2–3 task độc lập cùng lúc, mỗi task trên một worktree riêng: `claude --worktree`, hoặc lead giao với `isolation: "worktree"`.
@@ -62,7 +62,7 @@ git switch -c chore/agent-team
 - Luôn đặt quy ước của đội vào `.claude/rules/agent-team.md`. Khi chạy lại để cập nhật kit, nó chỉ thay phần của kit trong file này, tới dòng `<!-- agent-team:kit-end ... -->`. Quy ước riêng viết dưới dòng đó được giữ. Bản cài cũ chưa có dòng này thì giữ các mục `#`/`##` không có trong template.
 - Ghi commit kit đã cài và danh sách file của kit vào `.claude/agent-team-kit.txt`, để biết repo nào đang dùng kit cũ. Cài lại thì báo ⚠ những file kit đã bỏ mà repo vẫn còn, ở mọi lần cài cho tới khi bạn xoá. Installer không tự xoá: dự án không dùng thì `git rm`.
 - Thêm `*.sh text eol=lf` vào `.gitattributes`, để script không bị đổi sang CRLF trên Windows.
-- Nếu `.gitignore` đang bỏ qua thư mục của kit thì thêm ngoại lệ dạng `!thư-mục/`. Các luật như `.env` hay `*.log` vẫn giữ hiệu lực.
+- Nếu `.gitignore` đang bỏ qua thư mục của kit thì thêm ngoại lệ dạng `!thư-mục/`. Các luật như `.env` hay `*.log` vẫn giữ hiệu lực. Luật bỏ qua cả thư mục `.claude/` thì ngoại lệ không gỡ được: installer dừng trước khi chép, bạn đổi luật đó thành `.claude/*` rồi chạy lại.
 - Thêm `artifacts/` vào `.gitignore`: đó là nơi verifier lưu bằng chứng. Không ignore thì Stop gate coi đó là thay đổi và chạy check ở mọi lượt.
 
 Ví dụ đầy đủ cho một dự án Python có sẵn cấu hình Claude Code: [04-thu-nghiem-vnstock-dashboard.md](./04-thu-nghiem-vnstock-dashboard.md).
@@ -78,11 +78,31 @@ Sau đó:
   ```
 - Mở Claude Code trong dự án và chạy `/create-verify-skill`.
 - Điền phần `<!-- TODO -->` trong `CLAUDE.md`.
-- Tạm tắt Stop gate cho một phiên: `AGENT_STOP_GATE=off claude`.
+- Tạm tắt Stop gate cho một phiên: `AGENT_STOP_GATE=off claude`. Trong PowerShell: `$env:AGENT_STOP_GATE = "off"; claude`, rồi `Remove-Item Env:AGENT_STOP_GATE` khi xong (không thì các phiên mở sau trong cùng cửa sổ cũng tắt gate).
+- Tự chép CI, vì installer không chép. Tạo `.github/workflows/check.yml`:
+  ```yaml
+  name: check
+  on:
+    push:
+      branches: [main]
+    pull_request:
+  permissions:
+    contents: read
+  jobs:
+    check:
+      runs-on: ubuntu-latest
+      steps:
+        - uses: actions/checkout@v5
+        # Thêm bước cài dependency của dự án ở đây.
+        - run: ./scripts/check.sh
+          env:
+            KIT_CHECK_SKIP: hooks,audit
+  ```
+  Trên CI, `check.sh` mặc định chạy cả test của hook và audit, rất chậm. `KIT_CHECK_SKIP` bỏ hai phần đó. Dự án tự sửa hook của kit thì xoá hai dòng `env`.
 
-Yêu cầu: `bash` và `git`. Trên Windows dùng Git Bash, vì Claude Code cũng chạy hook bằng Git Bash. Hook đọc JSON bằng `jq`, nếu không có thì bằng Python (`python3`, `python` hay `py`), nếu không có nữa thì bằng `sed`. Cả ba cách đều được test với cùng một bộ lệnh. Stop gate không có jq/Python thì chặn bằng exit code 2.
+Yêu cầu: `bash` và `git`. Trên Windows dùng Git Bash, vì Claude Code cũng chạy hook bằng Git Bash. Hook đọc JSON bằng `jq`, nếu không có thì bằng Python (`python3`, `python` hay `py`), nếu không có nữa thì bằng `awk`. Cả ba cách đều được test với cùng một bộ lệnh. Stop gate dựng câu trả lời bằng `awk`, nên không cần jq hay Python để chặn.
 
-Guard cố ý hỏi thừa hơn là bỏ sót. Ví dụ, khi đang đứng trên nhánh chính thì **mọi** `git push` đều phải hỏi, kể cả push một nhánh khác.
+Guard cố ý hỏi thừa hơn là bỏ sót. Ví dụ, khi đang đứng trên nhánh chính thì **mọi** `git push` đều phải hỏi, kể cả push một nhánh khác. Nhưng guard chỉ nhận các lệnh hay gặp: xem [Guard không hỏi những gì](02-kien-truc-agent-team.md#guard-không-hỏi-những-gì).
 
 Trên Windows, Claude Code chạy lệnh qua **PowerShell tool** là chính (mặc định với tài khoản claude.ai khi đã có Git Bash). Vì vậy guard đăng ký với matcher `Bash|PowerShell` và có thêm mẫu cho `Remove-Item -Recurse`, `rd /s`. `validate-kit.sh` báo đỏ nếu matcher thiếu PowerShell, và khi cài lại lên bản cũ, `install-kit.sh` tự thêm PowerShell vào matcher (trừ khi nó dừng vì dự án đã sửa một file của kit). Nếu bạn đặt hook riêng chung nhóm với guard, hook đó cũng sẽ nhận lệnh PowerShell.
 
@@ -124,12 +144,12 @@ JSON parse được, cả hai chạy trên sample project. cho tôi xem bằng c
 ```text
 /team-lead tôi đi ngủ. chuyển mọi caller sang parser mới trên worktree mới từ main.
 xong = 0 caller cũ, mọi fixture của parser pass, API cũ đã xoá, ./scripts/check.sh xanh.
-ghi decision log. không cần hỏi tôi trước khi commit. KHÔNG push lên main, KHÔNG merge.
+ghi decision log vào .audit/legacy-parser.tsv. không cần hỏi tôi trước khi commit. KHÔNG push lên main, KHÔNG merge.
 nếu thật sự kẹt quá 3 giờ, dừng lại và viết rõ vì sao.
 ```
 Rồi gắn điều kiện bằng `/goal`:
 ```text
-/goal grep không còn import từ "legacy/parser", ./scripts/check.sh exit 0, decisions.tsv có dòng cho mỗi commit; hoặc dừng sau 40 lượt
+/goal grep không còn import từ "legacy/parser", ./scripts/check.sh exit 0, .audit/legacy-parser.tsv có dòng cho mỗi commit; hoặc dừng sau 40 lượt
 ```
 
 **Review song song bằng agent team** (cần bật agent teams)

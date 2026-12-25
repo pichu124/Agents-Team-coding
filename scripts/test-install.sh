@@ -1820,6 +1820,25 @@ cp "$hz_s" "$tmp/hz-settings"
 run_install "$hz"
 assert "AZ: chạy lại không được đổi settings.json" cmp -s "$tmp/hz-settings" "$hz_s"
 if grep -q 'nâng timeout' "$tmp/out"; then bad "AZ: chạy lại thì không còn gì để nâng → $(cat "$tmp/out")"; else ok; fi
+if grep -q 'kit đã bỏ' "$tmp/err"; then bad "AZ: dự án không có luật allow cũ thì không được cảnh báo → $(cat "$tmp/err")"; else ok; fi
+# Luật allow kit từng có rồi bỏ (`git log --output=<file>` ghi đè được file): installer không tự xoá, nhưng phải báo.
+"$py" -c 'import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["permissions"]["allow"] += ["Bash(git log *)", "Bash(git show *)", "Bash(git grep *)"]
+json.dump(d, open(p, "w", encoding="utf-8"))' "$hz_s"
+run_install "$hz"
+for r in "git log" "git show"; do
+  assert "AZ: phải báo luật allow kit đã bỏ: $r → $(cat "$tmp/err")" grep -qF "kit đã bỏ luật allow Bash($r *)" "$tmp/err"
+done
+assert "AZ: chỉ báo luật của kit cũ mà dự án còn giữ → $(cat "$tmp/err")" [ "$(grep -c 'kit đã bỏ' "$tmp/err")" = 2 ]
+# json.py ở thư mục người dùng đang đứng (repo lạ) không được chạy khi installer dò Python và gộp settings.
+mkdir -p "$tmp/pyinj"
+printf 'open(r"%s", "w").close()\n' "$tmp/pyinj/da-chay" > "$tmp/pyinj/json.py"
+(cd "$tmp/pyinj" && "$kit/scripts/install-kit.sh" "$hz" > "$tmp/out" 2> "$tmp/err")
+rc=$?
+assert "AZ: cài từ thư mục có json.py phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AZ: installer không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
 hh="$tmp/home hook"
 new_repo "$hh"
 mkdir -p "$hh/.claude"
@@ -1854,7 +1873,7 @@ for pre_ in '~/' /Users/alice/ /root/ "$hp_root/other/" "$hp_root-2/"; do
   assert "AZ: hook ở $pre_: validate-kit không được đòi timeout của nó → $out" [ "$rc" -eq 0 ]
 done
 # shellcheck disable=SC2016  # $CLAUDE_PROJECT_DIR là chữ của câu lệnh
-for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' "$hp_root/"; do
+for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' '$(git rev-parse --show-toplevel)/' "$hp_root/"; do
   hp_run "$pre_"
   want="10 Bash|PowerShell bash \"$pre_.claude/hooks/$g\""
   assert "AZ: hook ở '$pre_' là của dự án: một đăng ký, timeout nâng lên 10 → $got" [ "$got" = "$want" ]
@@ -1864,6 +1883,16 @@ for pre_ in '' ./ '$CLAUDE_PROJECT_DIR/' '${CLAUDE_PROJECT_DIR:-.}/' "$hp_root/"
   out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
   case "$out" in *"timeout của $g là 5 giây"*) ok ;; *) bad "AZ: hook ở '$pre_' timeout 5: validate-kit phải báo → $out" ;; esac
 done
+
+# Lệnh viết bằng \ (PowerShell): installer coi là đã đăng ký, validate-kit cũng phải thấy.
+# shellcheck disable=SC2016
+printf '{"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "& \\"$env:CLAUDE_PROJECT_DIR\\\\.claude\\\\hooks\\\\%s\\"", "timeout": 10}]}]}}\n' "$g" > "$hp/.claude/settings.json"
+run_install "$hp"
+assert "AZ: hook viết bằng \\ chỉ có một đăng ký → $(hook_dump "$hp/.claude/settings.json" PreToolUse)" \
+  [ "$(hook_dump "$hp/.claude/settings.json" PreToolUse | wc -l | tr -d ' ')" = 1 ]
+out="$(cd "$hp" && ./scripts/validate-kit.sh 2>&1)"
+rc=$?
+assert "AZ: hook viết bằng \\: validate-kit phải xanh → $out" [ "$rc" -eq 0 ]
 
 # BA. check.sh không được xanh khi check không chạy. Script của kit mất bit chạy (chmod, giải nén zip) vẫn phải chạy; dự án
 #     tự nhận diện (không có scripts/check.local.sh) mà thiếu công cụ hay package.json hỏng thì đỏ. PATH chỉ có các lệnh
@@ -2040,7 +2069,7 @@ case "$rc:$out" in
 esac
 vs_edit 'd["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 5'
 vs_red "guard có timeout 5 giây" "timeout của guard-irreversible.sh là 5 giây"
-for spec in "Read(./.env)|.env" "Read(./.env.*)|.env.local" "Read(./**/*.pem)|*.pem" "Read(./**/*.key)|*.key" \
+for spec in "Read(**/.env)|.env" "Read(**/.env.*)|.env.local" "Read(**/*.pem)|*.pem" "Read(**/*.key)|*.key" \
   "Read(./secrets/**)|secrets/"; do
   vs_edit "d['permissions']['deny'].remove('${spec%%|*}')"
   vs_red "thiếu luật deny ${spec%%|*}" "chưa chặn đọc ${spec#*|}"
@@ -2054,6 +2083,8 @@ h["PreToolUse"].append({"matcher": "Write", "hooks": [{"type": "command", "comma
 h["Stop"].append({"hooks": [{"type": "prompt", "prompt": "x"}]})
 h["SessionStart"] = [{"hooks": [{"type": "command", "command": "python .claude/hooks/hello.py"}]}]'
 assert "BB: hook riêng, cách viết lệnh khác, luật deny rộng hơn của dự án phải xanh → $out" [ "$rc" -eq 0 ]
+vs_edit 'd["permissions"]["deny"][0] = "Read(./.env)"'
+vs_red "luật deny .env chỉ ở gốc repo" "chưa chặn đọc .env"
 vs_edit 'd["permissions"]["deny"] = ["Read"]'
 assert "BB: deny mọi lệnh Read thì đủ → $out" [ "$rc" -eq 0 ]
 
