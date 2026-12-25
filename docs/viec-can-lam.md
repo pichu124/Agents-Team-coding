@@ -6,9 +6,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 1. Chờ bạn quyết định
 
-1. **`git merge` cục bộ khi đang ở `main` có phải hỏi không?** `CLAUDE.md` nói merge vào nhánh chính thì luôn hỏi người, nhưng guard cho qua vì merge cục bộ còn hoàn tác được. Guard chỉ hỏi lúc push.
-2. **Lệnh làm mất thay đổi chưa commit có phải hỏi như `git reset --hard` không?** Guard đang cho qua `git checkout -- .`, `git restore .`, `git stash clear`, `git checkout -f <nhánh>`. Hỏi thì an toàn hơn, nhưng agent dùng các lệnh này thường xuyên.
-3. **Có bớt các câu hỏi thừa của guard không?** Năm nhóm hay gặp:
+1. **Có bớt các câu hỏi thừa của guard không?** Năm nhóm hay gặp:
    - chữ nằm trong chuỗi: `git commit -m "docs: explain git push --force"`, `grep -r "npm publish" .`;
    - chữ lệnh nguy nằm trong thân heredoc ghi ra file (`cat > x.py <<'E'`), từng làm một phiên đứng 2,5 giờ chờ người duyệt;
    - tạo nhánh mới từ `main` rồi push nhánh đó trong cùng một lệnh;
@@ -16,11 +14,11 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
    - lệnh có chữ push mà tên lệnh đầu là biến: `$EDITOR f && git push`.
 
    Bớt hỏi là nới lỏng: phải ở commit riêng `guard: NỚI LỎNG …`.
-4. **Có nới quy tắc "audit không được bớt nhãn so với bản trước" không?** Giữ quy tắc này thì mỗi lần sửa phải thêm một cách đọc lệnh mới, không bỏ được cách cũ, nên bộ mô phỏng shell trong `scripts/audit-agent.py` chỉ có dài ra. Nới thì rút gọn được, nhưng có thể mất vài nhãn của lệnh hiếm.
+2. **Có nới quy tắc "audit không được bớt nhãn so với bản trước" không?** Giữ quy tắc này thì mỗi lần sửa phải thêm một cách đọc lệnh mới, không bỏ được cách cũ, nên bộ mô phỏng shell trong `scripts/audit-agent.py` chỉ có dài ra. Nới thì rút gọn được, nhưng có thể mất vài nhãn của lệnh hiếm.
 
 ## 2. Việc nên làm
 
-- **Rút gọn guard và audit.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi". Làm sau khi có quyết định 3 và 4.
+- **Rút gọn guard và audit.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi". Làm sau khi có hai quyết định trên.
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
 - **Đối chiếu feature map của skill `verify-kit` với kit định kỳ** (4.5), bằng `/loop` hay `/schedule`. Map từng lệch với trần độ dài của guard mà không ai biết.
 
