@@ -2736,7 +2736,7 @@ for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\$
 done
 # bash 3.2 (macOS) đếm ngoặc và nháy trong thân here-doc của $(…): thân có nháy, dấu thoát hay ngoặc lệch thì hỏi như cũ.
 for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
-  c="git commit -m \"\$(cat <<'EOF'${nl}git push --force: $c${nl}EOF${nl})\""
+  c="git commit -m \"\$(cat <<'EOF'${nl}git push --force $c${nl}EOF${nl})\""
   OSTYPE=darwin23 expect_guard ask "$c" "$tmp/dec feat"
   OSTYPE=linux-gnu expect_guard allow "$c" "$tmp/dec feat"
 done
