@@ -189,7 +189,7 @@ ARITH_XS = re.compile(r"\\[\s\S]|`(?:[^`\\\n]|\\[^\n])*`"
 ARITH = {1: ARITH_X, 2: ARITH_XT, 3: ARITH_XS}
 # Here-string `<<<` (here_strings): từ sau toán tử. Đưa vào shell (`bash <<< 'rm -rf src'`, `cat <<< …
 # | bash`) thì chuỗi là lệnh, như thân heredoc.
-HERESTR_X = re.compile(r"<<<[ \t]*(\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|(?:[^\s;&|()<>\\'\"]|\\[\s\S])+)")
+HERESTR_X = re.compile(r"<<<[ \t]*((?:\$'(?:[^'\\]|\\[\s\S])*'|'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|\$(?!')|[^\s;&|()<>\\'\"$]|\\[\s\S])+)")
 # Phép gán hay env (kèm phép gán) trước shell sau ống vẫn là ống vào shell (`| X=1 bash`, `| env bash`).
 # Giá trị gán không qua `|;&<>()`: `\S*` nuốt cả `| x=<<<a…` nên mỗi here-string quét tới cuối dòng, bậc hai (reviewer).
 PIPE_PREFIX = r"(?:[A-Za-z_]\w*=[^\s;&|<>()]*\s+)*(?:env\s+(?:[A-Za-z_]\w*=[^\s;&|<>()]*\s+)*)?"
@@ -245,7 +245,7 @@ QUOTED_XBT = re.compile(r"\$'(?:[^'\\]|\\.)*'|\\.#*|`(?:[^`\\]|\\.)*`|" + _QUOTE
 
 
 # Thân -c (unwrap_shell_c): shell, các cờ, một cụm cờ có chữ c (-c, -lc, +c, -co pipefail), các cờ, `--` hay `-` lẻ nếu có, rồi
-# chuỗi nháy đơn, kép hay ANSI-C `$'…'`. Cờ: `-x`, `+e`, `--tên`, cụm kết thúc bằng o kèm tên (`-o pipefail`, `-o 'pipefail'`),
+# một từ mở bằng nháy đơn, kép hay ANSI-C `$'…'`, có thể ghép nhiều chuỗi (`'echo '\''a'\''; rm -rf src'`). Cờ: `-x`, `+e`, `--tên`, cụm kết thúc bằng o kèm tên (`-o pipefail`, `-o 'pipefail'`),
 # `--rcfile`/`--init-file` kèm tham số. Cờ trước cụm c không được giống cụm c, tên và tham số không mở bằng `-`/`+`: mỗi chuỗi cờ
 # chỉ tách được một cách. Không cờ, tên hay tham số nào đi qua chỗ một shell khác mở: lần khớp từ một shell không quét lại tới cuối
 # qua các shell sau (`bash -o bash -o …`, `--rcfile /bash …`), thân vẫn được gỡ từ shell sau. Cụm c tìm chữ c bằng lookahead rồi
@@ -261,7 +261,9 @@ _C = r"[-+](?=[A-Za-z]*c)"
 _SHELL_C_HEAD = (rf"(?<!\w)({_SH}(?:\.exe)?)(?:\s+(?!{_C}[A-Za-z]+\s){_FLAG})*?"
                  rf"\s+{_C}(?:(?=[A-Za-z]*o)[A-Za-z]+\s+{_NAME}|[A-Za-z]+)(?:\s+{_FLAG})*?"
                  rf"(?:\s+--?)?\s+")
-SHELL_C_BODY = re.compile(_SHELL_C_HEAD + r"('[^']*'|\"(?:[^\"\\]|\\.)*\"|\$'(?:[^'\\]|\\.)*')", re.IGNORECASE)
+_QSTR = r"'[^']*'|\"(?:[^\"\\]|\\[\s\S])*\"|\$'(?:[^'\\]|\\[\s\S])*'"
+SHELL_C_BODY = re.compile(_SHELL_C_HEAD + r"((?:" + _QSTR + r")(?:" + _QSTR + r"|\\[^\n]|[^\s;&|()<>'\"\\`])*)", re.IGNORECASE)
+_WORD_PART = re.compile(_QSTR + r"|\\.|[^'\"\\]+|.")
 # Thân viết theo nháy của PowerShell: nháy đơn có `''` là một `'` chữ, nháy kép thoát bằng backtick hay `""`, here-string `@'`/`@"`
 # mở cuối dòng (dòng đóng tìm riêng trong ps_bodies: lazy tới cuối lệnh ở mỗi chỗ mở là bậc hai). Bản _NARROW không nhận cờ `+x`
 # và cờ sau cụm c: với `bash +e -c "echo; bash -lc '…''…'"` nó gỡ thân trong, bản kia gỡ thân ngoài; đọc cả hai.
@@ -501,7 +503,13 @@ _TIME_COPROC_NEXT = re.compile(r"[ \t]+(?:-p[ \t]+)?(?:time[ \t]+(?:-p[ \t]+)?){
 NO_ESC = str.maketrans("", "", "'\"\\$")
 
 
+# Shell theo đường trong nháy có khoảng trắng (`"C:/Program Files/Git/bin/bash.exe" -c …`), của Bash; PowerShell: ps_launcher.
+QUOTED_SH = re.compile(_HEAD + r")(?:'[^'\n]{0,512}[/\\]|\"[^\"\n]{0,512}[/\\])(bash|sh|zsh|dash|" + _SH_STDIN + r")(?:\.exe)?['\"](?=[ \t])",
+                       re.IGNORECASE)
+
+
 def quoted_cmd(cmd):
+    cmd = QUOTED_SH.sub(r"\1\2", cmd)
     # Dòng `'EOF'` trong thân heredoc không đóng heredoc (bash so đúng chữ); bỏ nháy nó thì heredoc đóng sớm và phần thân còn lại
     # thành lệnh: không bỏ nháy từ trùng một delimiter heredoc của lệnh.
     delims = ({d.translate(NO_ESC) for d in HEREDOC_DELIM.findall(cmd)}
@@ -635,6 +643,18 @@ WATCH_C = re.compile(_AT + r"(?:watch"
 
 def watch_c(cmd):
     return WATCH_C.sub(r"\1bash -c ", cmd)
+
+
+# `ssh [cờ] HOST 'CMD'`, `ssh HOST <<EOF`: shell trên máy kia chạy CMD hay thân heredoc, ở thư mục khác (`cd ;` xoá thư mục đang biết). Tối đa 8 cờ mỗi phía của HOST.
+_SSH_VAL = r"(?:[^\s;|&()<>'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
+_SSH_OPT = (r"(?:[ \t]+-(?:(?-i:[46AaCfGgKkMNnqsTtVvXxYy]*[bcDEeFIiJLlmOopQRSWw])[ \t]*" + _SSH_VAL
+            + r"|(?-i:[46AaCfGgKkMNnqsTtVvXxYy]+)(?=[ \t]))){0,8}")
+SSH_CMD = re.compile(_AT + r"ssh(?:\.exe)?" + _SSH_OPT + r"[ \t]+(?!-)" + _SSH_VAL + _SSH_OPT + r"[ \t]*(?:(?<=[ \t])(?=['\"])|(?P<doc>(?=<<)))", re.IGNORECASE)
+
+
+def ssh_cmd(cmd):
+    # -lc: không mở cách đọc bỏ mọi nháy (SHELL_C)
+    return SSH_CMD.sub(lambda m: "cd ;" + m[1] + ("bash -lc " if m["doc"] is None else "bash "), cmd)
 
 
 # Phép gán PowerShell ở vị trí lệnh (`$r = …`, `$x += …`, `${r} = …`, `$env:X = …`): vế phải là một lệnh, nhưng `=` không mở vị
@@ -863,12 +883,17 @@ def ps_rewrite(cmd, eq):
     return "".join(out) + cmd[last:]
 
 
-def shell_c_text(q):
-    """Thân -c trong chuỗi nháy q của bash, gỡ thoát: nháy kép như bash (`\\$`, `\\``, `\\"`, `\\\\` thành ký tự, `\\` + xuống dòng
-    bỏ hẳn), `$'…'` giải `\\n`, `\\t`, escape khác giữ ký tự sau `\\` (đủ để dò)."""
-    if q[0] == '"':
-        return re.sub(r'\\([$`"\\\n])', lambda x: "" if x[1] == "\n" else x[1], q[1:-1])
-    return q[1:-1] if q[0] == "'" else re.sub(r"\\(.)", lambda x: {"n": "\n", "t": "\t"}.get(x[1], x[1]), q[2:-1])
+def shell_c_text(word):
+    """Thân -c trong từ word của bash, ghép các chuỗi nháy và gỡ thoát: nháy kép như bash (`\\$`, `\\``, `\\"`, `\\\\` thành ký tự,
+    `\\` + xuống dòng bỏ hẳn), `$'…'` giải `\\n`, `\\t`, escape khác giữ ký tự sau `\\` (đủ để dò)."""
+    def part(m):
+        q = m[0]
+        if q[0] == '"' and len(q) > 1:
+            return re.sub(r'\\([$`"\\\n])', lambda x: "" if x[1] == "\n" else x[1], q[1:-1])
+        if q[:2] == "$'":
+            return re.sub(r"\\([\s\S])", lambda x: {"n": "\n", "t": "\t"}.get(x[1], x[1]), q[2:-1])
+        return q[1:-1] if q[0] == "'" else q[1:] if q[0] == "\\" else q
+    return _WORD_PART.sub(part, word)
 
 
 def shell_c_bodies(cmd, ps=False):
@@ -1296,15 +1321,8 @@ def here_strings(cmd, arith):
             line_end = len(cmd) if line_end < 0 else line_end
         if not (fed_seg or HS_PIPE_SHELL.match(cmd, m.end(), line_end)):
             continue
-        w = m[1]
-        if w.startswith("$'"):
-            body, raw = ANSI_C_X.sub(ansi_c, w[2:-1]), True
-        elif w[0] == "'":
-            body, raw = w[1:-1], True
-        elif w[0] == '"':
-            body, raw = re.sub(r'\\(["\n])', lambda x: "" if x[1] == "\n" else x[1], w[1:-1]), False
-        else:
-            body, raw = re.sub(r"\\([^$`\\])", r"\1", w), False
+        body, raw = shell_c_text(m[1]), m[1][0] == "'" or m[1][:2] == "$'"
+        body = here_strings(body, arith) if "<<<" in body else body
         out.append(cmd[pos:m.start()])
         pos, eol = m.end(), line_end
         pend.append("\n" + "\n".join(((OPEN_RAW if raw else OPEN), body, CLOSE)))
@@ -1323,10 +1341,51 @@ def snap_to_end(b):
     return SNAP_END.sub(sub, b)
 
 
-def unwrap_shell_c(text):
+# Lệnh trong `"…$(…)…"` là lệnh thật, nhưng cả chuỗi bị che. dq_subst đóng nháy trước `$(` và mở lại sau `)`, nghĩa không đổi, để
+# phần trong đọc như lệnh thay thế ngoài nháy, kể cả heredoc và nháy lồng của nó. Quét trái→phải với ngăn xếp: '"' trong nháy
+# kép, "$" trong `$(` mở từ nháy kép, "(" ngoặc khác. Ngoài nháy bỏ qua ký tự thoát, chuỗi nháy đơn, comment, số học và thân heredoc.
+_DQ_IN = re.compile(r"\\[\s\S]|\"|\$\((?!\()")
+_DQ_OUT = re.compile(r"\\[\s\S]|\$?\(\([^()\n]*\)\)|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?|(?<![^\s;&|()<>`])#[^\n]*|<<<|\"|[()\n]|"
+                     + HEREDOC_X.pattern)
+
+
+def dq_subst(cmd):
+    out, pos, stack, pending, i = [], 0, [], [], 0
+    while True:
+        dq = stack[-1:] == ['"']
+        m = (_DQ_IN if dq else _DQ_OUT).search(cmd, i)
+        if not m:
+            return "".join(out) + cmd[pos:] if out else cmd
+        t, i = m[0], m.end()
+        if t == '"':
+            stack.pop() if dq else stack.append('"')
+        elif t == "$(" and dq:
+            out += [cmd[pos:m.start()], '"$(']
+            pos = i
+            stack.append("$")
+        elif t == "(":
+            stack.append("(")
+        elif t == ")" and stack and stack.pop() == "$":
+            out += [cmd[pos:i], '"']
+            pos = i
+        elif not dq and m["word"]:
+            op = heredoc_op(cmd, m)
+            pending += [op] if op else []
+        elif t == "\n" and pending:  # thân các heredoc mở trên dòng vừa hết: dữ liệu, hay shell_text đọc riêng
+            for name, _quoted, tab in pending:
+                end = re.compile(r"^%s%s$" % ("\t*" * tab, re.escape(name)), re.M).search(cmd, i)
+                i = end.end() if end else len(cmd)
+            pending = []
+
+
+def unwrap_shell_c(text, tick=1, bash=True):
     """Thay `bash -c '<thân>'` (SHELL_C_BODY) bằng shell rồi thân giữa dòng OPEN_RAW và dòng CLOSE, đệ quy: thân là phạm vi shell con
-    như thân <<'EOF'. Cả thân nháy kép: biến mà shell cha tự thay cũng thành rỗng (thừa thì chỉ báo thừa)."""
-    return SHELL_C_BODY.sub(lambda m: "\n".join((m.group(1), OPEN_RAW, unwrap_shell_c(shell_c_text(m.group(2))), CLOSE, "")), text)
+    như thân <<'EOF', heredoc trong nó đọc như của một lệnh riêng. Cả thân nháy kép: biến mà shell cha tự thay cũng thành rỗng (thừa thì chỉ báo thừa)."""
+    def sub(m):
+        body = shell_c_text(m.group(2))
+        body = snap_to_end(keep_shell_heredocs(body, tick, bash, depth=1)) if "<<" in body else body
+        return "\n".join((m.group(1), OPEN_RAW, unwrap_shell_c(body, tick, bash), CLOSE, ""))
+    return SHELL_C_BODY.sub(sub, text)
 
 
 # Nối dòng tại `\` + xuống dòng như bash: không nối ở `\` cuối comment, trong nháy đơn (shell con đọc lại thân thì nối: shell_text
@@ -1335,9 +1394,12 @@ JOIN_X = re.compile(r"(?:(?<=[\s;&|()])|^)#[^\n]*|\$'(?:[^'\\]|\\[\s\S])*'|'[^']
 MARKS = re.compile("([" + OPEN + OPEN_RAW + CLOSE + NOT_LAST + "])")
 
 
-def join_lines(b):
+DQ_CONT = re.compile(r"\"[^\"]*\\\n")
+
+
+def join_lines(b, dq=True):
     def sub(m):
-        return "" if m[0] == "\\\n" else LINE_JOIN.sub(r"\1", m[0]) if m[0][0] == '"' else m[0]
+        return "" if m[0] == "\\\n" else LINE_JOIN.sub(r"\1", m[0]) if dq and m[0][0] == '"' else m[0]
     return "".join(p if i % 2 else JOIN_X.sub(sub, p) for i, p in enumerate(MARKS.split(b)))
 
 
@@ -1350,7 +1412,7 @@ def shell_text(cmd, tool="Bash", tick=1, unwrap=True):
     b = snap_to_end(keep_shell_heredocs(cmd, tick, bash))
     b = join_lines(b) if bash else b
     if unwrap:
-        b = unwrap_shell_c(b)
+        b = unwrap_shell_c(b, tick, bash)
         return join_lines(b) if bash else b
     return LINE_JOIN.sub(r"\1", b) if bash else b
 
@@ -1815,7 +1877,7 @@ def reading_combos(cmd, tool="Bash"):
     ticks = [1] + [2] * (bash and "`" in cmd) + [3] * (bash and "<<" in cmd and ("`" in cmd or "$(" in cmd))
     combos = [(tick, True, False, pure) for tick in ticks for pure in ((False, True) if "$" in cmd else (False,))]
     if SHELL_C.search(cmd) or SHELL_C_BODY.search(cmd):
-        combos.append((1, False, False, False))
+        combos += [(1, False, False, pure) for pure in ((False, True) if "$" in cmd else (False,))]
     if "$" in cmd and re.search(r"<<-?\s*[A-Za-z_]", cmd):
         combos.append((1, True, True, False))
     return combos
@@ -1846,7 +1908,16 @@ def read_labels(cmd, patterns, tool="Bash"):
         body = texts[tick, unwrap]
         cand = CANDIDATES and "$" in cmd and tick == 1 and unwrap and not (blank or pure)
         segs += segments(body, tool, tick, blank, pure, (candidates(body), extra, budget) if cand else None)
+        # `"$(…)"` trong thân -c hay thân heredoc vừa gỡ ra (ở ngoài thì rewrites đã đọc)
+        if unwrap and not (ps or blank) and '"' in body and "$(" in body and (OPEN in body or OPEN_RAW in body):
+            parts = [(p, dq_subst(p)) for p in MARKS.split(body)]
+            segs += segments("".join(p if p == q else shell_text(q, tool, tick) for p, q in parts), tool, tick, blank, pure)
     segs += extra
+    # Chuỗi nháy kép có `\\` + xuống dòng thường là lệnh đưa cho một lệnh bọc mà audit không biết (`heroku run "rails db:drop \\⏎
+    # --trace"`): đọc thêm bản không nối dòng trong nháy kép, QUOTED_XB không che chuỗi như thế.
+    if not ps and DQ_CONT.search(cmd):
+        body = join_lines(snap_to_end(keep_shell_heredocs(cmd)), dq=False)
+        segs += [x for pure in (False, True) for x in segments(body, tool, 1, False, pure)]
     # PowerShell: đọc thêm bản viết lại thân -c theo nháy PowerShell (ps_rewrite), chỉ các cách đọc gỡ thân: cách đọc bỏ mọi nháy
     # làm chữ trong echo của thân thành lệnh.
     for cmd2 in {ps_rewrite(cmd, False): 0, ps_rewrite(cmd, True): 0} if ps else ():
@@ -1886,10 +1957,11 @@ def read_labels(cmd, patterns, tool="Bash"):
 # Các bước viết lại của rewrites, theo thứ tự (bước sau đọc được kết quả của bước trước), kèm chữ phải có trong lệnh thì bước đó
 # mới có gì để viết lại.
 SH_STEPS = tuple((f, re.compile(gate, re.IGNORECASE)) for f, gate in (
-    (case_arm, "case"), (quoted_cmd, r"['\"\\]"), (find_exec, "-exec|-ok"), (su_c, "su|runuser|sg|script"), (watch_c, "watch|sg"),
-    (distro_run, _DISTROS), (other_sh, "sh|nu"), (pipe_sh_path, r"\|"), (source_sub, r"(?:\.|source)[ \t]"), (pipe_group, r"\|")))
+    (case_arm, "case"), (quoted_cmd, r"['\"\\]"), (find_exec, "-exec|-ok"), (su_c, "su|runuser|sg|script"), (watch_c, "watch|sg"), (ssh_cmd, "ssh"),
+    (distro_run, _DISTROS), (other_sh, "sh|nu"), (pipe_sh_path, r"\|"), (source_sub, r"(?:\.|source)[ \t]"), (pipe_group, r"\|"),
+    (dq_subst, r"\$\(")))  # sau cùng: su_c, ssh_cmd nhận `"$(…)"` nguyên từ ở giữa lệnh (`su "$(id -un)" -c`)
 PS_STEPS = ((ps_eq_split, re.compile("=")), *(x for x in SH_STEPS if x[0] in (distro_run, other_sh)),
-            (ps_quoted_flags, re.compile("['\"]")), *(x for x in SH_STEPS if x[0] in (su_c, watch_c, pipe_sh_path)))
+            (ps_quoted_flags, re.compile("['\"]")), *(x for x in SH_STEPS if x[0] in (su_c, watch_c, ssh_cmd, pipe_sh_path)))
 
 
 def rewrites(cmd, tool):
@@ -1909,6 +1981,10 @@ def rewrites(cmd, tool):
                 out.append(c)
                 c = chain(c, SH_STEPS)
             out.append(c)
+            # Lệnh bọc trong thân -c (`bash -c 'su -c "…"'`, `ssh h "script -qc '…'"`): đọc riêng bản viết lại của thân
+            for body in shell_c_bodies(c)[:32]:
+                d = chain(chain(body, SH_STEPS), SH_STEPS)
+                out += [d] if d != body else []
     return [c for c in dict.fromkeys(out) if c != cmd]
 
 

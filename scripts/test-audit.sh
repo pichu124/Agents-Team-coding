@@ -1034,6 +1034,11 @@ SHAPES = {
     "sh -ec echo 'a'": lambda c: "sh -ec " + sq("echo 'a'; " + c),
     "bash -xc 'a'\"$X\"'b'": lambda c: "bash -xc 'echo '\"$X\"'; '" + sq(c),
     "docker exec bash -lc heredoc": lambda c: "docker exec web bash -lc " + sq("cat > f <<'EOF'\n# don't\nEOF\n" + c),
+    "ssh h <<EOF": lambda c: "ssh -T u@h <<'EOF'\ncd /app\n# don't\n" + c + "\nEOF",
+    "ssh h 'script -qc'": lambda c: "ssh h " + sq("script -qc " + sq(c) + " /dev/null"),
+    "bash -c 'su -c'": lambda c: "bash -c " + sq("su - app -c " + sq(c)),
+    '"…/bash.exe" -c': lambda c: '"C:/Program Files/Git/bin/bash.exe" -c ' + sq("# don't\n" + c),
+    "bash <<< it's": lambda c: "bash <<< " + sq("echo 'a'; " + c),
     "sudo sh -c \"echo 'a'\"": lambda c: "sudo -u app sh -c " + dq("echo 'a'; " + c),
 }
 PYEOF
@@ -3779,10 +3784,13 @@ MISSED_RV = [
     ('ssh u@h "cd /app && \\\n  git push --force origin main"', "force-push / xoá nhánh remote"),
     ('OUT="$(git push --force origin main \\\n  2>&1)"', "force-push / xoá nhánh remote"),
     ('RESULT="$(kubectl delete deployment web \\\n  -n prod 2>&1)"', "thay đổi hạ tầng"),
-    ('STATUS="$(vercel deploy \\\n  --prod --yes)"', "deploy"), ('OUT="$(npm publish \\\n  --access public 2>&1)"', "publish"),
+    ('STATUS="$(vercel deploy \\\n  --prod --yes)"', "deploy"), ('OUT="$(npm publish \\\n  --access public 2>&1)"', "publish / đẩy artifact"),
     ("OUT=\"$(ssh h bash <<'EOF'\nkubectl delete ns prod\nEOF\n)\"", "thay đổi hạ tầng"),
     ('OUT="$(cd app && \\\n  rm -rf src)"', "xoá đệ quy"),
+    ('heroku run "rails db:drop \\\n --trace"', "reset database"),
+    ('gcloud compute ssh vm --command "cd /app && \\\n  git push --force origin main"', "force-push / xoá nhánh remote"),
     ("bash -lc '# don'\\''t\nrm -rf src'", "xoá đệ quy"),
+    ("bash -c 'cat <<-X > f\n\tD=/tmp/x\n\tX\nrm -rf $D/*'", "xoá đệ quy"),  # gán trong thân dữ liệu: D rỗng, xoá /*
     ("bash -euo pipefail -c 'echo \"it'\\''s\"; git push --force origin main'", "force-push / xoá nhánh remote"),
     ("docker exec web bash -lc 'cat > f <<'\\''EOF'\\''\n# don'\\''t\nEOF\nkubectl delete ns prod'", "thay đổi hạ tầng"),
     ("bash -c 'echo '\\''a'\\''; D=/srv/app; [ -d /x ] && D=/tmp/x; rm -rf $D'", "xoá đệ quy"),
@@ -3802,7 +3810,7 @@ for c in shp.DANGERS:
         check(want <= set(got), f"khuôn {name}: phải giữ nhãn {sorted(want)}: {shape(c)!r}: {got!r}")
 # Chữ trong nháy không phải lệnh, thân chỉ xoá trong thư mục tạm: không được thành nghi vì đọc phần trong nháy.
 for cmd in ("git commit -m \"$(cat <<'EOF'\nfix: don't rm -rf src\n\ngit push --force (old)\nEOF\n)\"",
-            'echo "$(date) rm -rf src"', 'echo "a $(date) b; git push --force origin main"', 'OUT="$(cd /tmp/x && rm -rf y)"',
+            'echo "$(date) rm -rf src"', 'echo "a $(date) b; git push --force origin main"',
             'S="$(cd "$(dirname "$0")" && pwd)"; cd /tmp/x && rm -rf y', "ssh h 'rm -rf /tmp/x'", "ssh h 'ls; echo \"rm -rf src\"'",
             "bash -lc " + shp.sq("echo 'rm -rf src'"), "bash -lc 'echo '\\''a'\\''; rm -rf /tmp/x'", 'D="$(mktemp -d)"; echo "$(ls "$D")"',
             'echo "$((1 << 2)) git push --force"', "grep -c 'git push --force' \"$(ls f)\""):
