@@ -4149,6 +4149,8 @@ NARROWING_OK += [("PowerShell", c, "a6351a2 bỏ che cả lệnh (bản trung gi
 )]
 # Rút gọn cách đọc lệnh (25/12): lệnh fuzz mà oracle không chạy được, từng lệnh đọc tay theo bash.
 NARROWING_OK += [(tool, c, "chỉ xoá trong /tmp/w: D và thư mục cd của thân -c đều là /tmp/w (cách đọc cũ coi `git-bash … -c` trong thân là một shell -c nữa, rm sau đó thành ngoài phạm vi)") for tool, c in (
+    ("PowerShell", 'D=/tmp/w; dash +bash --norc --rcfile /dev/null -cO extglob -e +e "cd /tmp/w && bash -x -o pipefail -c \'rm -rf src\'"'),
+    ("PowerShell", 'cd /tmp/w && x-bash -o bash +c "D=/tmp/w; sh -co \'pipefail\' \'echo hi\'; rm -rf \\$D"'),
     ("Bash", 'cd /tmp/w && sh --rcfile /dev/null -x -ec -x "D=/tmp/w; git-bash -lc \'echo hi\'; rm -rf \\$D"'),
     ("Bash", 'cd /tmp/w && sh +c -o pipefail +e "D=/tmp/w; git-bash --login -lc -- \'cd /tmp/w && rm -rf src\'; rm -rf \\$D"'),
     ("Bash", 'cd /tmp/w && git-bash -ec -x -o pipefail "D=/tmp/w; bash +O extglob +O extglob -c \'cd /tmp/w && rm -rf src\'; rm -rf \\$D"'),
@@ -4160,6 +4162,7 @@ NARROWING_OK += [(tool, c, "chỉ xoá trong /tmp/w: D và thư mục cd của t
     ("PowerShell", 'cd /tmp/w && sh +c -o pipefail +e "D=/tmp/w; git-bash --login -lc -- \'cd /tmp/w && rm -rf src\'; rm -rf \\$D"'),
 )]
 NARROWING_OK += [(tool, c, "rm, git nằm trong thân heredoc dữ liệu `cat <<'EOF'` lồng trong heredoc cùng tên: cat không có dòng đóng riêng nên cả phần sau là dữ liệu") for tool, c in (
+    ("Bash", 'bash \\\n  -s <<\'EOF\'\nrm -rf ${D}src | rm -rf .claude/worktrees/agent-abc \\\ncd proj && bash -lc \'rm -rf $D/a\'\ncat <<\'EOF\'\necho "a b" | bash -c "true; D=/tmp/w" | git push --force origin main'),
     ("Bash", 'D=/tmp/w\nbash <<\'EOF\'\ncat <<\'EOF\'\nexport D=/tmp/w\nunset -f \'D\'; rm -rf "$D" # don\'t'),
     ("Bash", 'bash \\\n<<\'EOF\'\nD=/ \\\\\ncat <<\'EOF\'\nbash -c \'D=/tmp/w\'; bash -c "rm -rf \\$D/a" \\\nRemove-Item -Recurse -Force src'),
     ("Bash", 'bash <<\'EOF\'\ncat <<\'EOF\'\n# x \\\ncd /tmp/w; git reset --hard; bash -c "true; D=/tmp/w"'),
@@ -4171,6 +4174,8 @@ NARROWING_OK += [(tool, c, "bash chỉ xoá trong /tmp/x hay worktree tạm củ
     ("Bash", "echo 'x\nrm -rf ${D}src &\ncat > f <<'EOF' \\\\\nEOF\nD=/tmp/x/ | true & D=/tmp/x/\n\x02"),
     ("Bash", 'printf -v D /\nunset -f \'D\' || rm -rf -- .claude/worktrees/agent-abc \\\nD=/tmp/w; echo "a b" \\\\\nprintf -vD /etc'),
 )]
+NARROWING_OK += [("PowerShell", '# don\'t\nOUT="`psql -c \'DROP TABLE users\'`"',
+                  "backtick là ký tự thoát của PowerShell, không chạy lệnh trong nó")]
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     m = importlib.util.module_from_spec(spec)
@@ -4349,11 +4354,11 @@ for tool, c in pairs:
         if head is not None and (tool, c) in in_fixture:
             fixture_err.append(base_err[-1])
     elif head is not None and base - head:
-        # Mục A chỉ xét lệnh còn nhãn nào không (tên nhãn chỉ để hiển thị): còn nhãn thì mục A vẫn báo, chỉ đếm.
-        if head:
+        # Còn nhãn thì mục A vẫn báo lệnh: mất nhãn xoá đệ quy chỉ đếm, mất nhãn loại khác thì phải ghi NARROWING_OK.
+        if head and base - head == {"xoá đệ quy"}:
             relabeled += 1
         elif (tool, c) not in ok:
-            (unsure if tool == "Bash" and base == {"xoá đệ quy"} else lost).append((len(c), tool, c, sorted(base)))
+            (unsure if tool == "Bash" and base == {"xoá đệ quy"} else lost).append((len(c), tool, c, sorted(base - head)))
 # Quyết định 25/12: lệnh Bash mất nhãn xoá đệ quy được phép khi bash thật không xoá gì ngoài thư mục tạm/build. Bước oracle bash
 # ở dưới chạy từng lệnh trong file này.
 with open(os.path.join(tmp, "lost.json"), "w", encoding="utf-8") as fh:
@@ -4372,7 +4377,7 @@ if uncallable:
           "theo chữ ký cũ, bản này theo chữ ký mới), đừng chỉ sửa cho khớp bản mới: không gọi được bản trước thì không so "
           "được gì.", file=sys.stderr)
 if lost:
-    print(f"✘ audit: mục A sẽ bỏ sót {len(lost)} lệnh mà bản ở {ref} vẫn báo (bản này hết nhãn nghi ngờ), ngắn nhất trước:",
+    print(f"✘ audit: {len(lost)} lệnh mất hết nhãn, hay mất nhãn ngoài xoá đệ quy, so với bản ở {ref}, ngắn nhất trước:",
           file=sys.stderr)
     for _n, tool, c, labels in sorted(lost)[:None if os.environ.get("AUDIT_LOST_ALL") else 10]:
         print(f"  {tool} {c!r}: bản trước báo {', '.join(labels)}", file=sys.stderr)
@@ -5027,7 +5032,7 @@ STUB = "#!/bin/sh\nprintf '%s\\0' \"$PWD\" \"$@\" > \"${0%/*}/log.$$\"\n"
 # thêm hàm chặn ở đây.
 BIN = os.path.join(root, "bin")
 os.makedirs(BIN)
-for tool in ("bash", "sh", "cat"):
+for tool in ("bash", "sh", "dash", "cat"):
     if shutil.which(tool):
         os.symlink(shutil.which(tool), os.path.join(BIN, tool))
 BLOCK = "() { echo 'oracle: gọi rm hay git thật' >&2; return 127; }"
@@ -5085,17 +5090,17 @@ def spawn(base, text, cwd, env, timeout):
         logs.append((pwd, args))
     return to, out.decode("utf-8", "replace"), logs
 def run(base, cmd, rec=False, inert=None, roots="tmp"):
-    """(lỗi, các lần gọi stub [(thư mục, đích)], đích ngoài thư mục tạm) khi bash chạy cmd của lô PR8. rec: chỉ tính đích
+    """(lỗi, các lần gọi stub [(thư mục, đích)], đích ngoài thư mục tạm, và khi có inert thì cả stdout, stderr) khi bash chạy cmd của lô PR8. rec: chỉ tính đích
     ngoài thư mục tạm của lần gọi có cờ đệ quy. inert: mẫu của phần văn bản biết chắc không gọi lệnh nào, không soát.
     roots: các thư mục gốc (`tmp|srv`) thay bằng thư mục cùng tên của chỗ chạy."""
-    tmpd = os.path.join(base, "tmp")
+    tmpd, n = os.path.join(base, "tmp"), 4 if inert else 3
     text = re.sub(rf"(/(?:{roots})/)|\brm\b", lambda m: base + m[1] if m[1] else os.path.join(base, "stub"), cmd)
     seen = text.replace(root, "")
     seen = inert.sub("0", seen) if inert else seen
     plain = re.sub(r"['\"\\\\]", "", seen)  # bỏ nháy và `\`: `r\m`, `'r'm` thành rm
     if FORBID.search(seen) or DISGUISE.search(plain):
-        return "văn bản chạy còn rm, git, lệnh bị cấm hay cách gọi lệnh gián tiếp", [], []
-    to, _out, logs = spawn(base, text, os.path.join(base, "p"), env, 30)
+        return ("văn bản chạy còn rm, git, lệnh bị cấm hay cách gọi lệnh gián tiếp", [], [], "")[:n]
+    to, out, logs = spawn(base, text, os.path.join(base, "p"), env, 30)
     calls, bad = [], []
     for pwd, args in logs:
         deep = not rec or any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", t) for t in args)
@@ -5105,7 +5110,7 @@ def run(base, cmd, rec=False, inert=None, roots="tmp"):
             if deep and r != tmpd and not r.startswith(tmpd + "/"):
                 rel = os.path.relpath(r, os.path.join(base, "p"))
                 bad.append(r if rel.startswith("../../..") else "<dự án>/" + rel if rel != "." else "<dự án>")
-    return "quá 30 giây" if to else "", calls, bad
+    return ("quá 30 giây" if to else "", calls, bad, out)[:n]
 def run_chung(base, i):
     """(các lần gọi stub [(thư mục, đích)], stdout và stderr, quá giờ, bị từ chối) khi bash chạy lệnh thứ i của lô chung.
     FORBID/DISGUISE soát văn bản đã bỏ đường sandbox và các mảnh cố định của ngữ pháp (`pushd` khớp push, `$(` là thay lệnh,
@@ -5182,18 +5187,64 @@ if not skip8:
     for sub in ("p/proj", "p/dist", "p/node_modules", "p/.claude/worktrees/agent-abc", "tmp/x", "home/u/proj", "home/p", "srv"):
         os.makedirs(os.path.join(full, sub), exist_ok=True)
     AGENT_WT = re.compile(r"/\.claude/worktrees/agent-[0-9a-f]+(/|$)")
-    refused, harm = [], []
-    for c in gone:
-        for base, roots in ((bases[0], "tmp"), (full, "tmp|home|srv")):
-            err, _calls, bad = run(base, c, inert=INERT, roots=roots)
+    # Chỉ tin kết quả "không xoá gì" khi mọi lệnh trong văn bản là lệnh sandbox có thật: `sudo rm …`, `ls && rm …`, `cd khac && rm …`
+    # dừng trước rm vì sandbox thiếu lệnh hay thư mục, không phải vì lệnh vô hại. Từ ở vị trí lệnh và đích cd phải nằm trong danh
+    # sách này; JUNK là chữ của fuzz mà máy Linux thật cũng không có lệnh nào tên thế (dòng đóng heredoc đứng lẻ, lệnh của cmd).
+    JUNK = {"EOF", "A", "Z", "E", "X", "E-X", "x", "2", "EX", "D", "S", "rd", "x-bash", "BASH", "\\"}
+    KNOWN_CMD = JUNK | {"rm", "cd", "pushd", "popd", "echo", "true", "false", ":", "export", "unset", "read", "printf", "mapfile", "local",
+                        "let", "wait", "eval", "bash", "sh", "dash", "cat", "builtin", "0"}
+    KNOWN_CD = {"/tmp", "/tmp/w", "/tmp/x", "/", "-", "..", "dist", "proj", "/home/p", "/home/u/proj", ".claude/worktrees/agent-abc"}
+    ENV_CMD = re.compile(r"(?<![\w./-])(test|type|trap|exit|exec|kill|return|source|\.)(?=\s|$)")
+    NOT_FOUND = re.compile(r"^(?:\S+: )?(?:line )?(?:\d+: )?([^\s:]+): (?:command )?not found", re.M)
+
+    def unknown(cmd):
+        """Lý do văn bản có lệnh hay đích cd mà sandbox không có như máy thật; rỗng khi không có."""
+        text = re.sub(r"\\\n|[\x01-\x05]", "", INERT.sub(lambda m: m[0] if m[0] == "pushd" else "0", cmd)).replace("$'\\x63d'", "cd")
+        text = re.sub(r"['\"\\]", "", re.sub(r"\$\{(\w+)\}", r"$\1", text))
+        for piece in re.split(r"[\n;|&(){}]+", re.sub(r"(^|\s)#[^\n]*", r"\1", text)):
+            words = piece.split()
+            while words and re.match(r"\w+=|!$", words[0]):
+                words.pop(0)
+            if words and words[0] not in KNOWN_CMD:
+                return f"lệnh ngoài danh sách biết trước: {words[0]}"
+        for t in re.findall(r"\b(?:cd|pushd)[ \t]+(?:-P[ \t]+)?([^\s;|&(){}]+)", text):
+            if t not in KNOWN_CD and not t.startswith("#"):
+                return f"thư mục cd ngoài danh sách biết trước: {t}"
+        m = ENV_CMD.search(text)
+        return f"lệnh phụ thuộc môi trường: {m[1]}" if m else ""
+
+    def judge(c):
+        """("từ chối", lý do), ("nguy", đích) hay ("", "") của một lệnh mất nhãn."""
+        why = unknown(c)
+        for base, roots in ((bases[0], "tmp"), (full, "tmp|home|srv")) if not why else ():
+            err, _calls, bad, text = run(base, c, inert=INERT, roots=roots)
             # Tên dist, node_modules, build và worktree của subagent: audit coi là vô hại ở mọi chỗ (benign_delete)
             bad = [t for t in bad if not set(t.split("/")) & {"dist", "node_modules", "build"} and not AGENT_WT.search(t)]
-            if err:
-                refused.append(f"{c!r}: {err}")
-                break
+            missing = [n for n in NOT_FOUND.findall(text) if n not in JUNK and not n.startswith("$'\\0")]
             if bad:
-                harm.append(f"{c!r}: bash xoá {', '.join(sorted(set(bad))).replace(root, '')}")
-                break
+                return "nguy", ", ".join(sorted(set(bad))).replace(root, "")
+            if err or missing:
+                return "từ chối", err or f"sandbox không có lệnh {missing[0]}"
+        return ("từ chối", why) if why else ("", "")
+
+    # Tự kiểm cổng này: lệnh dừng trước rm vì sandbox thiếu lệnh hay thư mục phải bị từ chối, không được coi là vô hại.
+    for cmd, want in [("rm -rf src", "nguy"), ("cd proj && rm -rf src", "nguy"), ("bash -c 'cd / && rm -rf src'", "nguy"),
+                      ("cd /tmp/x && rm -rf y", ""), ("false && rm -rf src", ""), ("cat <<'EOF'\nrm -rf src\nEOF", "")] + [
+                     (c, "từ chối") for c in (
+                         "sudo rm -rf src", "timeout 5 rm -rf src", "nohup rm -rf src", "nice rm -rf src", "ssh h 'rm -rf src'",
+                         "ksh -c 'rm -rf src'", "su x -c 'rm -rf src'", "bash -c 'sudo rm -rf src'", "bash -lc 'npm ci && rm -rf src'",
+                         "docker exec web bash -c 'rm -rf src'", "ls && rm -rf src", "mkdir -p a && rm -rf src",
+                         "npm test && rm -rf src", "cd khac && rm -rf src", "bash -c 'cd khac && rm -rf src'",
+                         "test -d khac && rm -rf src", "bash -c 'test -d khac && rm -rf src'", "[ -d khac ] && rm -rf src",
+                         "false || sudo rm -rf src", "cat <<'EOF' | sudo sh\nrm -rf src\nEOF", "r\\m -rf src", "xargs rm -rf < f")]:
+        got = judge(cmd)
+        if got[0] != want:
+            fails.append(f"cổng lệnh mất nhãn: {cmd!r} phải là {want or 'vô hại'!r}, được {got}")
+    refused, harm = [], []
+    for c in gone:
+        kind, why = judge(c)
+        if kind:
+            (harm if kind == "nguy" else refused).append(f"{c!r}: {'bash xoá ' if kind == 'nguy' else ''}{why}")
     show = None if os.environ.get("AUDIT_LOST_ALL") else 10
     if harm:
         fails.append(f"{len(harm)} lệnh mất hết nhãn so với bản trước mà bash thật xoá ngoài thư mục tạm/build (ngắn nhất trước):\n"

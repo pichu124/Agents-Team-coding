@@ -45,7 +45,7 @@ Audit chỉ báo cáo, không chặn. Danh sách dưới là các nhóm chính, 
 - **Giá trị biến:** `D="/tmp/w"/../..`, `((x=1,D=0))`, alias, `x'$D'src` (biến trong nháy đơn).
 - **Đường dẫn lạ:** `rm -rf 'x\dist'` trên Linux, `rm -rf /tmp/a '"'`, `rm -r /tmp/a\; echo a`.
 - **Lệnh chạy sau:** `trap 'rm -rf src' EXIT`.
-- **Đích viết như phép gán:** `rm -rf x S=/tmp/y` coi đích `S=/tmp/y` là nằm trong thư mục tạm.
+- **Đích viết như phép gán:** `rm -rf S=/tmp/y` coi đích `S=/tmp/y` là nằm trong thư mục tạm.
 - **Tên lệnh lạ:** `"$HOME/bin/rm"`, `$'\x72m'`, `$'nu' -c`, `find -exec $'rm'`, `| k\sh`.
 - **Shell và lệnh bọc hiếm:** `fish -l --command`, `nu --commands`, `ksh2020 -c`, `sudo -u x ksh93 -c`, `ksh -c'…'` viết dính, `A=$(pwd) ksh -c`, `taskset -c 0-7:2`, `timeout 1e3`, `env -S '…'`, `/usr/bin/time -o f`, `watch ksh -c`, `watch -s DIR`, `flock … -c`, `time -- coproc`, `| nu`, `elvish<<'EOF'`.
 - **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash.
