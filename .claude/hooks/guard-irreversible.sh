@@ -1441,8 +1441,8 @@ if [ -z "$reason" ]; then
       *[mM][eE][rR][gG][eE]*)
         seg "$cmd" merge
         printf '%s\n' "$SG" | LC_ALL=C grep -Eio -- "${BN}${G}merge(${S}[^;&|]*|\$)" |
-          LC_ALL=C awk '{ # bỏ các lần merge chỉ tua nhanh hay huỷ; option trong nháy (-m "… --abort") không tính
-              l = tolower($0); match(l, /merge/); l = substr(l, RSTART + 5); sub(/["\047].*/, "", l)
+          LC_ALL=C awk '{ # bỏ các lần merge chỉ tua nhanh hay huỷ; chữ trong nháy (-m "… --abort") hay comment không tính
+              l = tolower($0); match(l, /merge/); l = substr(l, RSTART + 5); sub(/["\047].*|[ \t]#.*/, "", l)
               if (l !~ /[ \t]--(ff-only|abort|quit|help)([ \t]|$)/ || l ~ /[ \t]--(no-)?ff([ \t]|$)/) f = 1
             } END { exit !f }'
         if [ "${PIPESTATUS[2]}" -eq 0 ]; then
@@ -1468,7 +1468,10 @@ if [ -z "$reason" ]; then
             {
               # Tách lệnh rồi mới tìm chữ, không dùng một regex trải qua cả dòng: `git git git …` dài thành bậc hai.
               if (tolower($0) ~ /git_|--git-dir|--work-tree/) exit 1
-              gsub(/[0-9&]?>[ \t]*\/dev\/null/, ""); gsub(/2>&1/, "")
+              gsub(/&&[ \t]*\\?;[ \t]*/, "\\&\\& ") # xuống dòng (đã đổi thành `;`) ngay sau && là cùng một chuỗi
+              if (/\\/) exit 1
+              # Số dính liền chữ trước nó là của tên (`cd ../feat2>/dev/null`), không phải của phép chuyển hướng.
+              gsub(/[ \t][0-9&]?>[ \t]*\/dev\/null/, ""); gsub(/[ \t]2>&1/, "")
               k = split(tolower($0), c, /[;&|]+/)
               for (i = 1; i <= k; i++) if (c[i] ~ /merge/ && c[i] ~ /git/) m++
               if (m != 1) exit 1
@@ -1491,7 +1494,7 @@ if [ -z "$reason" ]; then
                   if (w[j] ~ /^(-q|--quiet)$/) j++
                   t = "B"
                   if (w[j] ~ (w[2] == "checkout" ? "^-[bB]$" : "^-[cC]$")) { t = "N"; j++ }
-                  if (w[j] !~ /^[A-Za-z0-9_]/ || l > j + (t == "N")) exit 1
+                  if (w[j] !~ /^[A-Za-z0-9_]/ || toupper(w[j]) == "HEAD" || l > j + (t == "N")) exit 1
                   sw = 1; o = o t w[j] "\n"
                 } else if (w[1] == "git") {
                   if (w[2] !~ /^(fetch|pull|status|log|diff|show|add|rev-parse)$/) exit 1
