@@ -2963,7 +2963,8 @@ done
 # Bộ đọc chỗ merge chạy có vài bước bậc hai (`git git git …`, dãy dấu cách dài): không được chạy trên lệnh dài, quá timeout thì
 # merge vào main lọt.
 for c in "$(printf 'git %.0s' $(seq 24000))" "echo $(printf '%120000s' x)"; do
-  out="$(bash_input "$c; git merge feat/x" "$tmp/dec main" |
+  # printf của shell, không qua bash_input: đối số dòng lệnh trên Windows tối đa 32 KB.
+  out="$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s; git merge feat/x"}}\n' "$tmp/dec main" "$c" |
     LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto guard_timeout=5 hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
   case "$out" in
     *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
