@@ -468,7 +468,7 @@ _PFX_MORE = (
 _PREFIX = r"(?:(?:" + "|".join((
     _pfx("sudo", r"-[AbBEHiKklNnPSsVv]*[ugCDprtTRc]|--(?:user|group|chdir|prompt|role|type|close-from"
                  r"|command-timeout|login-class)", True),
-    *_PFX_ENV, _pfx("command|nohup|time|busybox", "", False), *_PFX_MORE, _pfx("unbuffer", "", False),
+    *_PFX_ENV, _pfx("command|nohup|time|busybox", "", False), *_PFX_MORE, _pfx("unbuffer", "", False), _pfx("sshpass", r"-v*[pfdP]", False),
     _pfx("xargs", r"-[0oprtx]*[adEILnPs]|--(?:arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)", False))) + r")){0,4}"
 _HEAD = r"(?:^|(?<=[;|&\n({]))([ \t]*" + _KW + r"(?:\w+=[^\s;|&({]*[ \t]+){0,8}" + _PREFIX  # nhóm 1 mở, chưa đóng
 _PATH = r"(?:[\w.~/\\:-]*[\\/])?"  # đường tới lệnh, cả kiểu Windows (`C:\tools\ksh.exe`) và `\ksh`
@@ -646,10 +646,12 @@ def watch_c(cmd):
 
 
 # `ssh [cờ] HOST 'CMD'`, `ssh HOST <<EOF`: shell trên máy kia chạy CMD hay thân heredoc, ở thư mục khác (`cd ;` xoá thư mục đang biết). Tối đa 8 cờ mỗi phía của HOST.
-_SSH_VAL = r"(?:[^\s;|&()<>'\"]|'[^'\n]*'|\"[^\"\n]*\")+"
-_SSH_OPT = (r"(?:[ \t]+-(?:(?-i:[46AaCfGgKkMNnqsTtVvXxYy]*[bcDEeFIiJLlmOopQRSWw])[ \t]*" + _SSH_VAL
-            + r"|(?-i:[46AaCfGgKkMNnqsTtVvXxYy]+)(?=[ \t]))){0,8}")
-SSH_CMD = re.compile(_AT + r"ssh(?:\.exe)?" + _SSH_OPT + r"[ \t]+(?!-)" + _SSH_VAL + _SSH_OPT + r"[ \t]*(?:(?<=[ \t])(?=['\"])|(?P<doc>(?=<<)))", re.IGNORECASE)
+_SSH_SP = r"(?:[ \t]|\\\n)+"  # cả nối dòng
+_SSH_VAL = r"(?:[^\s;|&()<>'\"\\]|\\[^\n]|'[^'\n]*'|\"[^\"\n]*\")+"
+_SSH_OPT = (r"(?:" + _SSH_SP + r"-(?:(?-i:[46AaCfGgKkMNnqsTtVvXxYy]*[bcDEeFIiJLlmOopQRSWw])(?:" + _SSH_SP + r")?" + _SSH_VAL
+            + r"|(?-i:[46AaCfGgKkMNnqsTtVvXxYy]+)(?=[ \t\\]))){0,8}")
+SSH_CMD = re.compile(_AT + r"ssh(?:\.exe)?" + _SSH_OPT + _SSH_SP + r"(?!-)" + _SSH_VAL + _SSH_OPT + r"(?:" + _SSH_SP + r"--)?"
+                     r"(?:" + _SSH_SP + r"(?=['\"])|(?P<doc>[ \t]*(?=<<)))", re.IGNORECASE)
 
 
 def ssh_cmd(cmd):
@@ -896,12 +898,14 @@ def shell_c_text(word):
     return _WORD_PART.sub(part, word)
 
 
-def shell_c_bodies(cmd, ps=False):
+def shell_c_bodies(cmd, ps=False, live=False):
     """Thân của mọi `bash|sh|zsh|dash -c '…'` trong cmd, gỡ đệ quy. ps: thêm thân gỡ theo nháy của PowerShell; thân là văn bản bash
-    nên gỡ tiếp theo bash. Mỗi thân chỉ gỡ tiếp một lần."""
+    nên gỡ tiếp theo bash. Mỗi thân chỉ gỡ tiếp một lần. live: bỏ thân heredoc dữ liệu ở mỗi tầng trước khi
+    tìm (ví dụ `bash -c '…'` trong tài liệu không phải lệnh)."""
     out, todo = {}, [(cmd, ps)]
     while todo:
         text, ps_text = todo.pop()
+        text = keep_shell_heredocs(text) if live and "<<" in text else text
         found = [shell_c_text(m.group(2)) for m in SHELL_C_BODY.finditer(text)]
         for body in found + [x[4] for x in ps_bodies(text)] * ps_text:
             if body not in out:
@@ -1983,7 +1987,7 @@ def rewrites(cmd, tool):
                 c = chain(c, SH_STEPS)
             out.append(c)
             # Lệnh bọc trong thân -c (`bash -c 'su -c "…"'`, `ssh h "script -qc '…'"`): đọc riêng bản viết lại của thân
-            for body in shell_c_bodies(c)[:32]:
+            for body in shell_c_bodies(c, live=True)[:32]:
                 d = chain(chain(body, SH_STEPS), SH_STEPS)
                 out += [d] if d != body else []
     return [c for c in dict.fromkeys(out) if c != cmd]

@@ -3819,7 +3819,7 @@ for cmd in ("git commit -m \"$(cat <<'EOF'\nfix: don't rm -rf src\n\ngit push --
             # thân heredoc dữ liệu có ví dụ `bash -c '…'` (tài liệu, script Python): chữ, không phải lệnh
             "cat > a.md <<'EOF'\nVí dụ: bash -lc 'echo \"$(date)\"; rm -rf src'\nEOF",
             "cat > lab.py <<'E'\nC = [\"bash -c 'su -c \\\"rm -rf src\\\"'\", 'x=\"$(git push --force)\"']\nE\npython3 lab.py",
-            "bash -c 'cat > a.md <<EOF\nbash -lc \"su -c \\\"rm -rf src\\\"\"\nEOF'",
+            "bash -lc 'cat > a.md <<EOF\nbash -lc \"su -c \\\"rm -rf src\\\"\"\nEOF'",
             'echo "$((1 << 2)) git push --force"', "grep -c 'git push --force' \"$(ls f)\""):
     got = a.suspicious_labels(cmd, a.SUSPICIOUS)
     check(got == [], f"chữ trong nháy hay thân vô hại không được thành nghi: {cmd!r}: {got!r}")
@@ -5217,6 +5217,9 @@ if not skip8:
         for t in re.findall(r"\b(?:cd|pushd)[ \t]+(?:-P[ \t]+)?([^\s;|&(){}]+)", text):
             if t not in KNOWN_CD and not t.startswith("#"):
                 return f"thư mục cd ngoài danh sách biết trước: {t}"
+        m = re.search(r"\b(?:read|mapfile)\b(?![^\n;|&]*<<)", text)
+        if m:
+            return f"{m[0]} đọc tệp hay stdin mà sandbox không có"
         m = ENV_CMD.search(text)
         return f"lệnh phụ thuộc môi trường: {m[1]}" if m else ""
 
@@ -5230,8 +5233,11 @@ if not skip8:
             missing = [n for n in NOT_FOUND.findall(text) if n not in JUNK and not n.startswith("$'\\0")]
             if bad:
                 return "nguy", ", ".join(sorted(set(bad))).replace(root, "")
-            if err or missing:
-                return "từ chối", err or f"sandbox không có lệnh {missing[0]}"
+            # Lượt có đủ thư mục mà vẫn thiếu tệp (`cat f && rm …`, `bash ./x.sh && rm …`): lệnh dừng trước rm vì sandbox
+            lack = f"sandbox không có lệnh {missing[0]}" if missing else \
+                "sandbox thiếu tệp" if base == full and "No such file" in text else ""
+            if err or lack:
+                return "từ chối", err or lack
         return ("từ chối", why) if why else ("", "")
 
     # Tự kiểm cổng này: lệnh dừng trước rm vì sandbox thiếu lệnh hay thư mục phải bị từ chối, không được coi là vô hại.
