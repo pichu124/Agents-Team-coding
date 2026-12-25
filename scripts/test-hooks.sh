@@ -2584,7 +2584,8 @@ EOF
 expect_guard allow "git add -A && git commit -q -m \"fix: git reset --hard
 
 git push origin main\" && git push -u origin feat/z" "$tmp/dec feat"
-expect_guard allow "# git push --force
+# Comment không nằm trong ba nhóm được nới: vẫn hỏi như trước.
+expect_guard ask "# git push --force
 git status" "$tmp/dec feat"
 while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec main"; done <<'EOF'
 git checkout -b feat/y && git push -u origin feat/y

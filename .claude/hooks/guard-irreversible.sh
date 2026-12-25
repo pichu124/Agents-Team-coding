@@ -153,6 +153,213 @@ MAIN='(main|master|trunk|production|release)'
 # nhằng), thêm ref $GIT_DIR/heads/main thì in "refs/heads/main" (reviewer PR #96); so -x với MAIN không khớp và push lọt.
 # MAIN còn dùng cho luật push thẳng nên không đổi nó.
 MAIN_BR="((refs/)?heads/)?$MAIN"
+tool="$(json_get "$input" tool_name)"
+# NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash: nội dung `git commit -m` không phải lệnh, lệnh có
+# --dry-run không đổi gì, tạo nhánh mới rồi push nối bằng && thì push nhánh mới. PLAIN đọc cả lệnh như bash, chỉ nhận phần cú pháp
+# thường: gặp gì ngoài đó (ngoặc, backtick, $(…) trừ `$(cat <<'EOF' … EOF)` trong nháy kép, $'…', here-doc, ống vào shell hay
+# xargs, nháy không đóng) thì không in gì và guard hỏi như cũ. In: dòng đầu là tên nhánh mới (hay `-`), sau đó là lệnh với nội dung
+# commit thay bằng `_`, lệnh --dry-run thay bằng `:`. Mọi luật chạy trên bản đó. Sửa ở đây thì thêm ca lách vào khối "Vẫn phải hỏi".
+PLAIN='
+  function bail() { bad = 1; exit }
+  function add(x) { if (length(w) < 256) w = w x }
+  function endw() {
+    if (!inw) return
+    if (rd) rd = 0
+    else { k++; W[k] = w; Q[k] = q; X[k] = x; A[k] = ws; Z[k] = i - 1 }
+    inw = 0; w = ""; q = 0; x = 0
+  }
+  function begin() { if (!inw) { inw = 1; ws = i } }
+  function mask(a, z, t) { M[a] = t; Mz[a] = z }
+  function dry(  n, j, p, t, v, y) {
+    for (j = 1; j <= k; j++) {
+      if (X[j]) return 0
+      if (W[j] == "--") return 0
+      if (W[j] ~ /^--no-d/) return 0
+      if (W[j] ~ /dry-run/) { n++; p = j }
+    }
+    t = 1
+    if (W[1] == "npx") t = 2
+    for (j = 1; j <= t + 1; j++) if (Q[j]) return 0
+    v = W[t + 1]
+    if (W[1] == "git" && !n && (v == "push" || v == "clean")) {
+      for (j = 3; j <= k; j++) if (W[j] ~ (v == "push" ? "^-[fnquv]*n[fnquv]*$" : "^-[dfqxXn]*n[dfqxXn]*$")) { n++; p = j }
+      if (n != 1) return 0
+    } else {
+      if (n != 1 || p <= t + 1) return 0
+      y = W[p]
+      if (W[t] == "kubectl") { if (y !~ /^--dry-run=(client|server)$/) return 0 }
+      else if (W[t] == "helm") { if (y !~ /^--dry-run(=(client|server))?$/) return 0 }
+      else if (y != "--dry-run") return 0
+    }
+    if (Q[p] || W[p + 1] == "false") return 0
+    if (p > t + 2 && W[p - 1] ~ /^-/ && W[p - 1] !~ /=/ &&
+      W[p - 1] !~ /^(-f|-d|-u|-q|-v|-x|-fd|-df|-fdx|--force|--force-with-lease|--delete|--mirror|--all|--tags|--set-upstream|--quiet|--verbose|--provenance|--allow-dirty|--no-verify)$/) return 0
+    if (W[1] == "git") return v ~ /^(push|clean)$/
+    if (W[t] == "wrangler") return v == "deploy"
+    if (t == 2) return 0
+    if (W[1] ~ /^(npm|pnpm|bun)$/) return v ~ /^(un)?publish$/
+    if (W[1] ~ /^(cargo|poetry|uv)$/) return v == "publish"
+    return W[1] ~ /^(kubectl|helm)$/
+  }
+  function endc(o,  j, c, sub1, ref, b) {
+    endw()
+    if (rd) bail()
+    if (!k) { if (o != "\n" && o != "") bail(); return }
+    nc++
+    c = W[1]
+    if (piped && c ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|xargs|parallel|source|\.|eval|python[0-9.]*|perl|ruby|node|ssh|sudo|env|tee)$/) bail()
+    if (c == "git" && !Q[1]) {
+      j = 2
+      while ((W[j] == "-C" || W[j] == "-c") && !Q[j]) j += 2
+      if (W[j] == "commit" && !Q[j])
+        for (j++; j <= k; j++) {
+          if (W[j] == "--") break
+          if (W[j] ~ /^(-[A-Za-z]*m|--message)$/ && !Q[j]) { if (Q[j + 1]) mask(A[j + 1], Z[j + 1], "_"); j++ }
+          else if (Q[j] && W[j] ~ /^--message=/) mask(A[j], Z[j], "--message=_")
+          else if (Q[j] && W[j] ~ /^-m/) mask(A[j], Z[j], "-m_")
+        }
+    }
+    if (dry()) mask(A[1], Z[k], ":")
+    # Nhánh mới: sw là số thứ tự lệnh tạo nhánh; ok còn đúng khi mọi lệnh tới lần push hay merge cuối cùng không đổi được nhánh
+    # hay thư mục, và nối bằng && (hay ống, sau lệnh tạo nhánh).
+    b = 0
+    if (Q[1] || X[1] || c ~ /=/ || c ~ /^(cd|chdir|pushd|popd|sl|source|\.|eval|exec|export|declare|typeset|local|readonly|set|unset|shopt|alias|command|builtin|sudo|env|if|then|else|elif|fi|do|done|while|until|for|case|esac|select|function|time|trap|!|\[\[|\{|\})$/) ok = 0
+    if (c == "git") {
+      sub1 = W[2]
+      if (X[2] || Q[2]) ok = 0
+      if (sub1 ~ /^(checkout|switch)$/) {
+        j = 3
+        if (W[j] ~ /^(-q|--quiet)$/) j++
+        if (!sw && ok && W[j] ~ (sub1 == "checkout" ? "^-[bB]$" : "^(-[cC]|--create|--force-create)$") &&
+          W[j + 1] ~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*$/ && !X[j + 1] && tolower(W[j + 1]) !~ main && k <= j + 2 && !piped) {
+          sw = nc; name = W[j + 1]; start = (k == j + 2); b = 1
+          if (o != "&&") ok = 0
+        } else ok = 0
+      } else if (sub1 ~ /^(push|merge)$/) {
+        if (!sw) ok = 0
+        if (sub1 == "push" && start) {
+          ref = 0
+          for (j = 3; j <= k; j++) if (W[j] == "HEAD" || W[j] == name) ref = 1
+          if (!ref) ok = 0
+        }
+        if (ok) last = nc
+        else dead = 1
+      } else if (sub1 !~ (sw ? "^(add|commit|status|diff|log|show|fetch|rm|mv|tag|rev-parse|ls-files)$" : "^(add|commit|status|diff|log|show|fetch|pull|stash|rev-parse|ls-files)$")) ok = 0
+    }
+    if (sw && !b && o != "&&" && o != "|") ok = 0
+    piped = (o == "|")
+    k = 0; split("", W); split("", Q); split("", X)
+  }
+  { t = t (NR > 1 ? "\n" : "") $0 }
+  END {
+    if (bad) exit
+    ok = 1
+    n = split(t, c1, "")
+    for (i = 1; i <= n; i++) {
+      c = c1[i]; d = c1[i + 1]
+      if (c == " " || c == "\t") { endw(); continue }
+      if (c == "#" && !inw) { while (i < n && c1[i + 1] != "\n") i++; continue }
+      if (c == "\n" || c == ";") { if (c == ";" && d == ";") bail(); endc(c); if (bad) exit; continue }
+      if (c == "&" && d == ">") { begin(); endw(); k--; i++; if (c1[i + 1] == ">") i++; if (c1[i + 1] ~ /[(<&]/) bail(); rd = 1; if (k < 0) k = 0; continue }
+      if (c == "&" || c == "|") {
+        a = i; o = c
+        if (d == c) { o = c c; i++ } else if (c == "|" && d == "&") i++
+        j = i; i = a; endc(o == "|" ? "|" : o); if (bad) exit; i = j
+        if (piped != (o == "|")) piped = (o == "|")
+        continue
+      }
+      if (c == ">" || c == "<") {
+        if (c == "<" && d ~ /[<(]/ || c == ">" && d == "(") bail()
+        if (inw && w ~ /^[0-9]+$/ && !q) { inw = 0; w = "" } else endw()
+        if (rd) bail()
+        while (c1[i + 1] ~ /[>&|]/) i++
+        if (c1[i + 1] == "(") bail()
+        rd = 1; continue
+      }
+      if (c == "(" || c == ")" || c == "`") bail()
+      begin()
+      if (c == "\\") {
+        if (d == "\n") { i++; if (w == "" && !q) inw = 0; continue }
+        if (i == n) bail()
+        q = 1; i++; add(d); continue
+      }
+      if (c == "\047") {
+        q = 1
+        for (i++; i <= n && c1[i] != "\047"; i++) add(c1[i])
+        if (i > n) bail()
+        continue
+      }
+      if (c == "\"") {
+        q = 1
+        for (i++; i <= n && c1[i] != "\""; i++) {
+          c = c1[i]
+          if (c == "\\") { i++; add(c1[i]); continue }
+          if (c == "`") bail()
+          if (c == "$") {
+            x = 1
+            if (c1[i + 1] == "(") {
+              # Chỉ `$(cat <<\047EOF\047` … `EOF` … `)`: cat in lại chữ của here-doc có dấu kết thúc trong nháy, không chạy gì.
+              h = ""
+              for (j = i; j <= n && c1[j] != "\n" && j < i + 40; j++) h = h c1[j]
+              if (h !~ /^[$]\(cat <<(\047[A-Za-z_][A-Za-z_]*\047|"[A-Za-z_][A-Za-z_]*")$/) bail()
+              gsub(/^[$]\(cat <<.|.$/, "", h)
+              e = ""; f = 0
+              for (j++; j <= n; j++) {
+                if (c1[j] == "\n") { if (e == h) { f = 1; break } e = ""; continue }
+                if (length(e) <= length(h)) e = e c1[j]
+              }
+              if (!f) bail()
+              while (c1[j] ~ /[ \t\n]/) j++
+              if (c1[j] != ")") bail()
+              i = j; add("_"); continue
+            }
+          }
+          add(c)
+        }
+        if (i > n) bail()
+        continue
+      }
+      if (c == "$") { if (d !~ /[A-Za-z_0-9?#*@{!-]/) { if (d ~ /[(\047"]/) bail() } x = 1 }
+      if (c == "{" && c1[i - 1] == "$") { for (j = i + 1; c1[j] ~ /[A-Za-z0-9_]/; j++); if (c1[j] != "}") bail() }
+      if (c ~ /[*?\[{~]/) x = 1
+      add(c)
+    }
+    i = n + 1
+    endc("")
+    if (bad) exit
+    print (sw && !dead && last > sw ? name : "-")
+    for (i = 1; i <= n; i++) {
+      if (i in M) { printf "%s", M[i]; i = Mz[i]; continue }
+      printf "%s", c1[i]
+    }
+    print ""
+  }'
+nl0=$'\n'
+if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
+  plain=""
+  case "$raw" in
+    *dry-run* | *git*[cC]ommit* | *'git push '*-*n* | *'git clean '*-*n*) plain=1 ;;
+    *'git checkout '* | *'git switch '*) case "$raw" in *push* | *merge*) plain=1 ;; esac ;;
+  esac
+  if [ -n "$plain" ]; then
+    budget
+    plain="$(printf '%s\n' "$raw" | LC_ALL=C awk -v main="^$MAIN_BR\$" "$PLAIN")"
+    nb="${plain%%"$nl0"*}"
+    if [ -n "$plain" ] && [ "$nb" != "$plain" ]; then
+      cmd="${plain#*"$nl0"}"
+      raw="$cmd"
+      if [ "$nb" != - ]; then
+        [ -n "$base_read" ] || base_branch="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch)"
+        [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+        # Chỉ thay khi đọc được nhánh và đó là nhánh chính: nhánh lúc push là nhánh mới.
+        if text_grep "$base_branch" -Eqx -- "$MAIN_BR"; then
+          base_branch="$nb"
+          base_read=1
+        fi
+      fi
+    fi
+  fi
+fi
 # rule <mẫu> <lý do>: gom luật; sau luật cuối, một lần grep với mọi mẫu lấy dòng khớp đầu tiên, rồi mới xét từng luật theo
 # thứ tự trên dòng đó (cmd gồm nhiều dạng của lệnh, 24 lần quét cả cmd từng mất vài giây với lệnh dài). LC_ALL=C: mọi mẫu là
 # ASCII, và grep -Ei ở locale UTF-8 chậm bậc hai trên dòng nối rất dài (luật refspec `:` trên 253 KB mất 10 giây).
@@ -281,7 +488,6 @@ grep_lc() {
   LC_ALL=C text_grep "$1" -q -- "$HIB" && GL="$LC0"
   return 0
 }
-tool="$(json_get "$input" tool_name)"
 # join_lines <lệnh> <dấu nối> <join|keep>: dòng có dòng sau mà kết thúc bằng dấu nối (xét lần lượt từng ký
 # tự của <dấu nối>) thì bỏ dấu đó cùng xuống dòng, thay bằng dấu cách (join), hoặc chỉ bỏ dấu và giữ xuống
 # dòng (keep, khi đó dấu kế tiếp cũng được bỏ). \\ là dấu \ thật, không phải dấu nối. Dùng awk, không dùng
