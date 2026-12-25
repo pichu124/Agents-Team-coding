@@ -60,6 +60,31 @@ git_branch() { # git_branch [đối số git…]: mặc định là tên nhánh 
   [ "$rc" -lt 129 ] || printf '?'
   return 0
 }
+# dead_grep <chuỗi> <đối số grep…>: như text_grep, nhưng với chuỗi dài thì grep chưa xong ở giây GDEAD bị giết và mã trả về
+# là 129 trở lên, người gọi hỏi với lý do ngân sách. Một lần so mọi luật trên lệnh 199 KB là bước dài nhất của guard (1,2
+# giây với grep BSD ở máy 4 CPU, chiếm một phần năm thời gian); runner macOS chậm từng đẩy cả lượt quá 10 giây.
+dead_grep() {
+  local t=$((GDEAD - SECONDS - 1)) gp wp rc
+  if [ "${#1}" -le 32768 ]; then
+    text_grep "$@"
+    return
+  fi
+  [ "$t" -ge 1 ] || return 143
+  set -m
+  text_grep "$@" &
+  gp=$!
+  { sleep "$t"; kill -- -"$gp" 2>/dev/null || kill "$gp"; } >/dev/null 2>&1 &
+  wp=$!
+  wait "$gp"
+  rc=$?
+  kill "$wp" 2>/dev/null
+  return "$rc"
+}
+# grep_rc <mã>: mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp) hay bị giết vì hết giờ, không phải "không khớp".
+grep_rc() {
+  [ "$1" -lt 129 ] || ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+  [ "$1" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+}
 # cd_scan <dạng> <locale> <mẫu>: in các cd của một dạng lệnh (grep quét cd rồi CDCUT), mỗi dòng một, như cách gọi thẳng;
 # chưa xong ở giây GDEAD thì cả pipeline bị giết và in thêm dòng `?` (CDCUT không bao giờ in dòng đó), người gọi hỏi với
 # lý do ngân sách. Một lần grep không ngắt được bằng mốc mà có thể bậc hai theo độ dài lệnh (tiền tố gán biến của CDA với
@@ -963,15 +988,14 @@ if [ -n "$more" ]; then
   srule "(docker|podman)${O}${S}+volume${S}+(rm|remove|prune)|((docker|podman)${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
   srule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive|sync${S}[^;&|]*--delete)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
 fi
-hits="$(LC_ALL=C text_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
-# Mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp), không phải "không khớp".
-[ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+hits="$(LC_ALL=C dead_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
+grep_rc "$?"
 if [ -z "$hits" ] && [ -n "$more" ]; then
   seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|checkout|switch|stash|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
   if [ -n "$SG" ]; then
     budget
-    hits="$(LC_ALL=C text_grep "$SG" -Ei -m 1 "${seg_e[@]}")"
-    [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+    hits="$(LC_ALL=C dead_grep "$SG" -Ei -m 1 "${seg_e[@]}")"
+    grep_rc "$?"
   fi
   # Hai dạng đi qua pipe hay nhiều câu lệnh trong một chuỗi: so trên cả lệnh, mẫu ngắn.
   if [ -z "$hits" ]; then
