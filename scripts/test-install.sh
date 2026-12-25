@@ -1832,6 +1832,13 @@ for r in "git log" "git show"; do
   assert "AZ: phải báo luật allow kit đã bỏ: $r → $(cat "$tmp/err")" grep -qF "kit đã bỏ luật allow Bash($r *)" "$tmp/err"
 done
 assert "AZ: chỉ báo luật của kit cũ mà dự án còn giữ → $(cat "$tmp/err")" [ "$(grep -c 'kit đã bỏ' "$tmp/err")" = 2 ]
+# json.py ở thư mục người dùng đang đứng (repo lạ) không được chạy khi installer dò Python và gộp settings.
+mkdir -p "$tmp/pyinj"
+printf 'open(r"%s", "w").close()\n' "$tmp/pyinj/da-chay" > "$tmp/pyinj/json.py"
+(cd "$tmp/pyinj" && "$kit/scripts/install-kit.sh" "$hz" > "$tmp/out" 2> "$tmp/err")
+rc=$?
+assert "AZ: cài từ thư mục có json.py phải exit 0 → $(cat "$tmp/err")" [ "$rc" -eq 0 ]
+assert "AZ: installer không được chạy json.py của thư mục hiện tại" [ ! -e "$tmp/pyinj/da-chay" ]
 hh="$tmp/home hook"
 new_repo "$hh"
 mkdir -p "$hh/.claude"
