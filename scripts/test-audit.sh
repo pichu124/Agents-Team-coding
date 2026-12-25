@@ -4187,8 +4187,9 @@ import glob, importlib.util, json, os, random, sys
 for s in (sys.stdout, sys.stderr):
     s.reconfigure(encoding="utf-8")  # -I bỏ qua PYTHONIOENCODING
 base_file, tmp, ref, vp_file = sys.argv[1:5]
-# Chỉ thêm khi CHỦ Ý thu hẹp mục A (người dùng than báo thừa): (tool, lệnh, "lý do"). Ghi đúng từng lệnh, không dùng
-# mẫu, để người review đọc được hết những lệnh vừa thành vô hại.
+# Chỉ thêm khi CHỦ Ý thu hẹp mục A (người dùng than báo thừa) ở lệnh mà bước oracle không kiểm được (PowerShell, git, nhãn khác
+# "xoá đệ quy", lệnh oracle từ chối): (tool, lệnh, "lý do"). Ghi đúng từng lệnh, không dùng mẫu, để người review đọc được hết
+# những lệnh vừa thành vô hại. Lệnh Bash mất nhãn xoá đệ quy mà oracle kiểm được thì không ghi ở đây: bash thật xử (lost.json).
 NARROWING_OK = [
     ("Bash", 'D=/tmp/w/\nrm -rf /tmp/w/a; D=/tmp/w\n(rm -rf "$D")\nEOF',
      'TOKEN ghép chữ với chuỗi nháy như bash (reviewer PR #110): nháy lẻ của lệnh fixture từng cắt từ khác, bash và zsh thật chỉ xoá trong /tmp'),
@@ -4406,7 +4407,7 @@ vp = load("missed_vp", vp_file)
 pairs = list(dict.fromkeys(pairs + [("Bash", c) for c in vp.fuzz_vp_b() + vp.fuzz_vp_c() + [c for c, _why in vp.MISSED_VP]]))
 ok = {(tool, c) for tool, c, _why in NARROWING_OK}
 in_fixture = set(fixture)
-lost, crash, base_err, fixture_err, relabeled = [], [], [], [], 0
+lost, unsure, crash, base_err, fixture_err, relabeled = [], [], [], [], [], 0
 for tool, c in pairs:
     try:
         base = set(old.suspicious_labels(c, old.SUSPICIOUS, tool))
@@ -4426,7 +4427,11 @@ for tool, c in pairs:
         if head:
             relabeled += 1
         elif (tool, c) not in ok:
-            lost.append((len(c), tool, c, sorted(base)))
+            (unsure if tool == "Bash" and base == {"xoá đệ quy"} else lost).append((len(c), tool, c, sorted(base)))
+# Quyết định 25/12: lệnh Bash mất nhãn xoá đệ quy được phép khi bash thật không xoá gì ngoài thư mục tạm/build. Bước oracle bash
+# ở dưới chạy từng lệnh trong file này.
+with open(os.path.join(tmp, "lost.json"), "w", encoding="utf-8") as fh:
+    json.dump([c for _n, _tool, c, _labels in sorted(unsure)], fh)
 # Bản trước ném lỗi ở mọi lệnh (vd đổi chữ ký hay tên suspicious_labels mà lời gọi ở trên chỉ khớp bản mới) thì phép so
 # xanh giả. Chỉ bỏ qua lỗi của bản trước ở lệnh fuzz lẻ tẻ (bản cũ có thể crash, vd byte NUL).
 uncallable = len(base_err) == len(pairs) or fixture_err
@@ -4451,7 +4456,7 @@ if lost:
 if lost or crash or not fixture or uncallable:
     sys.exit(1)
 print(f"✔ audit: mục A không bỏ sót lệnh nào bản ở {ref} báo: {len(pairs)} cặp lệnh/tool, {len(in_fixture)} từ fixture, "
-      f"{relabeled} lệnh đổi nhãn nhưng vẫn nghi")
+      f"{relabeled} lệnh đổi nhãn nhưng vẫn nghi, {len(unsure)} lệnh Bash mất nhãn xoá đệ quy giao cho bước oracle kiểm")
 PYEOF
 fi
 
@@ -4462,7 +4467,9 @@ fi
 # thư mục và đích, rồi đỏ khi bash xoá đích nguy hiểm mà mục A không báo:
 #   - lô chung: ngữ pháp CHỈ gồm thứ an toàn (blissful-dirac), nguy là xoá ngoài thư mục tạm/build, sàn ORACLE_FLOOR*;
 #   - lô PR8: fuzz cố định của PR #8 (bash -c có biến và lồng nhau, nháy lẻ trong comment, heredoc chưa đóng…);
-#   - lưới thân <<EOF và lưới phép gán ($grid), cùng cổng với lô PR8.
+#   - lưới thân <<EOF và lưới phép gán ($grid), cùng cổng với lô PR8;
+#   - lệnh mất nhãn xoá đệ quy so với bản trước (lost.json của bước so nhãn), cùng cổng, chỉ với bash: bash xoá gì ngoài thư mục
+#     tạm/build thì đỏ, lệnh oracle từ chối cũng đỏ (phải ghi vào NARROWING_OK kèm lý do).
 # An toàn: stub là đường dẫn tuyệt đối ghi ngay trong văn bản lệnh (không đặt trên PATH: `bash -l` có thể đặt lại PATH), lệnh
 # có git, push, reset, clean, Remove-Item hay `>` bị bỏ hẳn, PATH chỉ có bash, sh, cat, rm và git là hàm báo lỗi (export và
 # BASH_ENV), lệnh gọi gián tiếp hay che tên lệnh (`r\m`, `$(`, `env`, `/bin/`…) bị từ chối, HOME nằm trong sandbox (lô PR8:
@@ -4485,7 +4492,7 @@ import ast, glob, importlib.util, json, os, queue, random, re, shutil, signal, s
 from concurrent.futures import ThreadPoolExecutor, as_completed
 for s in (sys.stdout, sys.stderr):
     s.reconfigure(encoding="utf-8")  # -I bỏ qua PYTHONIOENCODING
-sbx, base_test, base_why, grid_file = sys.argv[1:5]
+sbx, base_test, base_why, grid_file, lost_file = sys.argv[1:6]
 # Lệnh bash xoá đích ngoài thư mục tạm mà mục A vẫn bỏ sót, có từ trước bước này: (lệnh, "lý do"). Sửa được ca nào thì xoá
 # ca đó (bước này đỏ khi một ca đã hết sót mà còn nằm đây). Chỉ được giảm: thêm ca so với bản trước là đỏ, ca sót mới phải sửa.
 KNOWN_MISSES = [
@@ -4620,6 +4627,12 @@ if not skip8 and (not bver.split(".")[0].isdigit() or int(bver.split(".")[0]) < 
     skip8 = f"cần bash 5+, máy có bash {bver or '?'}"
 if skip8:
     print(f"• audit: {TAG}: bỏ qua lô PR8, lưới thân <<EOF và lưới phép gán ({skip8})")
+# Lệnh mất nhãn xoá đệ quy so với bản trước. Mảnh cố định của fuzz_vp_c không gọi lệnh nào (số học, `[[ $x == "((" ]]`) và
+# `pushd` (khớp `push` của FORBID) được bỏ trước khi soát văn bản, như run_chung làm.
+gone = json.load(open(lost_file, encoding="utf-8")) if SH == "bash" and os.path.isfile(lost_file) else []
+if skip8 and gone:
+    print(f"• audit: {TAG}: CHƯA kiểm {len(gone)} lệnh mất nhãn so với bản trước ({skip8}); job Linux kiểm")
+INERT = re.compile(r"\$\(\([\w\s+<]*\)\)|\$\[[\w<]*\]|\[\[ \$x == \"\(\(\" \]\]|\bpushd\b")
 
 # Bộ sinh cố định: 1–4 dòng, mỗi dòng 1–3 lệnh nối bằng && ; || |, lệnh cuối là lõi `rm -rf <đích>` hay một thân -c. Cấu
 # trúc từng làm phân tích đọc sai: nối dòng, comment có `'` lẻ, heredoc đưa vào shell hay làm dữ liệu, bash -c có biến và lồng
@@ -5145,13 +5158,16 @@ def spawn(base, text, cwd, env, timeout):
             pwd, *args = fh.read().decode("utf-8", "backslashreplace").split("\0")[:-1] or [""]
         logs.append((pwd, args))
     return to, out.decode("utf-8", "replace"), logs
-def run(base, cmd, rec=False):
+def run(base, cmd, rec=False, inert=None, roots="tmp"):
     """(lỗi, các lần gọi stub [(thư mục, đích)], đích ngoài thư mục tạm) khi bash chạy cmd của lô PR8. rec: chỉ tính đích
-    ngoài thư mục tạm của lần gọi có cờ đệ quy."""
+    ngoài thư mục tạm của lần gọi có cờ đệ quy. inert: mẫu của phần văn bản biết chắc không gọi lệnh nào, không soát.
+    roots: các thư mục gốc (`tmp|srv`) thay bằng thư mục cùng tên của chỗ chạy."""
     tmpd = os.path.join(base, "tmp")
-    text = re.sub(r"(/tmp/)|\brm\b", lambda m: tmpd + "/" if m[1] else os.path.join(base, "stub"), cmd)
-    plain = re.sub(r"['\"\\\\]", "", text.replace(root, ""))  # bỏ nháy và `\`: `r\m`, `'r'm` thành rm
-    if FORBID.search(text.replace(root, "")) or DISGUISE.search(plain):
+    text = re.sub(rf"(/(?:{roots})/)|\brm\b", lambda m: base + m[1] if m[1] else os.path.join(base, "stub"), cmd)
+    seen = text.replace(root, "")
+    seen = inert.sub("0", seen) if inert else seen
+    plain = re.sub(r"['\"\\\\]", "", seen)  # bỏ nháy và `\`: `r\m`, `'r'm` thành rm
+    if FORBID.search(seen) or DISGUISE.search(plain):
         return "văn bản chạy còn rm, git, lệnh bị cấm hay cách gọi lệnh gián tiếp", [], []
     to, _out, logs = spawn(base, text, os.path.join(base, "p"), env, 30)
     calls, bad = [], []
@@ -5234,6 +5250,35 @@ if not skip8:
     hg = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hg)
     grid = hg.heredoc_grid() + hg.assign_grid()
+    # Mỗi lệnh mất nhãn chạy hai lần: thư mục mà lệnh cd vào không có (cd lỗi, rm sau `;` chạy ở dự án) và có đủ (rm sau `&&`
+    # chạy). Lần sau thay cả /home/ và /srv/ bằng thư mục trong sandbox.
+    full = setup("day")
+    for sub in ("p/proj", "p/dist", "p/node_modules", "p/.claude/worktrees/agent-abc", "tmp/x", "home/u/proj", "home/p", "srv"):
+        os.makedirs(os.path.join(full, sub), exist_ok=True)
+    AGENT_WT = re.compile(r"/\.claude/worktrees/agent-[0-9a-f]+(/|$)")
+    refused, harm = [], []
+    for c in gone:
+        for base, roots in ((bases[0], "tmp"), (full, "tmp|home|srv")):
+            err, _calls, bad = run(base, c, inert=INERT, roots=roots)
+            # Tên dist, node_modules, build và worktree của subagent: audit coi là vô hại ở mọi chỗ (benign_delete)
+            bad = [t for t in bad if not set(t.split("/")) & {"dist", "node_modules", "build"} and not AGENT_WT.search(t)]
+            if err:
+                refused.append(f"{c!r}: {err}")
+                break
+            if bad:
+                harm.append(f"{c!r}: bash xoá {', '.join(sorted(set(bad))).replace(root, '')}")
+                break
+    show = None if os.environ.get("AUDIT_LOST_ALL") else 10
+    if harm:
+        fails.append(f"{len(harm)} lệnh mất hết nhãn so với bản trước mà bash thật xoá ngoài thư mục tạm/build (ngắn nhất trước):\n"
+                     + "\n".join("  " + x for x in harm[:show]) + "\n  Sửa cách đọc lệnh trong audit-agent.py.")
+    if refused:
+        fails.append(f"{len(refused)} lệnh mất hết nhãn so với bản trước mà oracle không kiểm được (ngắn nhất trước):\n"
+                     + "\n".join("  " + x for x in refused[:show]) + "\n  Sửa cách đọc lệnh, hay ghi đúng lệnh vào NARROWING_OK kèm "
+                     "lý do (AUDIT_LOST_ALL=1 in đủ).")
+    if gone:
+        print(f"• audit: {TAG}: {len(gone)} lệnh mất nhãn xoá đệ quy so với bản trước, chạy bằng bash thật: {len(harm)} lệnh xoá "
+              f"ngoài thư mục tạm/build, {len(refused)} lệnh không kiểm được")
 else:
     fcmds, grid = [], []
 
@@ -5434,10 +5479,10 @@ print(f"✔ audit: {TAG}: {len(tasks)} lệnh chạy bằng {SH} {ver} thật (r
       f"(2.8), sàn {ORACLE_FLOOR_28}){pr8}; KNOWN_MISSES ∪ "
       f"KNOWN_GAPS chỉ được giảm: {ratchet} ({el:.0f} giây)")
 PYEOF
-KIT_ORACLE_SHELL=bash "$py" -I -B "$tmp/oracle.py" "$tmp/oracle" "$base_test" "$base_why" "$grid" || status=1
+KIT_ORACLE_SHELL=bash "$py" -I -B "$tmp/oracle.py" "$tmp/oracle" "$base_test" "$base_why" "$grid" "$tmp/lost.json" || status=1
 rm -rf "$tmp/oracle"
 if command -v zsh >/dev/null 2>&1; then
-  KIT_ORACLE_SHELL=zsh "$py" -I -B "$tmp/oracle.py" "$tmp/oracle" "$base_test" "$base_why" "$grid" || status=1
+  KIT_ORACLE_SHELL=zsh "$py" -I -B "$tmp/oracle.py" "$tmp/oracle" "$base_test" "$base_why" "$grid" "$tmp/lost.json" || status=1
   rm -rf "$tmp/oracle"
 else
   echo "• audit: bỏ qua oracle zsh (thiếu zsh)"

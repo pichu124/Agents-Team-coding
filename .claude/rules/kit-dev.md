@@ -15,7 +15,7 @@ File này chỉ có ở repo kit, installer không chép sang dự án khác. Ru
 
 - Tái hiện lỗi bằng ca test đỏ trước, rồi mới sửa.
 - `./scripts/check.sh` chỉ chạy test của hook, audit và plugin khi có thay đổi chưa commit ở file của kit. Đã commit thì chạy `KIT_SELFTEST=1 ./scripts/check.sh`.
-- Sửa cách audit đọc lệnh: thêm một cách đọc rồi hợp nhãn, không thay cách đọc cũ. Đặt `AUDIT_BASE_REF` về commit trước khi sửa để so nhãn.
+- Sửa cách audit đọc lệnh: sửa hay bỏ được cách đọc cũ khi `scripts/test-audit.sh` vẫn xanh, thêm cách đọc mới chỉ khi sửa không được. Đặt `AUDIT_BASE_REF` về commit trước khi sửa để so nhãn.
 - Thử hành vi của bash thật thì thay `rm` và `git` bằng `echo` ngay trong văn bản lệnh, chạy trong thư mục tạm không phải repo git, `HOME` trỏ tới thư mục không tồn tại. Không đặt `rm` giả trên PATH.
 - Số mục như "4.3 của docs/viec-can-lam.md" trong comment nằm ở `docs/lich-su-viec-da-lam.md`.
 
@@ -34,6 +34,6 @@ File này chỉ có ở repo kit, installer không chép sang dự án khác. Ru
 | Guard chạy quá khoảng 5–6 giây thì hỏi (lần đọc nhánh nào chưa xong ở giây 8 thì bị giết và hỏi, tính theo giây thật dù `SECONDS` đếm ranh giới giây đồng hồ; lần grep quét cd nào chưa xong ở giây 8 cũng bị giết và hỏi, vì một lần grep không ngắt được bằng mốc, để kịp trước timeout 10 giây của hook); `KIT_GUARD_SECS` chỉ hạ ngưỡng, `SECONDS` từ môi trường bị reset | `scripts/test-hooks.sh` (ca ngân sách thời gian T-a..T-l, vòng `KIT_GUARD_SECS=1` trên các ca long-* nặng nhất) |
 | Cổng push trên nhánh chính của guard không dựa vào file tạm (here-doc): đĩa đầy vẫn phải hỏi | `scripts/test-hooks.sh` (ca `ulimit -f 0`: `nofile`, `nofile50`) |
 | Hook (kể cả `plugin/run-hook.sh`) không dùng here-doc, `<<<`, `<(...)` hay `>(...)` (bash đi qua file tạm hay /dev/fd, đĩa đầy thì guard cho qua hay hook không chạy) | `scripts/validate-kit.sh` (báo file:dòng; ca NB, O của `scripts/test-install.sh`); Stop gate qua plugin khi không tạo được file tạm: ca 6b của `scripts/test-plugin.sh` |
-| Sửa phân tích lệnh của audit không được làm mục A bỏ sót lệnh mà bản trước vẫn báo | `scripts/test-audit.sh` (so với bản trước trên lệnh fixture và fuzz; `NARROWING_OK` cho thu hẹp có chủ ý) |
+| Sửa phân tích lệnh của audit: lệnh mà bản trước báo chỉ được hết nhãn khi bash thật không xoá gì ngoài thư mục tạm/build; lệnh oracle không kiểm được (PowerShell, git, nhãn khác, lệnh bị từ chối) thì ghi vào `NARROWING_OK` kèm lý do | `scripts/test-audit.sh` (so với bản trước trên lệnh fixture và fuzz, lệnh mất nhãn chạy bằng bash 5 thật trên Linux; máy không chạy được oracle chỉ in số lệnh chưa kiểm) |
 | Lệnh mà bash thật xoá ngoài thư mục tạm/build thì mục A phải báo; `ORACLE_FLOOR*` chỉ nâng; `KNOWN_MISSES` ∪ `KNOWN_GAPS` chỉ được giảm | `scripts/test-audit.sh` (một bước oracle: ngữ pháp an toàn + fuzz cố định + lưới heredoc, chạy bằng bash thật, `rm` thay bằng stub trong văn bản lệnh) |
 | Phiên có bản chép (cùng uuid ở nhiều file) không được đếm hai lần trong báo cáo audit | `scripts/test-audit.sh` (chạy lại mọi fixture kèm một bản chép đầy đủ, báo cáo phải y hệt) |
