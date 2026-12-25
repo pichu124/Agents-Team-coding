@@ -441,7 +441,7 @@ seg() {
           q = substr(l, RSTART, RLENGTH); if (q ~ /[;&|]/) q = substr(q, 1, 1) "_" substr(q, 1, 1)
           o = o substr(l, 1, RSTART - 1) q; l = substr(l, RSTART + RLENGTH) }
         if (o l != $0) print o l }' |
-    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!s[$0]++')"
+    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!seen[$0]++')"
   # Dưới pipefail, mã 1 là grep không thấy từ khoá.
   [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
   n=${#SG}
@@ -1848,6 +1848,7 @@ if [ -n "$gate" ]; then
               O) on="" ;;
               -) on="$was" ;;
               P) [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
+              *) [ -e "${cwd:-.}/${m#??}" ] || on="" ;;
             esac
             [ -n "$reason" ] && break
           done
