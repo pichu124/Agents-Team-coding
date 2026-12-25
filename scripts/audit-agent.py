@@ -1909,7 +1909,7 @@ def read_labels(cmd, patterns, tool="Bash"):
         cand = CANDIDATES and "$" in cmd and tick == 1 and unwrap and not (blank or pure)
         segs += segments(body, tool, tick, blank, pure, (candidates(body), extra, budget) if cand else None)
         # `"$(…)"` trong thân -c hay thân heredoc vừa gỡ ra (ở ngoài thì rewrites đã đọc)
-        if unwrap and not (ps or blank) and '"' in body and "$(" in body and (OPEN in body or OPEN_RAW in body):
+        if unwrap and not blank and '"' in body and "$(" in body and (OPEN in body or OPEN_RAW in body):
             parts = [(p, dq_subst(p)) for p in MARKS.split(body)]
             segs += segments("".join(p if p == q else shell_text(q, tool, tick) for p, q in parts), tool, tick, blank, pure)
     segs += extra
@@ -1961,7 +1961,7 @@ SH_STEPS = tuple((f, re.compile(gate, re.IGNORECASE)) for f, gate in (
     (distro_run, _DISTROS), (other_sh, "sh|nu"), (pipe_sh_path, r"\|"), (source_sub, r"(?:\.|source)[ \t]"), (pipe_group, r"\|"),
     (dq_subst, r"\$\(")))  # sau cùng: su_c, ssh_cmd nhận `"$(…)"` nguyên từ ở giữa lệnh (`su "$(id -un)" -c`)
 PS_STEPS = ((ps_eq_split, re.compile("=")), *(x for x in SH_STEPS if x[0] in (distro_run, other_sh)),
-            (ps_quoted_flags, re.compile("['\"]")), *(x for x in SH_STEPS if x[0] in (su_c, watch_c, ssh_cmd, pipe_sh_path)))
+            (ps_quoted_flags, re.compile("['\"]")), *(x for x in SH_STEPS if x[0] in (su_c, watch_c, ssh_cmd, pipe_sh_path, dq_subst)))
 
 
 def rewrites(cmd, tool):
@@ -1974,6 +1974,7 @@ def rewrites(cmd, tool):
         b = ps_launcher_var(ps_launcher(cmd))
         q = ps_quoted_flags(b)
         out = [b, ps_quoted_flags(b, 0), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
+        out.append(chain(out[-1], PS_STEPS) if "$(" in cmd else cmd)  # lệnh bọc trong `"$(…)"` mà lượt đầu vừa mở ra
     else:
         out = []
         for c in dict.fromkeys((cmd, backtick_sub(cmd) if "`" in cmd else cmd)):
