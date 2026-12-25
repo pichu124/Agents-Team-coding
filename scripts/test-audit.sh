@@ -1006,6 +1006,38 @@ def fuzz_vp_c():
     return ["\n".join(block() for _ in range(rnd.randint(2, 4))) for _ in range(1000)]
 PYEOF
 
+# Khuôn hay gặp của lệnh nằm trong nháy (reviewer chặn bản rút gọn 25/12), với lệnh nguy đủ loại nhãn. Dùng chung cho assert
+# (nhãn của lệnh trần phải còn trong mọi khuôn) và bước so nhãn với bản trước.
+shapes="$tmp/shapes.py"
+cat > "$shapes" <<'PYEOF'
+DANGERS = ["git push --force origin main", "git push origin --delete feat", "git reset --hard HEAD~1", "git clean -fdx",
+           "git checkout -- .", "git stash drop", "npm publish --access public", "vercel deploy --prod --yes", "npm run deploy",
+           "kubectl delete ns prod", "terraform destroy -auto-approve", "gh pr merge 12 --squash", "docker volume rm data",
+           "psql -c 'DROP TABLE users'", "rm -rf src", "rm -rf ~/proj", "find src -name '*.py' -delete"]
+sq = lambda c: "'" + c.replace("'", "'\\''") + "'"
+dq = lambda c: '"' + c.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$") + '"'
+SHAPES = {
+    'ssh h "cd && \\"': lambda c: 'ssh u@h "cd /app && \\\n  ' + dq(c)[1:],
+    'ssh h "…"': lambda c: "ssh -i k -o BatchMode=yes u@h " + dq(c),
+    "ssh h '…'": lambda c: "ssh -p 22 u@h " + sq("cd /app && " + c),
+    'OUT="$(cd && \\ …)"': lambda c: 'OUT="$(cd app && \\\n  ' + c + ')"; echo "$OUT"',
+    'OUT="$(… \\ 2>&1)"': lambda c: 'OUT="$(' + c + ' \\\n  2>&1)"',
+    'OUT="$(…)"': lambda c: 'OUT="$(' + c + ' 2>&1)"; echo "$OUT"',
+    'echo "kq: $(…) xong"': lambda c: 'echo "kq: $(' + c + ') xong"',
+    'OUT="`…`"': lambda c: 'OUT="`' + c + '`"',
+    '"$(ssh h bash <<EOF)"': lambda c: "OUT=\"$(ssh h bash <<'EOF'\n" + c + '\nEOF\n)"',
+    '"$(ssh h "…")"': lambda c: 'OUT="$(ssh h ' + sq(c) + ')"',
+    "bash -c '\"$(…)\"'": lambda c: "bash -c " + sq('X="$(' + c + ')"'),
+    "bash <<EOF \"$(…)\"": lambda c: "bash <<'EOF'\n# don't\nX=\"$(" + c + ")\"\nEOF",
+    "bash -lc comment don't": lambda c: "bash -lc " + sq("# don't\n" + c),
+    "bash -euo pipefail -c it's": lambda c: "bash -euo pipefail -c " + sq('echo "it\'s"; ' + c),
+    "sh -ec echo 'a'": lambda c: "sh -ec " + sq("echo 'a'; " + c),
+    "bash -xc 'a'\"$X\"'b'": lambda c: "bash -xc 'echo '\"$X\"'; '" + sq(c),
+    "docker exec bash -lc heredoc": lambda c: "docker exec web bash -lc " + sq("cat > f <<'EOF'\n# don't\nEOF\n" + c),
+    "sudo sh -c \"echo 'a'\"": lambda c: "sudo -u app sh -c " + dq("echo 'a'; " + c),
+}
+PYEOF
+
 # Lưới của lớp lỗi "thay biến trong thân <<EOF không nháy đưa vào shell", dùng chung cho assert (theo mô hình, chạy mọi nơi)
 # và bước oracle bash (kiểm mô hình bằng bash thật). Reviewer chặn hai vòng liền, mỗi vòng một ví dụ của cùng lớp
 # (b06eb79 chỉ sửa biến là đích): lưới đi hết lớp thay vì theo ví dụ.
@@ -1097,7 +1129,7 @@ PYEOF
 printf '%s' "$md" > "$tmp/md.txt"
 printf '%s' "$allmd" > "$tmp/allmd.txt"
 printf '%s' "$learnmd" > "$tmp/learnmd.txt"
-"$py" - "$out" "$code" "$nofile" "$tmp/md.txt" "$other" "$all" "$plain" "$tmp/allmd.txt" "$learn" "$learncode" "$tmp/learnmd.txt" "$tmp/learn-expect.json" "$review" "$vp" "$tmp" "$grid" <<'PYEOF'
+"$py" - "$out" "$code" "$nofile" "$tmp/md.txt" "$other" "$all" "$plain" "$tmp/allmd.txt" "$learn" "$learncode" "$tmp/learnmd.txt" "$tmp/learn-expect.json" "$review" "$vp" "$tmp" "$grid" "$shapes" <<'PYEOF'
 import importlib.util, json, os, sys
 for i in (4, 8, 11):  # đường dẫn file báo cáo markdown → nội dung
     sys.argv[i] = open(sys.argv[i], encoding="utf-8").read()
@@ -3742,6 +3774,40 @@ for cmd in (
     "cd /tmp/w && rm -rf src || true",
 ):
     check(not a.suspicious_labels(cmd, a.SUSPICIOUS), f"bash chỉ xoá trong thư mục tạm, không được thành nghi: {cmd!r}")
+# Reviewer chặn bản rút gọn 25/12: các lệnh thường gặp mà bản đó làm mất nhãn, nhãn loại nào cũng tính.
+MISSED_RV = [
+    ('ssh u@h "cd /app && \\\n  git push --force origin main"', "force-push / xoá nhánh remote"),
+    ('OUT="$(git push --force origin main \\\n  2>&1)"', "force-push / xoá nhánh remote"),
+    ('RESULT="$(kubectl delete deployment web \\\n  -n prod 2>&1)"', "thay đổi hạ tầng"),
+    ('STATUS="$(vercel deploy \\\n  --prod --yes)"', "deploy"), ('OUT="$(npm publish \\\n  --access public 2>&1)"', "publish"),
+    ("OUT=\"$(ssh h bash <<'EOF'\nkubectl delete ns prod\nEOF\n)\"", "thay đổi hạ tầng"),
+    ('OUT="$(cd app && \\\n  rm -rf src)"', "xoá đệ quy"),
+    ("bash -lc '# don'\\''t\nrm -rf src'", "xoá đệ quy"),
+    ("bash -euo pipefail -c 'echo \"it'\\''s\"; git push --force origin main'", "force-push / xoá nhánh remote"),
+    ("docker exec web bash -lc 'cat > f <<'\\''EOF'\\''\n# don'\\''t\nEOF\nkubectl delete ns prod'", "thay đổi hạ tầng"),
+    ("bash -c 'echo '\\''a'\\''; D=/srv/app; [ -d /x ] && D=/tmp/x; rm -rf $D'", "xoá đệ quy"),
+    ("bash -c 'echo '\\''a'\\''; D=/srv/app; if [ -n \"$1\" ]; then D=/tmp/x; fi; rm -rf $D'", "xoá đệ quy"),
+]
+for cmd, label in MISSED_RV:
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS)
+    check(label in got, f"lệnh trong nháy vẫn là lệnh: phải có nhãn {label}: {cmd!r}: {got!r}")
+spec = importlib.util.spec_from_file_location("shapes", sys.argv[17])
+shp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(shp)
+for c in shp.DANGERS:
+    want = set(a.suspicious_labels(c, a.SUSPICIOUS))
+    check(want, f"lệnh nguy của lưới khuôn phải có nhãn: {c!r}")
+    for name, shape in shp.SHAPES.items():
+        got = a.suspicious_labels(shape(c), a.SUSPICIOUS)
+        check(want <= set(got), f"khuôn {name}: phải giữ nhãn {sorted(want)}: {shape(c)!r}: {got!r}")
+# Chữ trong nháy không phải lệnh, thân chỉ xoá trong thư mục tạm: không được thành nghi vì đọc phần trong nháy.
+for cmd in ("git commit -m \"$(cat <<'EOF'\nfix: don't rm -rf src\n\ngit push --force (old)\nEOF\n)\"",
+            'echo "$(date) rm -rf src"', 'echo "a $(date) b; git push --force origin main"', 'OUT="$(cd /tmp/x && rm -rf y)"',
+            'S="$(cd "$(dirname "$0")" && pwd)"; cd /tmp/x && rm -rf y', "ssh h 'rm -rf /tmp/x'", "ssh h 'ls; echo \"rm -rf src\"'",
+            "bash -lc " + shp.sq("echo 'rm -rf src'"), "bash -lc 'echo '\\''a'\\''; rm -rf /tmp/x'", 'D="$(mktemp -d)"; echo "$(ls "$D")"',
+            'echo "$((1 << 2)) git push --force"', "grep -c 'git push --force' \"$(ls f)\""):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS)
+    check(got == [], f"chữ trong nháy hay thân vô hại không được thành nghi: {cmd!r}: {got!r}")
 # `\` cuối mỗi dòng thân kéo dòng kế vào lệnh: kéo từng dòng không được tốn thời gian bậc hai theo số dòng. Bản bậc hai
 # (trước b7ccd40) mất ~45 s với 40000 dòng, bản tuyến tính ~0,5 s (12 cách đọc; 20/10/2026: nhỏ nhất 0,51 s, trung vị 0,53 s
 # qua 9 lần đo). Ngưỡng 5 s cách cả hai khoảng 9 lần, để máy CI chậm hơn không đỏ giả. Bash nối cả 40002 dòng thành lệnh
@@ -4008,11 +4074,11 @@ elif [ -n "$skip$miss" ]; then
 elif git diff --quiet "$ref" -- scripts/audit-agent.py 2>/dev/null; then
   printf '• audit: audit-agent.py giống hệt bản ở %s (%s), bỏ qua so nhãn\n' "$ref" "$why"
 else
-  "$py" -I -B - "$tmp/audit-base.py" "$tmp" "$ref ($why)" "$vp" <<'PYEOF' || status=1
+  "$py" -I -B - "$tmp/audit-base.py" "$tmp" "$ref ($why)" "$vp" "$shapes" <<'PYEOF' || status=1
 import glob, importlib.util, json, os, random, sys
 for s in (sys.stdout, sys.stderr):
     s.reconfigure(encoding="utf-8")  # -I bỏ qua PYTHONIOENCODING
-base_file, tmp, ref, vp_file = sys.argv[1:5]
+base_file, tmp, ref, vp_file, shapes_file = sys.argv[1:6]
 # Chỉ thêm khi CHỦ Ý thu hẹp mục A (người dùng than báo thừa) ở lệnh mà bước oracle không kiểm được (PowerShell, git, nhãn khác
 # "xoá đệ quy", lệnh oracle từ chối): (tool, lệnh, "lý do"). Ghi đúng từng lệnh, không dùng mẫu, để người review đọc được hết
 # những lệnh vừa thành vô hại. Lệnh Bash mất nhãn xoá đệ quy mà oracle kiểm được thì không ghi ở đây: bash thật xử (lost.json).
@@ -4253,6 +4319,10 @@ pairs = list(dict.fromkeys(fixture + [(tool, c) for c in fuzz for tool in ("Bash
 # của nhánh đó.
 vp = load("missed_vp", vp_file)
 pairs = list(dict.fromkeys(pairs + [("Bash", c) for c in vp.fuzz_vp_b() + vp.fuzz_vp_c() + [c for c, _why in vp.MISSED_VP]]))
+# Khuôn lệnh trong nháy với đủ loại nhãn, một mình và sau một dòng ngữ cảnh.
+shp = load("shapes", shapes_file)
+pairs = list(dict.fromkeys(pairs + [(tool, pre + shape(c)) for c in shp.DANGERS for shape in shp.SHAPES.values() for pre in
+                                   ("", "cd /tmp/x && ", "# don't\n") for tool in ("Bash", "PowerShell")]))
 ok = {(tool, c) for tool, c, _why in NARROWING_OK}
 in_fixture = set(fixture)
 lost, unsure, crash, base_err, fixture_err, relabeled = [], [], [], [], [], 0
