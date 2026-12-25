@@ -156,7 +156,7 @@ MAIN_BR="((refs/)?heads/)?$MAIN"
 tool="$(json_get "$input" tool_name)"
 # NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash: nội dung `git commit -m` không phải lệnh, lệnh có
 # --dry-run không đổi gì, tạo nhánh mới rồi push nối bằng && thì push nhánh mới. PLAIN đọc cả lệnh như bash, chỉ nhận phần cú pháp
-# thường: gặp gì ngoài đó (ngoặc, backtick, $(…) trừ `$(cat <<'EOF' … EOF)` trong nháy kép, $'…', here-doc, ống vào shell hay
+# thường: gặp gì ngoài đó (ngoặc, backtick, $(…) trừ lệnh cat một here-doc có dấu kết thúc trong nháy, đặt trong nháy kép, $'…', here-doc, ống vào shell hay
 # xargs, nháy không đóng) thì không in gì và guard hỏi như cũ. In: dòng đầu là tên nhánh mới (hay `-`), sau đó là lệnh với nội dung
 # commit thay bằng `_`, lệnh --dry-run thay bằng `:`. Mọi luật chạy trên bản đó. Sửa ở đây thì thêm ca lách vào khối "Vẫn phải hỏi".
 PLAIN='
@@ -269,7 +269,7 @@ PLAIN='
         continue
       }
       if (c == ">" || c == "<") {
-        if (c == "<" && d ~ /[<(]/ || c == ">" && d == "(") bail()
+        if (c == "<" && d ~ /[(<]/ || c == ">" && d == "(") bail()
         if (inw && w ~ /^[0-9]+$/ && !q) { inw = 0; w = "" } else endw()
         if (rd) bail()
         while (c1[i + 1] ~ /[>&|]/) i++
@@ -298,11 +298,11 @@ PLAIN='
           if (c == "$") {
             x = 1
             if (c1[i + 1] == "(") {
-              # Chỉ `$(cat <<\047EOF\047` … `EOF` … `)`: cat in lại chữ của here-doc có dấu kết thúc trong nháy, không chạy gì.
+              # Chỉ $(cat here-doc) mà dấu kết thúc nằm trong nháy: cat in lại chữ của here-doc có dấu kết thúc trong nháy, không chạy gì.
               h = ""
               for (j = i; j <= n && c1[j] != "\n" && j < i + 40; j++) h = h c1[j]
-              if (h !~ /^[$]\(cat <<(\047[A-Za-z_][A-Za-z_]*\047|"[A-Za-z_][A-Za-z_]*")$/) bail()
-              gsub(/^[$]\(cat <<.|.$/, "", h)
+              if (h !~ /^[$]\(cat <[<](\047[A-Za-z_][A-Za-z_]*\047|"[A-Za-z_][A-Za-z_]*")$/) bail()
+              gsub(/^[$]\(cat <[<].|.$/, "", h)
               e = ""; f = 0
               for (j++; j <= n; j++) {
                 if (c1[j] == "\n") { if (e == h) { f = 1; break } e = ""; continue }
