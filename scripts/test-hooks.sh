@@ -2756,12 +2756,27 @@ git commit -m "$$(git push --force)"
 git commit -m "$[$(git push --force)]"
 git commit -m "x$[`git push --force origin x`]"
 git commit -m "${x:-$(git push --force)}"
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && bash x.sh
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh; . ./x.sh
+alias git=eval; git commit -m "git push --force origin feat/z"
 EOF
 # Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
 for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\${nl}(git push --force)\"" "git commit -m x \$\\${nl}(git push --force)" \
   "npm publish --dry-run --no-\\${nl}dry-run" "git commit -m \"\$(cat <<'EOF'${nl}x${nl}EOF)\" ; git push --force; echo \"${nl}EOF${nl})\""; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
+# `$[…]` và `tên[…]=`: bash đọc nguyên khối, `#` trong đó không mở comment. Dấu \\ xuống dòng trong nháy kép: bash ghép chữ.
+for c in "false && : \$[ 1 # \" ]${nl}git commit -m \" ] ; git push --force origin feat/z ; echo '\"'\\'" \
+  "false && a[ # \" ]=1${nl}git commit -m \" ]=1 ; git push --force origin feat/z ; echo '\"'\\'" "npm publish --dry-run \"fal\\${nl}se\"" \
+  "function git { eval \"\$3\"; }${nl}git commit -m \"git push --force origin feat/z\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
+long_w="$(printf 'x = 1;%.0s' $(seq 60))"
+expect_guard ask "python3 -c \"$long_w${nl}import os; os.system('git push')\" && git checkout -b feat/y && git push" "$tmp/dec main"
+expect_guard ask "git checkout -b feat/y && node -e \"/*$long_w*/ run('git', 'checkout', 'main')\" && git push" "$tmp/dec main"
+expect_guard allow "git checkout -b feat/y && git commit -m \"$long_w\" && git push -u origin feat/y" "$tmp/dec main"
+expect_guard allow "git commit -m \"$long_w git push --force\"" "$tmp/dec feat"
 # bash 3.2 (macOS) đếm ngoặc và nháy trong thân here-doc của $(…): thân có nháy, dấu thoát hay ngoặc lệch thì hỏi như cũ.
 for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
   c="git commit -m \"\$(cat <<'EOF'${nl}git push --force $c${nl}EOF${nl})\""
@@ -2811,6 +2826,9 @@ git checkout -b feat/y && git push origin +HEAD
 git checkout -b feat/y && git push origin "HEAD"$X
 git checkout -b feat/y && git push --all origin
 git checkout -b feat/y && git push --mirror
+git checkout -b feat/y && echo "ref: refs/heads/main" > .git/HEAD && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" >"$F" && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" &>.git/HEAD && git push
 git checkout -b feat/y && git push -o x origin main
 git checkout -b feat/y && git push origin :
 git checkout -b feat/y && git push ../x HEAD
@@ -2819,7 +2837,7 @@ git checkout -b feat/y && git -c push.default=matching push
 EOF
 # Cấu hình của repo có thể đưa lần push nhánh mới tới nhánh khác: push.default là upstream hay matching, remote.*.push.
 new_repo "$tmp/dec cfg" main
-for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main"; do
+for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main" "remote.origin.mirror true"; do
   git -C "$tmp/dec cfg" config "${c%% *}" "${c#* }"
   expect_guard ask 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
   git -C "$tmp/dec cfg" config --unset "${c%% *}"
