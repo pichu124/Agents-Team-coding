@@ -3403,6 +3403,16 @@ mkdir -p "$tmp/tbgrep"
 printf '#!/bin/sh\ncase "$*" in *"[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*"*) sleep 11 ;; esac\nexec "%s" "$@"\n' \
   "$(command -v grep)" > "$tmp/tbgrep/grep"
 chmod +x "$tmp/tbgrep/grep"
+# Lần grep so mọi luật trên cả lệnh cũng vậy: bước dài nhất của guard với lệnh ~199 KB, từng đẩy long-umix quá 10 giây ở một
+# runner macOS chậm (PR #192). dead_grep giết nó đúng hạn.
+mkdir -p "$tmp/rulegrep"
+printf '#!/bin/sh\ncase "$*" in *" -m 1 -e "*) sleep 11 ;; esac\nexec "%s" "$@"\n' "$(command -v grep)" > "$tmp/rulegrep/grep"
+chmod +x "$tmp/rulegrep/grep"
+out="$(hook_limit env PATH="$tmp/rulegrep:$PATH" KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh" < "$tmp/long-umix.json" 2>"$tmp/tb.err")"
+case "$out" in
+  *'"ask"'*'không kiểm kịp'*) assert "grep so luật bị giết đúng hạn: stderr rỗng" [ ! -s "$tmp/tb.err" ] ;;
+  *) bad "guard phải hỏi trong ${guard_timeout} giây khi lần grep so luật chậm: long-umix → [$out]" ;;
+esac
 # Phép gán ngăn bằng \f (hay \v, \r) cũng là [[:space:]] của CDA nhưng awk tách field mặc định không nhận (reviewer PR #97):
 # long-xassignf như long-xassign với \f thay khoảng trắng.
 {
