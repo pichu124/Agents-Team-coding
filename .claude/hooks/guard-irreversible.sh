@@ -42,22 +42,48 @@ budget() { [ "$SECONDS" -lt "$TMAX" ] || ask_exit "${reason:-không kiểm kịp
 # reviewer), nên git bị giết (mã ≥ 129) ra `?`. Mỗi thư mục đúng một lần gọi git. Không dùng lệnh timeout
 # (macOS không có, Windows có thể gặp timeout.exe khác cú pháp) hay file tạm: git chạy nền, một subshell ngủ rồi giết nó;
 # subshell đó ghi ra /dev/null nên $(…) không đợi nó, bị giết khi git xong (sleep con của nó tự hết sau ≤ GDEAD giây).
-git_branch() {
-  local t=$((GDEAD - SECONDS - 1)) gp wp rc
+git_branch() { # git_branch [đối số git…]: mặc định là tên nhánh hiện tại; có đối số thì in kết quả của lệnh git đó
+  local t=$((GDEAD - SECONDS - 1)) gp wp rc one="$#"
   if [ "$t" -lt 1 ]; then printf '?'; return 0; fi
   # set -m (chỉ trong $(…) này): job nền có nhóm tiến trình riêng, giết cả nhóm để tiến trình con của git (hay của wrapper)
   # không giữ pipe của $(…). Giết nhóm không được thì giết git.
   set -m
-  git symbolic-ref --short -q HEAD 2>/dev/null &
+  [ "$one" -gt 0 ] || set -- symbolic-ref --short -q HEAD
+  git "$@" 2>/dev/null &
   gp=$!
   { sleep "$t"; kill -- -"$gp" 2>/dev/null || kill "$gp"; } >/dev/null 2>&1 &
   wp=$!
   wait "$gp"
   rc=$?
   kill "$wp" 2>/dev/null
-  [ "$rc" -ne 1 ] || printf 'HEAD\n'
+  [ "$rc$one" != 10 ] || printf 'HEAD\n'
   [ "$rc" -lt 129 ] || printf '?'
   return 0
+}
+# dead_grep <chuỗi> <đối số grep…>: như text_grep, nhưng với chuỗi dài thì grep chưa xong ở giây GDEAD bị giết và mã trả về
+# là 129 trở lên, người gọi hỏi với lý do ngân sách. Một lần so mọi luật trên lệnh 199 KB là bước dài nhất của guard (1,2
+# giây với grep BSD ở máy 4 CPU, chiếm một phần năm thời gian); runner macOS chậm từng đẩy cả lượt quá 10 giây.
+dead_grep() {
+  local t=$((GDEAD - SECONDS - 1)) gp wp rc
+  if [ "${#1}" -le 32768 ]; then
+    text_grep "$@"
+    return
+  fi
+  [ "$t" -ge 1 ] || return 143
+  set -m
+  text_grep "$@" &
+  gp=$!
+  { sleep "$t"; kill -- -"$gp" 2>/dev/null || kill "$gp"; } >/dev/null 2>&1 &
+  wp=$!
+  wait "$gp"
+  rc=$?
+  kill "$wp" 2>/dev/null
+  return "$rc"
+}
+# grep_rc <mã>: mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp) hay bị giết vì hết giờ, không phải "không khớp".
+grep_rc() {
+  [ "$1" -lt 129 ] || ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+  [ "$1" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
 }
 # cd_scan <dạng> <locale> <mẫu>: in các cd của một dạng lệnh (grep quét cd rồi CDCUT), mỗi dòng một, như cách gọi thẳng;
 # chưa xong ở giây GDEAD thì cả pipeline bị giết và in thêm dòng `?` (CDCUT không bao giờ in dòng đó), người gọi hỏi với
@@ -188,7 +214,7 @@ seg() {
           q = substr(l, RSTART, RLENGTH); if (q ~ /[;&|]/) q = substr(q, 1, 1) "_" substr(q, 1, 1)
           o = o substr(l, 1, RSTART - 1) q; l = substr(l, RSTART + RLENGTH) }
         if (o l != $0) print o l }' |
-    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!s[$0]++')"
+    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!seen[$0]++')"
   # Dưới pipefail, mã 1 là grep không thấy từ khoá.
   [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
   n=${#SG}
@@ -925,7 +951,7 @@ shopt -s nocasematch
 case "$cmd" in
   *deploy* | *publish* | *release* | *promote* | *rollback* | *destroy* | *remove* | *delete* | *pulumi* | *tofu* | *terragrunt* | \
     *railway* | *vercel* | *netlify* | *docker* | *podman* | *nerdctl* | *gem* | *merge* | *' api '* | *prisma* | *artisan* | \
-    *manage.py* | *supabase* | *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *gcloud* | *turbo* | *dropdb*) more=1 ;;
+    *manage.py* | *supabase* | *db:* | *redis-cli* | *mongo* | *' s3 '* | *gsutil* | *gcloud* | *turbo* | *dropdb* | *checkout* | *switch* | *restore* | *stash*) more=1 ;;
   *) more="" ;;
 esac
 shopt -u nocasematch
@@ -950,6 +976,8 @@ if [ -n "$more" ]; then
   srule "${BN}${RN}((npm|pnpm|yarn|bun|cargo|poetry|uv|lerna|changeset|vsce|ovsx|hatch|flit|jsr|deno)${AT}${O}${S}+(npm${S}+)?(un)?publish|gem${S}+push)${E}|${BN}(mvnw?|gradlew?)${S}([^;&|]*${S})?([^[:space:]]*:)?(deploy|publish(ToMavenCentral|ToSonatype|Plugins|AllPublications[a-z]*)?)${E}" "publish package"
   srule "${BN}goreleaser${S}+release(${S}+--(clean|rm-dist))*[[:space:]]*([;&|<>)\"']|\$)" "publish bản phát hành"
   srule "${BN}((docker|podman|nerdctl)${O}${S}+((image|compose|manifest)${O}${S}+)?|docker-compose${O}${S}+)push${E}|(docker|podman)${S}[^;&|]*build${S}([^;&|]*${S})?--push(=true)?${E}" "đẩy artifact lên registry"
+  # Bỏ mọi thay đổi chưa commit của cả thư mục (quyết định của người dùng 25/12). Bỏ từng tệp thì cho qua. git restore ở dưới.
+  srule "${BN}${G}(checkout(${S}[^;&|]*)?${S}[\"']?(\.(/\.)*/?|:/|\*)[\"']?${E}|(checkout|switch)(${S}[^;&|]*)?${S}(-[qfl]*f[qfl]*|--force|--discard-changes)${E}|stash${S}+clear${E})" "bỏ mọi thay đổi chưa commit của cả thư mục"
   srule "gh${O}${S}+(repo|release)${S}+delete|glab${O}${S}+mr${S}+merge" "xoá repo, xoá release hoặc merge (quyết định của người)"
   srule "${API}${M}delete" "gh api xoá tài nguyên trên GitHub"
   srule "${API}(${M}(put|post)[^;&|]*/(auto_)?merges?(\?|${E})|/(auto_)?merges?([?\"']|${S})[^;&|]*${M}(put|post))" "merge qua gh api (quyết định của người)"
@@ -960,15 +988,14 @@ if [ -n "$more" ]; then
   srule "(docker|podman)${O}${S}+volume${S}+(rm|remove|prune)|((docker|podman)${O}${S}+compose|docker-compose)${S}[^;&|]*down${S}([^;&|]*${S})?(-v|--volumes)${E}|docker${O}${S}+system${S}+prune[^;&|]*--volumes" "xoá volume của docker"
   srule "aws${O}${S}+s3${S}+(rb|rm${S}[^;&|]*--recursive|sync${S}[^;&|]*--delete)|gsutil${S}[^;&|]*rm${S}+([^;&|]*${S})?-[a-z]*r" "xoá dữ liệu trên kho lưu trữ"
 fi
-hits="$(LC_ALL=C text_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
-# Mã trên 1 là grep hỏng (mẫu, bộ nhớ, thiếu tệp), không phải "không khớp".
-[ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+hits="$(LC_ALL=C dead_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
+grep_rc "$?"
 if [ -z "$hits" ] && [ -n "$more" ]; then
-  seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
+  seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|checkout|switch|stash|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
   if [ -n "$SG" ]; then
     budget
-    hits="$(LC_ALL=C text_grep "$SG" -Ei -m 1 "${seg_e[@]}")"
-    [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
+    hits="$(LC_ALL=C dead_grep "$SG" -Ei -m 1 "${seg_e[@]}")"
+    grep_rc "$?"
   fi
   # Hai dạng đi qua pipe hay nhiều câu lệnh trong một chuỗi: so trên cả lệnh, mẫu ngắn.
   if [ -z "$hits" ]; then
@@ -983,6 +1010,19 @@ if [ -z "$hits" ] && [ -n "$more" ]; then
     esac
     shopt -u nocasematch
   fi
+fi
+# git restore cả thư mục; chỉ --staged (không kèm --worktree) thì chỉ bỏ khỏi index, không mất gì.
+if [ -z "$hits" ]; then
+  case "$cmd" in
+    *[rR][eE][sS][tT][oO][rR][eE]*)
+      seg "$cmd" restore
+      SG="$(printf '%s\n' "$SG" | LC_ALL=C awk '/[ \t](--staged|-[A-Za-z]*S)/ && !/[ \t](--worktree|-[A-Za-z]*W)/ { next } { print }')"
+      if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}${G}restore(${S}[^;&|]*)?${S}[\"']?(\.(/\.)*/?|:/|\*)[\"']?${E}"; then
+        hits=1
+        reason="bỏ mọi thay đổi chưa commit của cả thư mục"
+      fi
+      ;;
+  esac
 fi
 # rm -r và Remove-Item sau tiền tố (`sudo -E`, `timeout 60`, `/bin/`) trên cmd; đích rộng thêm (RMT2) và find xoá cả cây trên cmd0
 # (find có bộ lọc tên, `-name '*.pyc' -delete`, thì cho qua).
@@ -1414,8 +1454,120 @@ subst_dir() {
 # xét khi có ký tự ngoài ASCII.
 case "$raw" in *[![:ascii:]]*) [[ $raw =~ $AFU ]] || shc_unknown=1 ;; esac
 budget
-if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
-  { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; }; then
+# Merge vào nhánh chính ngay trên máy cũng hỏi (quyết định của người dùng 25/12), trừ --ff-only, --abort, --quit. Dùng chung cách
+# tìm thư mục, nhánh của push; chỉ có merge thì chỉ giữ lý do "đang ở nhánh chính", không hỏi vì thư mục chưa biết (cuối khối).
+gate=""
+if [ -z "$reason" ]; then
+  if LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" || { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; then
+    gate=push
+  else
+    case "$cmd" in
+      *[mM][eE][rR][gG][eE]*)
+        seg "$cmd" merge
+        printf '%s\n' "$SG" | LC_ALL=C grep -Eio -- "${BN}${G}merge(${S}[^;&|]*|\$)" |
+          LC_ALL=C awk '{ # bỏ các lần merge chỉ tua nhanh hay huỷ; chữ trong nháy (-m "… --abort") hay comment không tính
+              l = tolower($0); match(l, /merge/); l = substr(l, RSTART + 5); sub(/["\047].*|[ \t]#.*/, "", l)
+              if (l !~ /[ \t]--(ff-only|abort|quit|help)([ \t]|$)/ || l ~ /[ \t]--(no-)?ff([ \t]|$)/) f = 1
+            } END { exit !f }'
+        if [ "${PIPESTATUS[2]}" -eq 0 ]; then
+          gate=merge
+          if [ -z "$base_read" ]; then
+            base_branch="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch)"
+            [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+            base_read=1
+          fi
+          # Phiên ở nhánh chính mà merge chạy trên nhánh khác (`git checkout feat/x && git merge main`, `cd ../feat && git
+          # merge main`, `git -C ../feat merge main`): cho qua khi đọc được chắc. Chỉ tin chuỗi mà mọi dấu nối từ đầu lệnh tới
+          # merge là `&&` (nối bằng `;` hay xuống dòng thì cd, checkout lỗi mà merge vẫn chạy), mỗi lệnh có dạng dưới đây,
+          # và cả lệnh có một lần merge. In: L<đích cd>, P<đích -C>, N<nhánh mới>, B<nhánh có sẵn>. Dạng khác thì duyệt như push.
+          # Lệnh dài quá 4096 ký tự cũng vậy: vài bước dưới đây bậc hai theo độ dài.
+          mt=""
+          [ "${#raw}" -gt 4096 ] || mt="$(printf '%s\n' "$raw" | LC_ALL=C tr '\n' ';' | LC_ALL=C awk '
+            function tgt(t) { # đích của cd hay -C: bỏ nháy; rỗng khi không đọc chắc được
+              sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+              if (t ~ /^"[^"\\$`!]+"$/ || t ~ /^\047[^\047]+\047$/) t = substr(t, 2, length(t) - 2)
+              else if (t !~ /^[A-Za-z0-9_.\/:@%+,=-]+$/) return ""
+              return t ~ /^[-~]/ ? "" : t
+            }
+            {
+              # Tách lệnh rồi mới tìm chữ, không dùng một regex trải qua cả dòng: `git git git …` dài thành bậc hai.
+              if (tolower($0) ~ /git_|--git-dir|--work-tree/) exit 1
+              gsub(/&&[ \t]*\\?;[ \t]*/, "\\&\\& ") # xuống dòng (đã đổi thành `;`) ngay sau && là cùng một chuỗi
+              if (/\\/) exit 1
+              # Số dính liền chữ trước nó là của tên (`cd ../feat2>/dev/null`), không phải của phép chuyển hướng.
+              gsub(/[ \t][0-9&]?>[ \t]*\/dev\/null/, ""); gsub(/[ \t]2>&1/, "")
+              k = split(tolower($0), c, /[;&|]+/)
+              for (i = 1; i <= k; i++) if (c[i] ~ /merge/ && c[i] ~ /git/) m++
+              if (m != 1) exit 1
+              k = split($0, p, "&&")
+              for (n = 1; n <= k; n++) if (p[n] ~ /merge/ && p[n] ~ /git/) break
+              if (n > k) exit 1
+              for (i = 1; i <= n; i++) {
+                x = p[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+                if (i == n) break
+                if (x ~ /^(cd|pushd)[ \t]/) {
+                  sub(/^(cd|pushd)/, "", x); t = tgt(x)
+                  if (t == "" || sw) exit 1
+                  o = o "L" t "\n"
+                  continue
+                }
+                if (x !~ /^[A-Za-z0-9_.\/:@%+,= \t-]+$/) exit 1
+                l = split(x, w, /[ \t]+/)
+                if (w[1] == "git" && w[2] ~ /^(checkout|switch)$/) {
+                  j = 3
+                  if (w[j] ~ /^(-q|--quiet)$/) j++
+                  t = "B"
+                  if (w[j] ~ (w[2] == "checkout" ? "^-[bB]$" : "^-[cC]$")) { t = "N"; j++ }
+                  if (w[j] !~ /^[A-Za-z0-9_]/ || toupper(w[j]) == "HEAD" || l > j + (t == "N")) exit 1
+                  sw = 1; o = o t w[j] "\n"
+                } else if (w[1] == "git") {
+                  if (w[2] !~ /^(fetch|pull|status|log|diff|show|add|rev-parse)$/) exit 1
+                } else if (tolower(x) ~ /git/ || w[1] !~ /^(npm|npx|pnpm|yarn|make|cargo|go|pytest|echo|ls|pwd|cat|true|test|mkdir)$/) exit 1
+              }
+              if (x !~ /^git[ \t]+merge([ \t;|&]|$)/) {
+                if (sw || !match(x, /^git[ \t]+-C[ \t]+("[^"]*"|\047[^\047]*\047|[^ \t"\047]+)[ \t]+merge([ \t;|&]|$)/)) exit 1
+                x = substr(x, 1, RLENGTH)
+                sub(/^git[ \t]+-C/, "", x); sub(/merge.?$/, "", x); t = tgt(x)
+                if (t == "") exit 1
+                o = o "P" t "\n"
+              }
+              if (o == "") exit 1
+              printf "%s", o
+            }')" || mt=""
+          if [ -n "$mt" ] && [ -z "${CDPATH:-}${GIT_DIR+x}${GIT_WORK_TREE+x}" ]; then
+            # Nhánh lúc merge chạy; rỗng khi không chắc (cd lỗi, tên không phải nhánh: `git checkout src/tệp-đã-xoá`, HEAD).
+            mb="$(set -f
+              IFS="$nl"
+              nb=""
+              sb=""
+              cd -- "${cwd:-.}" 2>/dev/null || exit 0
+              for d in $mt; do
+                v="${d#?}"
+                case "$d" in
+                  (L*) cd -L -- "$v" >/dev/null 2>&1 || exit 0 ;;
+                  (P*) cd -P -- "$v" >/dev/null 2>&1 || exit 0 ;;
+                  (N*) sb="$v" nb="$nb$nl$v$nl" ;;
+                  (B*)
+                    sb="$v"
+                    case "$nb" in (*"$nl$v$nl"*) continue ;; esac
+                    r="$(git_branch for-each-ref '--format=%(refname)' "refs/heads/$v" "refs/remotes/origin/$v")"
+                    case "$nl$r$nl" in
+                      (*"$nl?$nl"*) printf '?'; exit 0 ;;
+                      (*"${nl}refs/heads/$v$nl"* | *"${nl}refs/remotes/origin/$v$nl"*) ;;
+                      (*) exit 0 ;;
+                    esac ;;
+                esac
+              done
+              if [ -n "$sb" ]; then printf '%s\n' "$sb"; else git_branch; fi)"
+            [ "$mb" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+            [ -z "$mb" ] || text_grep "$mb" -Eqx -- "$MAIN_BR" || exit 0
+          fi
+        fi
+        ;;
+    esac
+  fi
+fi
+if [ -n "$gate" ]; then
   base="${cwd:-.}"
   # Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục (push_long, PUSH_CMD_MAX ở trên): lệnh gốc có sẵn `git … push` thì đã
   # hỏi trước khi dựng các dạng; tới đây là push chỉ thấy ở dạng đã đọc lại (nháy xé, thân bash -c…).
@@ -1433,14 +1585,15 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
           budget
           sw="$(printf '%s\n' "$f" | LC_ALL=C tr -d "\"'\r" |
             LC_ALL=C sed -E -e 's/[0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()<>]*/ /g' |
-            LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch)(${S}+[^[:space:];&|()<>]+)*)" |
+            LC_ALL=C grep -Eio -- "${G}(push|(checkout|switch|branch|merge)(${S}+[^[:space:];&|()<>]+)*)" |
             LC_ALL=C awk -v main="^$MAIN\$" '
               function out(x) { if (x != last) print x; last = x }
               function to(t) { sub(/^(refs\/)?heads\//, "", t); out(tolower(t) ~ main ? "M" : "O") }
               {
-                for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch)$/) break
+                for (i = 2; i <= NF; i++) if (tolower($i) ~ /^(push|checkout|switch|branch|merge)$/) break
                 v = tolower($i)
                 if (v == "push") { out("P"); next }
+                if (v == "merge") { if (tolower($0) !~ /[ \t]--(ff-only|abort|quit|help)([ \t]|$)/) out("P"); next }
                 t = ""; n = 0; mv = 0; tr = 0; done = 0
                 for (i++; i <= NF; i++) {
                   a = $i
@@ -1470,7 +1623,7 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
               M) on=1; was=1 ;;
               O) on="" ;;
               -) on="$was" ;;
-              P) [ -n "$on" ] && reason="push sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
+              P) [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
               *) [ -e "${cwd:-.}/${m#??}" ] || on="" ;;
             esac
             [ -n "$reason" ] && break
@@ -2373,6 +2526,12 @@ if [ -z "$reason" ] && { LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" ||
   done
   IFS=$' \t\n'
   set +f
+  if [ "$gate" = merge ]; then
+    case "$reason" in
+      "push khi đang ở nhánh "* | "push hay merge sau khi "*) reason="git merge vào nhánh chính" ;;
+      *) reason="" ;;
+    esac
+  fi
 fi
 
 [ -n "$reason" ] && ask_exit "$reason"

@@ -976,7 +976,9 @@ EOF
     chmod +x "$tmp/awkcnt/awk"
   fi
   : > "$tmp/awkcnt.log"
-  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" |
+  # `: rm`: seg cũng bỏ trùng bằng awk, chạy thêm khi lệnh có chữ rm. Tên thư mục tạm ngẫu nhiên có chữ đó (tmp.xRMq) từng làm
+  # ca này đỏ khoảng 1% số lần chạy; phép đếm không được tính awk của seg.
+  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD; : rm" "$work" |
     PATH="$tmp/awkcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
   nak="$(grep -cF '!s[$0]++' "$tmp/awkcnt.log")"
   # Guard phải đọc tới nhánh (lý do nhánh main) và wrapper phải ghi được: không thì 0 lần awk cũng qua mà không kiểm gì.
@@ -2461,6 +2463,166 @@ mkdir -p "$tmp/nolib"
 cp "$hooks/guard-irreversible.sh" "$tmp/nolib/"
 out="$(bash_input 'git push --force origin x' "$work" | KIT_JSON_TOOL=auto "$tmp/nolib/guard-irreversible.sh" 2>/dev/null)"
 case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh → [$out]" ;; esac
+# Quyết định của người dùng 25/12: merge vào nhánh chính ngay trên máy cũng hỏi (trừ --ff-only, --abort, --quit: chỉ cập nhật
+# hay bỏ merge), và lệnh bỏ mọi thay đổi chưa commit của cả thư mục thì hỏi như git reset --hard. Bỏ từng tệp thì cho qua.
+new_repo "$tmp/dec main" main
+mkdir -p "$tmp/dec main/sub"
+new_repo "$tmp/dec feat" feat/z
+new_repo "$tmp/decb" feat/z
+new_repo "$tmp/decb2" main
+git -C "$tmp/dec main" branch feat/x
+git -C "$tmp/dec main" branch feat/q
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
+git merge feat/x
+git merge --no-ff feat/x -m "gộp feat/x"
+git fetch && git merge origin/feat/x
+git merge --squash feat/x
+git merge --continue
+git merge origin/main
+git -c user.name=x merge feat/x
+git checkout feat/x && git checkout main && git merge feat/x
+git checkout feat/x && git checkout - && git merge feat/x
+cd . && git merge feat/x
+cd sub/.. && git merge feat/x
+timeout 60 git merge feat/x
+GIT_EDITOR=true git merge feat/x
+npm test && git merge feat/x
+bash -c 'git merge feat/x'
+(cd "../dec feat" && git log -1) && git merge feat/x
+cd "../dec feat" && git log -1 && cd - && git merge feat/x
+pushd "../dec feat" && popd && git merge feat/x
+bash -c 'cd "../dec feat"' && git merge feat/x
+bash -c 'true; cd "../dec feat"' && git merge feat/x
+git -C "../dec feat" merge main && git merge feat/x
+git -C "../dec feat" fetch && git merge feat/x
+git -C "../dec feat" checkout -b feat/q && git merge feat/x
+git -C "../dec feat" switch feat/z; git merge feat/x
+cd "../dec feat" && git -C "../dec main" merge feat/x
+cd "../dec feat" && cd "../dec main" && git merge feat/x
+git checkout nope/x || git merge feat/x
+npm test && cd "../dec feat"; git merge feat/x
+test -d nodir && cd "../dec feat" ; git merge --no-ff feat/x
+git switch feat/khongco; git merge feat/x
+git switch feat/khongco && git merge feat/x
+git checkout nosuch; git merge feat/x
+git checkout -b feat/q; git merge feat/x
+git checkout feat/q; git merge feat/x
+npm test && git checkout feat/q; git merge feat/x
+echo "da git checkout feat/q" && git merge feat/x
+echo da git checkout feat/q && git merge feat/x
+git commit -qm "bo git checkout feat/q" && git merge feat/x
+git checkout src/gone.js && git merge feat/x
+git checkout HEAD && git merge feat/x
+git checkout -b main2 && git checkout main && git merge feat/x
+GIT_DIR="../dec feat/.git" git checkout feat/q && git merge feat/x
+git --git-dir="../dec feat/.git" --work-tree="../dec feat" checkout feat/q && git merge feat/x
+git checkout feat/q && git branch -M main && git merge feat/x
+git checkout feat/q && git co main && git merge feat/x
+git checkout feat/q | cat && git merge feat/x
+git checkout feat/q & git merge feat/x
+git merge --ff-only --no-ff feat/x
+git merge feat/x -m "sau git merge --abort x"
+git merge feat/x # --ff-only không được nên merge thường
+git merge --no-edit feat/x  # thay cho git merge --abort
+cd ../decb2>/dev/null && git merge feat/x
+cd ../decb2>&1 && git merge feat/x
+git checkout feat/x && cd "../dec main" && git merge feat/x
+echo "a; cd ../dec\ feat ; b" && git merge feat/x
+echo 'a; cd .. ; b' && git merge feat/x
+cd "../dec nope"; git merge feat/x
+cd "../dec feat" && git merge main && cd "../dec main" && git merge feat/x
+cd "../dec feat" && git checkout main && git merge feat/x
+true # x; cd ../feat && git merge
+git --git-dir="../dec main/.git" merge feat/x
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+git checkout main && git merge feat/x
+git switch main; git merge feat/x
+git checkout main && git pull && git merge --no-ff feat/x
+cd "../dec main" && git merge feat/x
+git -C "../dec main" merge feat/x
+git checkout -- .
+git checkout .
+git checkout HEAD -- .
+git checkout main -- .
+git checkout -- ./
+git checkout -- "."
+git checkout -- *
+git checkout -- :/
+git -C sub checkout -- .
+git checkout -f
+git checkout -f main
+git checkout --force feat/x
+git checkout -qf
+git checkout -fq main
+git checkout -- ./.
+CI=1 git restore .
+git switch --discard-changes feat/x
+git switch -f feat/x
+git restore .
+git restore ./
+git restore :/
+git restore --source=HEAD~1 .
+git restore --staged --worktree .
+git restore -SW .
+git stash clear
+npm test; git stash clear
+bash -c "git restore ."
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec main"; done <<'EOF'
+git merge --ff-only origin/main
+git fetch -q origin main && git merge --ff-only -q origin/main
+git merge --abort
+git merge --quit
+git merge-base HEAD origin/feat
+git merge-tree --write-tree origin/main feat/x
+git merge --help
+git log --merges
+git pull
+git checkout -b feat/y && git commit -m "merge x"
+git checkout feat/x && git merge main
+git switch feat/x && git merge --no-ff origin/main
+git checkout -b feat/y && git merge feat/x
+git fetch -q origin 2>/dev/null && git checkout feat/q && git pull && git merge main 2>&1 | tail -3
+git checkout -b feat/y && git checkout feat/q && git checkout feat/y && git merge main
+git merge --ff-only "origin/main"
+cd "../dec feat" && git merge origin/main
+cd "../dec feat" && git merge main; git status
+cd "../dec feat" && git fetch origin && git merge main 2>&1 | tail -5
+git -C "../dec feat" merge main
+grep -rn "git merge" docs
+grep -rn 'git merge feat/x' docs | head
+gh pr create --title x --body "sau đó git merge main"
+git branch --no-merged
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+git merge main
+git merge --no-ff origin/main -m "gộp main"
+git checkout main && git merge --ff-only origin/main
+git checkout main && git checkout -b feat/y && git merge feat/x
+cd "$REPO" && git merge main
+cd $(git rev-parse --show-toplevel) && git merge origin/main
+git checkout -- src/app.js
+git checkout HEAD -- ./src/app.js
+git checkout -- .env.example
+git checkout feat/x
+git checkout -b feat/y
+git restore src/app.js
+git restore ./src
+git restore --staged .
+git restore -S .
+git restore --staged src/app.js
+git stash
+git stash pop
+git stash drop
+git stash list
+git switch feat/x
+grep -r "stash clear" docs
+grep -rn "git checkout ." docs
+echo "đừng chạy git stash clear"
+grep -rn 'git restore .' docs
+EOF
+
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).
 {
@@ -2799,6 +2961,29 @@ for mode in $modes; do
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
 done
+git -C "$tmp/dec main" update-ref refs/remotes/origin/HEAD HEAD
+expect_guard ask 'git checkout HEAD && git merge feat/x' "$tmp/dec main"
+git -C "$tmp/dec main" update-ref -d refs/remotes/origin/HEAD
+# Xuống dòng sau && là cùng một chuỗi; nối dòng giữa git và merge thì không đếm được số lần merge.
+expect_guard allow "cd \"../dec feat\" && \\${nl}  git merge main" "$tmp/dec main"
+expect_guard allow "cd \"../dec feat\" &&${nl}git merge main" "$tmp/dec main"
+expect_guard ask "git checkout feat/q && git merge main && git checkout main && git -c user.name=x \\${nl}  merge --no-ff feat/q" "$tmp/dec main"
+# Lệnh cd, checkout có điều kiện, chữ trong comment: merge vẫn chạy trên nhánh chính.
+for c in "if [ -f nofile ]; then${nl}  cd \"../dec feat\"${nl}fi${nl}git merge feat/x" "npm test && cd \"../dec feat\"${nl}git merge feat/x" \
+  "if true; then${nl}git checkout feat/q${nl}fi${nl}git merge feat/x" "# sau khi git checkout feat/q${nl}git merge feat/x"; do
+  expect_guard ask "$c" "$tmp/dec main"
+done
+# Bộ đọc chỗ merge chạy có vài bước bậc hai (`git git git …`, dãy dấu cách dài): không được chạy trên lệnh dài, quá timeout thì
+# merge vào main lọt.
+for c in "$(printf 'git %.0s' $(seq 24000))" "echo $(printf '%120000s' x)"; do
+  # printf của shell, không qua bash_input: đối số dòng lệnh trên Windows tối đa 32 KB.
+  out="$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s; git merge feat/x"}}\n' "$tmp/dec main" "$c" |
+    LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto guard_timeout=5 hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
+  case "$out" in
+    *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
+    *) bad "guard phải hỏi vì merge vào nhánh chính trong 5 giây: ${#c} byte trước git merge, $(printf '%.20s' "$c")… → [$out]" ;;
+  esac
+done
 # Ngân sách thời gian (4.3): các trần trên đếm việc chứ không đếm giây, máy chậm (runner CI, bash 3.2 + awk BWK) vẫn có thể
 # quá timeout của hook dưới mọi trần, và Claude Code cho lệnh chạy mà không hỏi. Guard quá 6 giây thì hỏi; KIT_GUARD_SECS
 # (0–5) chỉ hạ ngưỡng, SECONDS từ môi trường bị đặt lại. Chỉ mode auto; git, tr giả chậm để ca tất định.
@@ -2981,6 +3166,16 @@ mkdir -p "$tmp/tbgrep"
 printf '#!/bin/sh\ncase "$*" in *"[A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*"*) sleep 11 ;; esac\nexec "%s" "$@"\n' \
   "$(command -v grep)" > "$tmp/tbgrep/grep"
 chmod +x "$tmp/tbgrep/grep"
+# Lần grep so mọi luật trên cả lệnh cũng vậy: bước dài nhất của guard với lệnh ~199 KB, từng đẩy long-umix quá 10 giây ở một
+# runner macOS chậm (PR #192). dead_grep giết nó đúng hạn.
+mkdir -p "$tmp/rulegrep"
+printf '#!/bin/sh\ncase "$*" in *" -m 1 -e "*) sleep 11 ;; esac\nexec "%s" "$@"\n' "$(command -v grep)" > "$tmp/rulegrep/grep"
+chmod +x "$tmp/rulegrep/grep"
+out="$(hook_limit env PATH="$tmp/rulegrep:$PATH" KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh" < "$tmp/long-umix.json" 2>"$tmp/tb.err")"
+case "$out" in
+  *'"ask"'*'không kiểm kịp'*) assert "grep so luật bị giết đúng hạn: stderr rỗng" [ ! -s "$tmp/tb.err" ] ;;
+  *) bad "guard phải hỏi trong ${guard_timeout} giây khi lần grep so luật chậm: long-umix → [$out]" ;;
+esac
 # Phép gán ngăn bằng \f (hay \v, \r) cũng là [[:space:]] của CDA nhưng awk tách field mặc định không nhận (reviewer PR #97):
 # long-xassignf như long-xassign với \f thay khoảng trắng.
 {
