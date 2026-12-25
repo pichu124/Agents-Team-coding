@@ -17,6 +17,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard và audit.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi". Làm sau khi có hai quyết định trên.
+- **Guard cho qua lệnh nguy đứng sát backtick đóng**: `` echo "`git push --force`" ``. Thêm backtick vào dấu kết thúc từ thì hỏi oan mô tả PR có `` `npm run deploy` `` trong nháy đơn; cần phân biệt nháy đơn với nháy kép.
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
 - **Đối chiếu feature map của skill `verify-kit` với kit định kỳ** (4.5), bằng `/loop` hay `/schedule`. Map từng lệch với trần độ dài của guard mà không ai biết.
 

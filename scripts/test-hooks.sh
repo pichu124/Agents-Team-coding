@@ -2726,7 +2726,7 @@ npm publish --dry-run | "$SH"
 npm publish --dry-run | awk '{ system("npm publish") }'
 git commit -m "$$(git push --force)"
 git commit -m "$[$(git push --force)]"
-git commit -m "x$[`git push --force`]"
+git commit -m "x$[`git push --force origin x`]"
 git commit -m "${x:-$(git push --force)}"
 EOF
 # Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
