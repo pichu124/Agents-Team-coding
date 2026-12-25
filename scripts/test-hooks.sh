@@ -2620,6 +2620,16 @@ helm upgrade app ./c --dry-run
 helm uninstall app --dry-run
 npx wrangler deploy --dry-run
 npm test && npm publish --dry-run 2>&1 | tail -5
+npm publish --dry-run &>/dev/null
+npm publish --dry-run &>/dev/null; ls
+pnpm publish --no-git-checks --access public --dry-run
+cargo publish -p core --allow-dirty --dry-run
+kubectl delete -n prod pod x --dry-run=client
+kubectl apply -f k.yml --server-side --dry-run=server
+kubectl create ns x --dry-run=client -o yaml
+helm upgrade --install app ./c -f v.yml -n prod --dry-run
+git push --dry-run --force-with-lease -u origin feat/z
+git commit -m "costs $5, ${HOME} and $USER; git push --force"
 EOF
 expect_guard allow "git commit -m \"\$(cat <<'EOF'
 docs: explain git push --force
@@ -2641,6 +2651,8 @@ git switch -c feat/y && git add . && git commit -qm "y" | tail -2 && git push or
 git pull && git checkout -b feat/y && npm test && git push -u origin HEAD
 git checkout -q -b feat/y origin/main && git push -u origin feat/y
 git checkout -b feat/y && git merge feat/z
+git checkout -b feat/y && ./scripts/check.sh && git push --set-upstream origin feat/y 2>&1 | tail -3
+git checkout -b feat/y && npm test 2>&1 | tail -5 && git add -A && git commit -m "a || b" && git push -q -u origin HEAD
 EOF
 # Vẫn phải hỏi.
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
@@ -2689,7 +2701,46 @@ terraform destroy --dry-run
 helm upgrade app ./c --dry-run=false
 bash -c "npm publish --dry-run; npm publish"
 npm publish --dry-run | xargs npm publish
+npm publish --dry-run --no-dry
+npm publish --dry-run --no-dry-r
+npm publish --dry-run --dry=false
+npm publish --dry-run --DRY-RUN=0
+npm publish --dry-run null
+npm publish --dry-run --access
+npm publish --access --dry-run
+npm publish &>/dev/null --tag --dry-run
+npm publish --tag &>log --dry-run
+npm publish --tag&>log --dry-run
+kubectl --cache-dir --dry-run=client delete pod x
+kubectl delete pod x --cache-dir --dry-run=client
+kubectl delete pod x -f --dry-run=client
+helm uninstall app --kubeconfig --dry-run
+git push --receive-pack --dry-run --force origin feat/z
+git push --exec --dry-run --force origin feat/z
+git push --repo --dry-run --force
+git push --push-option --dry-run --force origin feat/z
+git push --force -n --no-d origin feat/z
+git clean -fd --exclude --dry-run
+npm publish --dry-run | X=1 npm publish
+npm publish --dry-run | "$SH"
+npm publish --dry-run | awk '{ system("npm publish") }'
+git commit -m "$$(git push --force)"
+git commit -m "$[$(git push --force)]"
+git commit -m "x$[`git push --force`]"
+git commit -m "${x:-$(git push --force)}"
 EOF
+# Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
+for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\${nl}(git push --force)\"" "git commit -m x \$\\${nl}(git push --force)" \
+  "npm publish --dry-run --no-\\${nl}dry-run" "git commit -m \"\$(cat <<'EOF'${nl}x${nl}EOF)\" ; git push --force; echo \"${nl}EOF${nl})\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# bash 3.2 (macOS) đếm ngoặc và nháy trong thân here-doc của $(…): thân có nháy, dấu thoát hay ngoặc lệch thì hỏi như cũ.
+for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
+  c="git commit -m \"\$(cat <<'EOF'${nl}git push --force: $c${nl}EOF${nl})\""
+  OSTYPE=darwin23 expect_guard ask "$c" "$tmp/dec feat"
+  OSTYPE=linux-gnu expect_guard allow "$c" "$tmp/dec feat"
+done
+OSTYPE=darwin23 expect_guard allow "git commit -m \"\$(cat <<'EOF'${nl}docs: git push --force (#12)${nl}EOF${nl})\"" "$tmp/dec feat"
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
 git checkout -b feat/y; git push
 git checkout -b feat/y || git push
@@ -2718,7 +2769,37 @@ git push && git checkout -b feat/y
 git checkout -b feat/y && eval "git checkout main" && git push
 git checkout -b feat/y && git co main && git push
 if git checkout -b feat/y; then git push; fi
+false || git checkout -b feat/y && git push
+git add -A || git checkout -b feat/y && git push
+git checkout -b feat/y && timeout 60 git push && git push
+git checkout -b feat/y && timeout 60 git checkout main && git push
+git checkout -b feat/y && /usr/bin/git checkout main && git push
+git checkout -b feat/y && bash -c "git checkout main" && git push
+git checkout -b feat/y && nohup git switch main && git push
+git checkout -b feat/y && ./x.sh "$(cat y)" && git push
+timeout 60 git push && git checkout -b feat/y && git push
+git checkout -b feat/y && git push origin feat/y main
+git checkout -b feat/y && git push origin +HEAD
+git checkout -b feat/y && git push origin "HEAD"$X
+git checkout -b feat/y && git push --all origin
+git checkout -b feat/y && git push --mirror
+git checkout -b feat/y && git push -o x origin main
+git checkout -b feat/y && git push origin :
+git checkout -b feat/y && git push ../x HEAD
+git checkout -b feat/y && git push origin "refs/heads/*"
+git checkout -b feat/y && git -c push.default=matching push
 EOF
+# Cấu hình của repo có thể đưa lần push nhánh mới tới nhánh khác: push.default là upstream hay matching, remote.*.push.
+new_repo "$tmp/dec cfg" main
+for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main"; do
+  git -C "$tmp/dec cfg" config "${c%% *}" "${c#* }"
+  expect_guard ask 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
+  git -C "$tmp/dec cfg" config --unset "${c%% *}"
+done
+for c in current simple nothing; do
+  git -C "$tmp/dec cfg" config push.default "$c"
+  expect_guard allow 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
+done
 TOOL=PowerShell expect_guard ask 'git commit -m "x`"; git push --force; echo "y"' "$tmp/dec feat"
 TOOL=PowerShell expect_guard ask 'npm publish --dry-run --%' "$tmp/dec feat"
 
