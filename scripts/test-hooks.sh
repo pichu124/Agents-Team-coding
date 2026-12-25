@@ -2543,6 +2543,138 @@ git switch feat/x
 grep -r "stash clear" docs
 EOF
 
+# NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash và khi đọc hiểu trọn cả lệnh: chữ trong nội dung commit,
+# lệnh --dry-run, tạo nhánh mới từ nhánh chính rồi push nối bằng &&. Khối "phải hỏi" ở dưới canh các cách lách.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+git commit -m "docs: explain git push --force"
+git commit -am "docs: rm -rf / is asked"
+git commit -m 'chore: npm publish is manual'
+git commit -q -m "x" -m "terraform destroy; kubectl delete ns"
+git commit --message="docs: git reset --hard" && git push origin feat/z
+git add -A && git commit -m "fix: ask on git push --force" && git push origin HEAD
+git add -A && git commit -m "fix: git checkout main && git push" | tail -1
+git -C "../dec feat" commit -m "npm run deploy"
+git commit --amend -m "git merge main; git push origin main"
+# ghi chú
+npm publish --dry-run
+npm publish --access public --dry-run
+npm publish --dry-run --tag next
+pnpm publish --dry-run
+cargo publish --dry-run
+git push --dry-run --force origin feat/z
+git push --force --dry-run origin feat/z
+git push -n origin main
+git push --dry-run origin main
+git clean -nfd
+git clean -fd --dry-run
+kubectl apply --dry-run=client -f k.yml
+kubectl apply -f k.yml --dry-run=server
+kubectl delete pod x --dry-run=client
+helm upgrade app ./c --dry-run
+helm uninstall app --dry-run
+npx wrangler deploy --dry-run
+npm test && npm publish --dry-run 2>&1 | tail -5
+EOF
+expect_guard allow "git commit -m \"\$(cat <<'EOF'
+docs: explain git push --force
+
+- npm publish; rm -rf /
+EOF
+)\"" "$tmp/dec feat"
+expect_guard allow "git add -A && git commit -q -m \"fix: git reset --hard
+
+git push origin main\" && git push -u origin feat/z" "$tmp/dec feat"
+expect_guard allow "# git push --force
+git status" "$tmp/dec feat"
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec main"; done <<'EOF'
+git checkout -b feat/y && git push -u origin feat/y
+git checkout -b feat/y && git add -A && git commit -m "x" && git push -u origin feat/y
+git switch -c feat/y && git push
+git switch -c feat/y && git add . && git commit -qm "y" | tail -2 && git push origin HEAD
+git pull && git checkout -b feat/y && npm test && git push -u origin HEAD
+git checkout -q -b feat/y origin/main && git push -u origin feat/y
+git checkout -b feat/y && git merge feat/z
+EOF
+# Vẫn phải hỏi.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+git commit -m "x" && git push --force
+git commit -m "x"; git push --force; echo "y"
+echo "git commit -m "; git push --force; echo " z"
+echo 'git commit -m '; git push --force; echo ' z'
+git commit -m "x $(git push --force)"
+git commit -m "x `git push --force`"
+git commit -m x git push --force; git push --force
+git commit -m "a\" ; git push --force ; echo \"" ; git push --force
+git commit -m 'a\' ; git push --force ; echo 'b'
+git commit -m "x" $(git push --force)
+git commit -m "x" | bash -c 'git push --force'
+git commit -m $'x\'; git push --force; echo \'y'
+bash -c "git push --force" -m "git commit"
+git commit -F <(git push --force) -m "x"
+npm publish
+npm publish --dry-run=false
+npm publish --dry-run false
+npm publish --dry-run --no-dry-run
+npm publish --tag --dry-run
+npm publish -- --dry-run
+npm publish; echo --dry-run
+npm publish # --dry-run
+echo --dry-run && npm publish
+npm publish "--dry-run x"
+npm publish $X --dry-run
+npm publish --dry-run && npm publish
+yarn publish --dry-run
+npm run deploy -- --dry-run
+make deploy --dry-run=x
+git push --force origin feat/z -- --dry-run
+git push -o --dry-run --force origin feat/z
+git push --force --dry-run --no-dry-run origin feat/z
+git push --force --dry-run --no-dry origin feat/z
+git push --dry-run && git push --force
+git push --dry-run; git push --force
+git push --dry-run --force $(git push --force)
+git clean -fd -e --dry-run
+git clean -fden
+kubectl apply -f k.yml --dry-run=none
+kubectl apply -f k.yml --dry-run
+kubectl apply -f k.yml --dry-run=client --dry-run=none
+terraform destroy --dry-run
+helm upgrade app ./c --dry-run=false
+bash -c "npm publish --dry-run; npm publish"
+npm publish --dry-run | xargs npm publish
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
+git checkout -b feat/y; git push
+git checkout -b feat/y || git push
+git checkout -b feat/y | cat && git push
+git checkout -b feat/y & git push
+git checkout -b main && git push
+git checkout -b "$B" && git push
+git checkout -b $B && git push
+git checkout -b feat/y && git add . ; git push
+git checkout -b feat/y && git add . || true && git push
+git checkout -b feat/y && git checkout main && git push
+git checkout -b feat/y && git checkout - && git push
+git checkout -b feat/y && git switch - && git push
+git checkout -b feat/y && git branch -M main && git push
+git checkout -b feat/y && git push && git checkout main && git push
+git checkout -b feat/y && git push origin main
+git checkout -b feat/y && git push origin HEAD:main
+git checkout -b feat/y && git push --force
+git checkout -b feat/y origin/main && git push
+(cd ../x && git checkout -b feat/y) && git push
+cd ../x && git checkout -b feat/y && cd - && git push
+git -C ../x checkout -b feat/y && git push
+GIT_DIR=../x/.git git checkout -b feat/y && git push
+echo git checkout -b feat/y && git push
+git push && git checkout -b feat/y
+git checkout -b feat/y && eval "git checkout main" && git push
+git checkout -b feat/y && git co main && git push
+if git checkout -b feat/y; then git push; fi
+EOF
+TOOL=PowerShell expect_guard ask 'git commit -m "x`"; git push --force; echo "y"' "$tmp/dec feat"
+TOOL=PowerShell expect_guard ask 'npm publish --dry-run --%' "$tmp/dec feat"
+
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).
 {
