@@ -2461,6 +2461,88 @@ mkdir -p "$tmp/nolib"
 cp "$hooks/guard-irreversible.sh" "$tmp/nolib/"
 out="$(bash_input 'git push --force origin x' "$work" | KIT_JSON_TOOL=auto "$tmp/nolib/guard-irreversible.sh" 2>/dev/null)"
 case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh → [$out]" ;; esac
+# Quyết định của người dùng 25/12: merge vào nhánh chính ngay trên máy cũng hỏi (trừ --ff-only, --abort, --quit: chỉ cập nhật
+# hay bỏ merge), và lệnh bỏ mọi thay đổi chưa commit của cả thư mục thì hỏi như git reset --hard. Bỏ từng tệp thì cho qua.
+new_repo "$tmp/dec main" main
+new_repo "$tmp/dec feat" feat/z
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
+git merge feat/x
+git merge --no-ff feat/x -m "gộp feat/x"
+git fetch && git merge origin/feat/x
+git merge --squash feat/x
+git merge --continue
+git merge origin/main
+git -c user.name=x merge feat/x
+bash -c 'git merge feat/x'
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+git checkout main && git merge feat/x
+git switch main; git merge feat/x
+git checkout main && git pull && git merge --no-ff feat/x
+cd "../dec main" && git merge feat/x
+git -C "../dec main" merge feat/x
+git checkout -- .
+git checkout .
+git checkout HEAD -- .
+git checkout main -- .
+git checkout -- ./
+git checkout -- "."
+git checkout -- *
+git checkout -- :/
+git -C sub checkout -- .
+git checkout -f
+git checkout -f main
+git checkout --force feat/x
+git switch --discard-changes feat/x
+git switch -f feat/x
+git restore .
+git restore ./
+git restore :/
+git restore --source=HEAD~1 .
+git restore --staged --worktree .
+git restore -SW .
+git stash clear
+npm test; git stash clear
+bash -c "git restore ."
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec main"; done <<'EOF'
+git merge --ff-only origin/main
+git fetch -q origin main && git merge --ff-only -q origin/main
+git merge --abort
+git merge --quit
+git merge-base HEAD origin/feat
+git merge-tree --write-tree origin/main feat/x
+git merge --help
+git log --merges
+git pull
+git checkout -b feat/y && git commit -m "merge x"
+git branch --no-merged
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+git merge main
+git merge --no-ff origin/main -m "gộp main"
+git checkout main && git merge --ff-only origin/main
+git checkout main && git checkout -b feat/y && git merge feat/x
+cd "$REPO" && git merge main
+cd $(git rev-parse --show-toplevel) && git merge origin/main
+git checkout -- src/app.js
+git checkout HEAD -- ./src/app.js
+git checkout -- .env.example
+git checkout feat/x
+git checkout -b feat/y
+git restore src/app.js
+git restore ./src
+git restore --staged .
+git restore -S .
+git restore --staged src/app.js
+git stash
+git stash pop
+git stash drop
+git stash list
+git switch feat/x
+grep -r "stash clear" docs
+EOF
+
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).
 {
