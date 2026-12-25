@@ -977,7 +977,9 @@ EOF
     chmod +x "$tmp/awkcnt/awk"
   fi
   : > "$tmp/awkcnt.log"
-  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD" "$work" |
+  # `: rm`: seg cũng bỏ trùng bằng awk, chạy thêm khi lệnh có chữ rm. Tên thư mục tạm ngẫu nhiên có chữ đó (tmp.xRMq) từng làm
+  # ca này đỏ khoảng 1% số lần chạy; phép đếm không được tính awk của seg.
+  out="$(bash_input "${dd}cd \"$on_main\" && git push origin HEAD; : rm" "$work" |
     PATH="$tmp/awkcnt:$PATH" KIT_JSON_TOOL="$mode" "$hooks/guard-irreversible.sh")"
   nak="$(grep -cF '!s[$0]++' "$tmp/awkcnt.log")"
   # Guard phải đọc tới nhánh (lý do nhánh main) và wrapper phải ghi được: không thì 0 lần awk cũng qua mà không kiểm gì.
@@ -2468,6 +2470,10 @@ case "$out" in *'"ask"'*) ok ;; *) bad "guard phải hỏi khi thiếu lib.sh �
 new_repo "$tmp/dec main" main
 mkdir -p "$tmp/dec main/sub"
 new_repo "$tmp/dec feat" feat/z
+new_repo "$tmp/decb" feat/z
+new_repo "$tmp/decb2" main
+git -C "$tmp/dec main" branch feat/x
+git -C "$tmp/dec main" branch feat/q
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
 git merge feat/x
 git merge --no-ff feat/x -m "gộp feat/x"
@@ -2496,6 +2502,32 @@ git -C "../dec feat" switch feat/z; git merge feat/x
 cd "../dec feat" && git -C "../dec main" merge feat/x
 cd "../dec feat" && cd "../dec main" && git merge feat/x
 git checkout nope/x || git merge feat/x
+npm test && cd "../dec feat"; git merge feat/x
+test -d nodir && cd "../dec feat" ; git merge --no-ff feat/x
+git switch feat/khongco; git merge feat/x
+git switch feat/khongco && git merge feat/x
+git checkout nosuch; git merge feat/x
+git checkout -b feat/q; git merge feat/x
+git checkout feat/q; git merge feat/x
+npm test && git checkout feat/q; git merge feat/x
+echo "da git checkout feat/q" && git merge feat/x
+echo da git checkout feat/q && git merge feat/x
+git commit -qm "bo git checkout feat/q" && git merge feat/x
+git checkout src/gone.js && git merge feat/x
+git checkout HEAD && git merge feat/x
+git checkout -b main2 && git checkout main && git merge feat/x
+GIT_DIR="../dec feat/.git" git checkout feat/q && git merge feat/x
+git --git-dir="../dec feat/.git" --work-tree="../dec feat" checkout feat/q && git merge feat/x
+git checkout feat/q && git branch -M main && git merge feat/x
+git checkout feat/q && git co main && git merge feat/x
+git checkout feat/q | cat && git merge feat/x
+git checkout feat/q & git merge feat/x
+git merge --ff-only --no-ff feat/x
+git merge feat/x -m "sau git merge --abort x"
+git merge feat/x # --ff-only không được nên merge thường
+git merge --no-edit feat/x  # thay cho git merge --abort
+cd ../decb2>/dev/null && git merge feat/x
+cd ../decb2>&1 && git merge feat/x
 git checkout feat/x && cd "../dec main" && git merge feat/x
 echo "a; cd ../dec\ feat ; b" && git merge feat/x
 echo 'a; cd .. ; b' && git merge feat/x
@@ -2552,8 +2584,12 @@ git pull
 git checkout -b feat/y && git commit -m "merge x"
 git checkout feat/x && git merge main
 git switch feat/x && git merge --no-ff origin/main
-git checkout -b feat/y; git merge feat/x
+git checkout -b feat/y && git merge feat/x
+git fetch -q origin 2>/dev/null && git checkout feat/q && git pull && git merge main 2>&1 | tail -3
+git checkout -b feat/y && git checkout feat/q && git checkout feat/y && git merge main
+git merge --ff-only "origin/main"
 cd "../dec feat" && git merge origin/main
+cd "../dec feat" && git merge main; git status
 cd "../dec feat" && git fetch origin && git merge main 2>&1 | tail -5
 git -C "../dec feat" merge main
 grep -rn "git merge" docs
@@ -2726,14 +2762,31 @@ npm publish --dry-run | "$SH"
 npm publish --dry-run | awk '{ system("npm publish") }'
 git commit -m "$$(git push --force)"
 git commit -m "$[$(git push --force)]"
-git commit -m "x$[`git push --force`]"
+git commit -m "x$[`git push --force origin x`]"
 git commit -m "${x:-$(git push --force)}"
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && bash x.sh
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh; . ./x.sh
+alias git=eval; git commit -m "git push --force origin feat/z"
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && "bash" x.sh
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && chmod +x x.sh && ./x.sh
 EOF
 # Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
 for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\${nl}(git push --force)\"" "git commit -m x \$\\${nl}(git push --force)" \
   "npm publish --dry-run --no-\\${nl}dry-run" "git commit -m \"\$(cat <<'EOF'${nl}x${nl}EOF)\" ; git push --force; echo \"${nl}EOF${nl})\""; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
+# `$[…]` và `tên[…]=`: bash đọc nguyên khối, `#` trong đó không mở comment. Dấu \\ xuống dòng trong nháy kép: bash ghép chữ.
+for c in "false && : \$[ 1 # \" ]${nl}git commit -m \" ] ; git push --force origin feat/z ; echo '\"'\\'" \
+  "false && a[ # \" ]=1${nl}git commit -m \" ]=1 ; git push --force origin feat/z ; echo '\"'\\'" "npm publish --dry-run \"fal\\${nl}se\"" \
+  "function git { eval \"\$3\"; }${nl}git commit -m \"git push --force origin feat/z\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
+long_w="$(printf 'x = 1;%.0s' $(seq 60))"
+expect_guard ask "python3 -c \"$long_w${nl}import os; os.system('git push')\" && git checkout -b feat/y && git push" "$tmp/dec main"
+expect_guard ask "git checkout -b feat/y && node -e \"/*$long_w*/ run('git', 'checkout', 'main')\" && git push" "$tmp/dec main"
+expect_guard allow "git checkout -b feat/y && git commit -m \"$long_w\" && git push -u origin feat/y" "$tmp/dec main"
+expect_guard allow "git commit -m \"$long_w git push --force\"" "$tmp/dec feat"
 # bash 3.2 (macOS) đếm ngoặc và nháy trong thân here-doc của $(…): thân có nháy, dấu thoát hay ngoặc lệch thì hỏi như cũ.
 for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
   c="git commit -m \"\$(cat <<'EOF'${nl}git push --force $c${nl}EOF${nl})\""
@@ -2783,6 +2836,10 @@ git checkout -b feat/y && git push origin +HEAD
 git checkout -b feat/y && git push origin "HEAD"$X
 git checkout -b feat/y && git push --all origin
 git checkout -b feat/y && git push --mirror
+git checkout -b feat/y && git commit -m a && git diff --output=.git/HEAD && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" > .git/HEAD && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" >"$F" && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" &>.git/HEAD && git push
 git checkout -b feat/y && git push -o x origin main
 git checkout -b feat/y && git push origin :
 git checkout -b feat/y && git push ../x HEAD
@@ -2791,7 +2848,7 @@ git checkout -b feat/y && git -c push.default=matching push
 EOF
 # Cấu hình của repo có thể đưa lần push nhánh mới tới nhánh khác: push.default là upstream hay matching, remote.*.push.
 new_repo "$tmp/dec cfg" main
-for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main"; do
+for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main" "remote.origin.mirror true"; do
   git -C "$tmp/dec cfg" config "${c%% *}" "${c#* }"
   expect_guard ask 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
   git -C "$tmp/dec cfg" config --unset "${c%% *}"
@@ -3141,13 +3198,29 @@ for mode in $modes; do
     *) bad "guard phải đếm RAW_MAX theo byte [$mode]: 100000 ký tự 3 byte → [$out]" ;;
   esac
 done
-# Tìm chỗ merge chạy bằng một regex trải cả dòng thì `git git git …` ~96 KB thành bậc hai: quá timeout, merge vào main lọt.
-out="$(bash_input "$(printf 'git %.0s' $(seq 24000)); git merge feat/x" "$tmp/dec main" |
-  LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
-case "$out" in
-  *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
-  *) bad "guard phải hỏi vì merge vào nhánh chính, không phải vì hết giờ: 24000 chữ git rồi git merge → [$out]" ;;
-esac
+git -C "$tmp/dec main" update-ref refs/remotes/origin/HEAD HEAD
+expect_guard ask 'git checkout HEAD && git merge feat/x' "$tmp/dec main"
+git -C "$tmp/dec main" update-ref -d refs/remotes/origin/HEAD
+# Xuống dòng sau && là cùng một chuỗi; nối dòng giữa git và merge thì không đếm được số lần merge.
+expect_guard allow "cd \"../dec feat\" && \\${nl}  git merge main" "$tmp/dec main"
+expect_guard allow "cd \"../dec feat\" &&${nl}git merge main" "$tmp/dec main"
+expect_guard ask "git checkout feat/q && git merge main && git checkout main && git -c user.name=x \\${nl}  merge --no-ff feat/q" "$tmp/dec main"
+# Lệnh cd, checkout có điều kiện, chữ trong comment: merge vẫn chạy trên nhánh chính.
+for c in "if [ -f nofile ]; then${nl}  cd \"../dec feat\"${nl}fi${nl}git merge feat/x" "npm test && cd \"../dec feat\"${nl}git merge feat/x" \
+  "if true; then${nl}git checkout feat/q${nl}fi${nl}git merge feat/x" "# sau khi git checkout feat/q${nl}git merge feat/x"; do
+  expect_guard ask "$c" "$tmp/dec main"
+done
+# Bộ đọc chỗ merge chạy có vài bước bậc hai (`git git git …`, dãy dấu cách dài): không được chạy trên lệnh dài, quá timeout thì
+# merge vào main lọt.
+for c in "$(printf 'git %.0s' $(seq 24000))" "echo $(printf '%120000s' x)"; do
+  # printf của shell, không qua bash_input: đối số dòng lệnh trên Windows tối đa 32 KB.
+  out="$(printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s; git merge feat/x"}}\n' "$tmp/dec main" "$c" |
+    LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto guard_timeout=5 hook_limit "$hooks/guard-irreversible.sh" 2>/dev/null)"
+  case "$out" in
+    *'"permissionDecision":"ask"'*'nhánh chính'*) ok ;;
+    *) bad "guard phải hỏi vì merge vào nhánh chính trong 5 giây: ${#c} byte trước git merge, $(printf '%.20s' "$c")… → [$out]" ;;
+  esac
+done
 # Ngân sách thời gian (4.3): các trần trên đếm việc chứ không đếm giây, máy chậm (runner CI, bash 3.2 + awk BWK) vẫn có thể
 # quá timeout của hook dưới mọi trần, và Claude Code cho lệnh chạy mà không hỏi. Guard quá 6 giây thì hỏi; KIT_GUARD_SECS
 # (0–5) chỉ hạ ngưỡng, SECONDS từ môi trường bị đặt lại. Chỉ mode auto; git, tr giả chậm để ca tất định.

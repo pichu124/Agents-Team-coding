@@ -118,7 +118,7 @@ esac
 S='[[:space:]]'
 # Kết thúc một từ: khoảng trắng, dấu nối lệnh, redirect dính liền (`main>/dev/null`), dấu nháy hoặc hết chuỗi.
 # shellcheck disable=SC1003  # dấu \ trong bracket là ký tự cần khớp
-E='([[:space:];&|)<>"`\'"'"']|$)'
+E='([[:space:];&|)<>"\'"'"']|$)'
 # Option chen giữa tên tool và subcommand: git -C dir, kubectl -n prod, terraform -chdir=infra...
 # Giá trị option có thể nằm trong nháy và chứa dấu cách: git -C "C:/my repo" push.
 # Giá trị không nháy: đọc theo cả hai cách, \ là ký tự thường (PowerShell: C:\x\) hoặc là escape
@@ -162,15 +162,15 @@ tool="$(json_get "$input" tool_name)"
 # commit thay bằng `_`, lệnh --dry-run thay bằng `:`. Mọi luật chạy trên bản đó. Sửa ở đây thì thêm ca lách vào khối "Vẫn phải hỏi".
 PLAIN='
   function bail() { bad = 1; exit }
-  function add(x) { if (length(w) < 256) w = w x }
+  function add(y) { if (length(w) < 256) w = w y; else x = 1 } # từ bị cắt thì coi như có phần chưa biết
   function endw() {
     if (!inw) return
-    if (rd) rd = 0
+    if (rd) { rd = 0; if (x || tolower(w) ~ /git/) ok = 0 } # ghi vào .git/HEAD hay đích chưa biết: có thể đổi nhánh
     else { k++; W[k] = w; Q[k] = q; X[k] = x; A[k] = ws; Z[k] = i - 1 }
     inw = 0; w = ""; q = 0; x = 0
   }
   function begin() { if (!inw) { inw = 1; ws = i } }
-  function mask(a, z, t) { M[a] = t; Mz[a] = z }
+  function mask(a, z, t, cm) { M[a] = t; Mz[a] = z; Mc[a] = cm }
   # dry: lệnh k từ W có chắc là chạy thử không. Chỉ nhận option trong danh sách của công cụ (bo: không giá trị; va: có giá
   # trị), nên --dry-run không thể là giá trị của option đứng trước, và không có dạng viết tắt hay phủ định của nó.
   function dry(  n, j, p, t, v, y, bo, va) {
@@ -221,15 +221,18 @@ PLAIN='
     c = W[1]
     # Sau ống chỉ nhận các lệnh chỉ đọc chữ: shell, xargs, awk, biến… có thể chạy chữ nhận được.
     if (piped && (Q[1] || X[1] || c !~ /^(tail|head|grep|egrep|cat|wc|sort|uniq|jq|tr|cut)$/)) bail()
+    # Có lệnh chạy lại được nội dung commit (`git log -1 --format=%B > x.sh && bash x.sh`, `function git { eval "$3"; }`) thì không che.
+    if (c ~ /^(source|\.|eval|function|alias|hash|trap|enable|exec|chmod)$/) nomask = 1
+    for (j = 1; j <= k; j++) if (W[j] ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|eval|source|xargs)$/) nomask = 1
     if (c == "git" && !Q[1]) {
       j = 2
       while ((W[j] == "-C" || W[j] == "-c") && !Q[j]) j += 2
       if (W[j] == "commit" && !Q[j])
         for (j++; j <= k; j++) {
           if (W[j] == "--") break
-          if (W[j] ~ /^(-[A-Za-z]*m|--message)$/ && !Q[j]) { if (Q[j + 1]) mask(A[j + 1], Z[j + 1], "_"); j++ }
-          else if (Q[j] && W[j] ~ /^--message=/) mask(A[j], Z[j], "--message=_")
-          else if (Q[j] && W[j] ~ /^-m/) mask(A[j], Z[j], "-m_")
+          if (W[j] ~ /^(-[A-Za-z]*m|--message)$/ && !Q[j]) { if (Q[j + 1]) mask(A[j + 1], Z[j + 1], "_", 1); j++ }
+          else if (Q[j] && W[j] ~ /^--message=/) mask(A[j], Z[j], "--message=_", 1)
+          else if (Q[j] && W[j] ~ /^-m/) mask(A[j], Z[j], "-m_", 1)
         }
     }
     if (dry()) mask(A[1], Z[k], ":")
@@ -242,6 +245,7 @@ PLAIN='
     if (c == "git") {
       sub1 = W[2]
       if (X[2] || Q[2]) ok = 0
+      for (j = 3; j <= k; j++) if (W[j] ~ /^--output/) ok = 0 # `git diff --output=.git/HEAD`
       if (sub1 ~ /^(checkout|switch)$/) {
         j = 3
         if (W[j] ~ /^(-q|--quiet)$/) j++
@@ -317,7 +321,7 @@ PLAIN='
         q = 1
         for (i++; i <= n && c1[i] != "\""; i++) {
           c = c1[i]
-          if (c == "\\") { i++; add(c1[i]); continue }
+          if (c == "\\") { i++; if (c1[i] == "\n") bail(); add(c1[i]); continue }
           # Trong nháy kép: chỉ $tên, ${tên}, $1, $?…, dấu $ đứng riêng, và $(cat here-doc) bên dưới.
           if (c == "$") {
             d = c1[i + 1]
@@ -353,6 +357,8 @@ PLAIN='
         if (i > n) bail()
         continue
       }
+      # `$[…]` và `tên[…]=`: bash đọc nguyên khối tới `]`, dấu # hay nháy trong đó không như ngoài.
+      if (c == "$" && d == "[" || c == "[" && !q && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) bail()
       if (c == "$") { if (d !~ /[A-Za-z_0-9?#*@{!-]/) { if (d ~ /[(\047"]/) bail() } x = 1 }
       if (c == "{" && c1[i - 1] == "$") { for (j = i + 1; c1[j] ~ /[A-Za-z0-9_]/; j++); if (c1[j] != "}") bail() }
       if (c ~ /[*?\[{~]/) x = 1
@@ -363,7 +369,7 @@ PLAIN='
     if (bad) exit
     print (sw && !dead && !orop && last > sw ? name : "-")
     for (i = 1; i <= n; i++) {
-      if (i in M) { printf "%s", M[i]; i = Mz[i]; continue }
+      if ((i in M) && !(Mc[i] && nomask)) { printf "%s", M[i]; i = Mz[i]; continue }
       printf "%s", c1[i]
     }
     print ""
@@ -390,7 +396,7 @@ if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
         [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
         # Chỉ thay khi đọc được nhánh và đó là nhánh chính: nhánh lúc push là nhánh mới.
         # push.default là upstream hay matching, hay remote.*.push, thì push nhánh mới có thể tới nhánh khác.
-        pcfg="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch config --get-regexp '^(push\.default|remote\..*\.push)$')"
+        pcfg="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch config --get-regexp '^(push\.default|remote\..*\.(push|mirror))$')"
         [ "$pcfg" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
         if ! printf '%s\n' "$pcfg" | LC_ALL=C grep -Eiv '^(push\.default (simple|current|nothing))?$' >/dev/null &&
           text_grep "$base_branch" -Eqx -- "$MAIN_BR"; then
@@ -436,7 +442,7 @@ seg() {
           q = substr(l, RSTART, RLENGTH); if (q ~ /[;&|]/) q = substr(q, 1, 1) "_" substr(q, 1, 1)
           o = o substr(l, 1, RSTART - 1) q; l = substr(l, RSTART + RLENGTH) }
         if (o l != $0) print o l }' |
-    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!s[$0]++')"
+    LC_ALL=C tr ';&|' '\n\n\n' | LC_ALL=C grep -Ei -- "$2" | LC_ALL=C awk '!seen[$0]++')"
   # Dưới pipefail, mã 1 là grep không thấy từ khoá.
   [ "$?" -le 1 ] || ask_exit "grep lỗi nên guard không so được mẫu"
   n=${#SG}
@@ -1679,10 +1685,6 @@ budget
 # Merge vào nhánh chính ngay trên máy cũng hỏi (quyết định của người dùng 25/12), trừ --ff-only, --abort, --quit. Dùng chung cách
 # tìm thư mục, nhánh của push; chỉ có merge thì chỉ giữ lý do "đang ở nhánh chính", không hỏi vì thư mục chưa biết (cuối khối).
 gate=""
-mg_main="" # phiên đang ở nhánh chính
-mg_cd="" # merge ở thư mục khác, đã đọc nhánh ở đó
-mg_mix=""
-mg_off="" # merge sau khi đã chuyển sang nhánh khác
 if [ -z "$reason" ]; then
   if LC_ALL=C text_grep "$cmd" -Eiq -- "${G}push" || { [ -n "$shc_unknown" ] && LC_ALL=C text_grep "$cmd" -iq -- push; }; then
     gate=push
@@ -1691,7 +1693,10 @@ if [ -z "$reason" ]; then
       *[mM][eE][rR][gG][eE]*)
         seg "$cmd" merge
         printf '%s\n' "$SG" | LC_ALL=C grep -Eio -- "${BN}${G}merge(${S}[^;&|]*|\$)" |
-          LC_ALL=C grep -Eiv -m 1 -- "${S}--(ff-only|abort|quit|help)${E}" >/dev/null
+          LC_ALL=C awk '{ # bỏ các lần merge chỉ tua nhanh hay huỷ; chữ trong nháy (-m "… --abort") hay comment không tính
+              l = tolower($0); match(l, /merge/); l = substr(l, RSTART + 5); sub(/["\047].*|[ \t]#.*/, "", l)
+              if (l !~ /[ \t]--(ff-only|abort|quit|help)([ \t]|$)/ || l ~ /[ \t]--(no-)?ff([ \t]|$)/) f = 1
+            } END { exit !f }'
         if [ "${PIPESTATUS[2]}" -eq 0 ]; then
           gate=merge
           if [ -z "$base_read" ]; then
@@ -1699,11 +1704,13 @@ if [ -z "$reason" ]; then
             [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
             base_read=1
           fi
-          mb="$base_branch"
-          # Merge chạy ở thư mục khác thư mục của phiên (`cd ../feat && git merge main`, `git -C ../feat merge main`): đọc
-          # nhánh ở đó. Chỉ nhận dạng chắc chắn: một lần merge; trước nó là các lệnh nối bằng `&&`, `;` không nháy, ngoặc,
-          # pipe, biến; cd đứng đầu lệnh, đúng một đích, đứng trước mọi checkout/switch. Dạng khác thì duyệt như push.
-          mt="$(printf '%s\n' "$raw" | LC_ALL=C tr '\n' ';' | LC_ALL=C awk '
+          # Phiên ở nhánh chính mà merge chạy trên nhánh khác (`git checkout feat/x && git merge main`, `cd ../feat && git
+          # merge main`, `git -C ../feat merge main`): cho qua khi đọc được chắc. Chỉ tin chuỗi mà mọi dấu nối từ đầu lệnh tới
+          # merge là `&&` (nối bằng `;` hay xuống dòng thì cd, checkout lỗi mà merge vẫn chạy), mỗi lệnh có dạng dưới đây,
+          # và cả lệnh có một lần merge. In: L<đích cd>, P<đích -C>, N<nhánh mới>, B<nhánh có sẵn>. Dạng khác thì duyệt như push.
+          # Lệnh dài quá 4096 ký tự cũng vậy: vài bước dưới đây bậc hai theo độ dài.
+          mt=""
+          [ "${#raw}" -gt 4096 ] || mt="$(printf '%s\n' "$raw" | LC_ALL=C tr '\n' ';' | LC_ALL=C awk '
             function tgt(t) { # đích của cd hay -C: bỏ nháy; rỗng khi không đọc chắc được
               sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
               if (t ~ /^"[^"\\$`!]+"$/ || t ~ /^\047[^\047]+\047$/) t = substr(t, 2, length(t) - 2)
@@ -1712,51 +1719,76 @@ if [ -z "$reason" ]; then
             }
             {
               # Tách lệnh rồi mới tìm chữ, không dùng một regex trải qua cả dòng: `git git git …` dài thành bậc hai.
-              if (tolower($0) ~ /git_dir|git_work_tree|--git-dir|--work-tree/) exit 1
-              gsub(/2>&1/, "")
+              if (tolower($0) ~ /git_|--git-dir|--work-tree/) exit 1
+              gsub(/&&[ \t]*\\?;[ \t]*/, "\\&\\& ") # xuống dòng (đã đổi thành `;`) ngay sau && là cùng một chuỗi
+              if (/\\/) exit 1
+              # Số dính liền chữ trước nó là của tên (`cd ../feat2>/dev/null`), không phải của phép chuyển hướng.
+              gsub(/[ \t][0-9&]?>[ \t]*\/dev\/null/, ""); gsub(/[ \t]2>&1/, "")
               k = split(tolower($0), c, /[;&|]+/)
               for (i = 1; i <= k; i++) if (c[i] ~ /merge/ && c[i] ~ /git/) m++
               if (m != 1) exit 1
-              gsub(/&&/, ";")
-              k = split($0, p, ";")
+              k = split($0, p, "&&")
               for (n = 1; n <= k; n++) if (p[n] ~ /merge/ && p[n] ~ /git/) break
               if (n > k) exit 1
-              w = p[n]
-              sub(/^[ \t]+/, "", w)
-              for (i = 1; i < n; i++) {
-                if (p[i] ~ /^[ \t]*(cd|pushd)[ \t]/) {
-                  sub(/^[ \t]*(cd|pushd)[ \t]/, "", p[i]); t = tgt(p[i])
+              for (i = 1; i <= n; i++) {
+                x = p[i]; sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x)
+                if (i == n) break
+                if (x ~ /^(cd|pushd)[ \t]/) {
+                  sub(/^(cd|pushd)/, "", x); t = tgt(x)
                   if (t == "" || sw) exit 1
                   o = o "L" t "\n"
-                } else {
-                  l = tolower(p[i])
-                  if (l ~ /["\047\\(){}`|&$#<>]|[ \t]-c[ \t]|(^|[ \t])(cd|chdir|sl|pushd|popd|(set|push|pop)-location|eval|source|\.)([ \t]|$)/) exit 1
-                  if (l ~ /checkout|switch/) sw = 1
+                  continue
                 }
+                if (x !~ /^[A-Za-z0-9_.\/:@%+,= \t-]+$/) exit 1
+                l = split(x, w, /[ \t]+/)
+                if (w[1] == "git" && w[2] ~ /^(checkout|switch)$/) {
+                  j = 3
+                  if (w[j] ~ /^(-q|--quiet)$/) j++
+                  t = "B"
+                  if (w[j] ~ (w[2] == "checkout" ? "^-[bB]$" : "^-[cC]$")) { t = "N"; j++ }
+                  if (w[j] !~ /^[A-Za-z0-9_]/ || toupper(w[j]) == "HEAD" || l > j + (t == "N")) exit 1
+                  sw = 1; o = o t w[j] "\n"
+                } else if (w[1] == "git") {
+                  if (w[2] !~ /^(fetch|pull|status|log|diff|show|add|rev-parse)$/) exit 1
+                } else if (tolower(x) ~ /git/ || w[1] !~ /^(npm|npx|pnpm|yarn|make|cargo|go|pytest|echo|ls|pwd|cat|true|test|mkdir)$/) exit 1
               }
-              if (w !~ /^git[ \t]+merge([ \t]|$)/) {
-                if (sw || !match(w, /^git[ \t]+-C[ \t]+("[^"]*"|\047[^\047]*\047|[^ \t"\047]+)[ \t]+merge([ \t]|$)/)) exit 1
-                w = substr(w, 1, RLENGTH)
-                sub(/^git[ \t]+-C/, "", w); sub(/merge[ \t]*$/, "", w); t = tgt(w)
+              if (x !~ /^git[ \t]+merge([ \t;|&]|$)/) {
+                if (sw || !match(x, /^git[ \t]+-C[ \t]+("[^"]*"|\047[^\047]*\047|[^ \t"\047]+)[ \t]+merge([ \t;|&]|$)/)) exit 1
+                x = substr(x, 1, RLENGTH)
+                sub(/^git[ \t]+-C/, "", x); sub(/merge.?$/, "", x); t = tgt(x)
                 if (t == "") exit 1
                 o = o "P" t "\n"
               }
               if (o == "") exit 1
               printf "%s", o
             }')" || mt=""
-          if [ -n "$mt" ] && [ -z "${CDPATH:-}" ]; then
+          if [ -n "$mt" ] && [ -z "${CDPATH:-}${GIT_DIR+x}${GIT_WORK_TREE+x}" ]; then
+            # Nhánh lúc merge chạy; rỗng khi không chắc (cd lỗi, tên không phải nhánh: `git checkout src/tệp-đã-xoá`, HEAD).
             mb="$(set -f
               IFS="$nl"
+              nb=""
+              sb=""
               cd -- "${cwd:-.}" 2>/dev/null || exit 0
-              for d in $mt; do cd "-${d%"${d#?}"}" -- "${d#?}" >/dev/null 2>&1 || exit 0; done
-              git_branch)"
+              for d in $mt; do
+                v="${d#?}"
+                case "$d" in
+                  (L*) cd -L -- "$v" >/dev/null 2>&1 || exit 0 ;;
+                  (P*) cd -P -- "$v" >/dev/null 2>&1 || exit 0 ;;
+                  (N*) sb="$v" nb="$nb$nl$v$nl" ;;
+                  (B*)
+                    sb="$v"
+                    case "$nb" in (*"$nl$v$nl"*) continue ;; esac
+                    r="$(git_branch for-each-ref '--format=%(refname)' "refs/heads/$v" "refs/remotes/origin/$v")"
+                    case "$nl$r$nl" in
+                      (*"$nl?$nl"*) printf '?'; exit 0 ;;
+                      (*"${nl}refs/heads/$v$nl"* | *"${nl}refs/remotes/origin/$v$nl"*) ;;
+                      (*) exit 0 ;;
+                    esac ;;
+                esac
+              done
+              if [ -n "$sb" ]; then printf '%s\n' "$sb"; else git_branch; fi)"
             [ "$mb" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
-            if [ -n "$mb" ]; then mg_cd=1; else mb="$base_branch"; fi
-          fi
-          text_grep "$mb" -Eqx -- "$MAIN_BR" && mg_main=1
-          # `git checkout feat/x && git merge main` chỉ chắc khi mọi lệnh ở cùng một thư mục và không có `||`.
-          if [ -z "$mg_cd" ] && [[ $raw =~ (^|[^[:alnum:]_])([cC][dD]|[cC][hH][dD][iI][rR]|[sS][lL]|pushd|popd|[a-zA-Z]+-[lL]ocation|-C)([^[:alnum:]_]|$)|'||' ]]; then
-            mg_mix=1
+            [ -z "$mb" ] || text_grep "$mb" -Eqx -- "$MAIN_BR" || exit 0
           fi
         fi
         ;;
@@ -1809,22 +1841,18 @@ if [ -n "$gate" ]; then
                 else if (tolower(t) ~ main || v == "switch" || tr) to(t)
                 else out("? " t)
               }')"
-          on="$mg_main"
-          was="$mg_main"
-          off=""
+          on=""
+          was=""
           IFS="$nl"
           set -f
           for m in $sw; do
             budget
             case "$m" in
               M) on=1; was=1 ;;
-              O) on="" off=1 ;;
+              O) on="" ;;
               -) on="$was" ;;
-              P)
-                [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh"
-                [ -z "$on$mg_mix" ] && [ -n "$off" ] && mg_off=1
-                ;;
-              *) [ -e "${cwd:-.}/${m#??}" ] || on="" off=1 ;;
+              P) [ -n "$on" ] && reason="push hay merge sau khi chuyển sang nhánh chính trong cùng lệnh" ;;
+              *) [ -e "${cwd:-.}/${m#??}" ] || on="" ;;
             esac
             [ -n "$reason" ] && break
           done
@@ -1835,8 +1863,6 @@ if [ -n "$gate" ]; then
         ;;
     esac
   fi
-  # Chỉ có merge, và merge chạy trên nhánh khác nhánh chính (đã checkout sang, hay ở worktree khác): đồng bộ nhánh, cho qua.
-  [ "$gate" = merge ] && [ -z "$reason" ] && { [ -n "$mg_off" ] || { [ -n "$mg_cd" ] && [ -z "$mg_main" ]; }; } && exit 0
   # cd của bash (kể cả trong bash -c '...', { }, if/then, có --, -P, -L), Set-Location/
   # Push-Location của PowerShell (kể cả -Path x, -Path:x, -PassThru).
   CDS='(cd|chdir|pushd|sl|set-location|push-location)'
