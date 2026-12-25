@@ -798,7 +798,8 @@ EOF
   # Tên shell nằm trong chuỗi có nháy (tiêu đề PR, commit message) rồi tới cờ "$(…)": hỏi thừa có chủ ý, vì luật tên shell
   # đọc dx/dz (bỏ hết nháy) để không lọt các ca ở trên (docs/viec-can-lam.md 4.10).
   expect_guard ask "git push -u origin feat/x && gh pr create --title \"fix(guard): support zsh\" --body \"\$(cat <<'EOF'${nl}## Summary${nl}- x${nl}EOF${nl})\""
-  expect_guard ask "git commit -m \"fix: support fish\" -m \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
+  # (nội dung git commit -m thì không xét nữa: nới lỏng có chủ ý, 25/12)
+  expect_guard allow "git commit -m \"fix: support fish\" -m \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
   expect_guard ask "echo \"using zsh\" \"\$(git rev-parse HEAD)\" && git push origin feat/x"
   # Code inline trong commit message / thân PR kết thúc bằng cờ: không hỏi.
   expect_guard allow "git commit -m \"\$(cat <<'EOF'${nl}use \`mkdir -p\` here, \`ls -l\` too${nl}EOF${nl})\" && git push origin feat/x"
@@ -2431,7 +2432,8 @@ git commit -m 'guard hỏi `make deploy`'
 gh pr create --draft --body 'Chạy `npm run deploy` sau merge'
 EOF
 # Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
-expect_guard ask "git checkout -b x && git push -u origin x" "$on_main"
+expect_guard allow "git checkout -b x && git push -u origin x" "$on_main" # nới lỏng có chủ ý, 25/12
+expect_guard ask "git checkout -b x; git push -u origin x" "$on_main"
 # Không đọc được lệnh từ JSON (JSON cụt): so mẫu trên input thô, thà hỏi thừa.
 for mode in $modes; do
   out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin x' |
