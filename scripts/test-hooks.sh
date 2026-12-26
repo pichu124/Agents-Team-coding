@@ -2791,7 +2791,8 @@ expect_guard allow "git commit -m \"$long_w git push --force\"" "$tmp/dec feat"
 for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
   c="git commit -m \"\$(cat <<'EOF'${nl}git push --force $c${nl}EOF${nl})\""
   OSTYPE=darwin23 expect_guard ask "$c" "$tmp/dec feat"
-  OSTYPE=linux-gnu expect_guard allow "$c" "$tmp/dec feat"
+  # Guard chạy bằng bash 3.2 thì cũng coi là máy đó, bất kể OSTYPE.
+  if [ "${BASH_VERSINFO[0]}" -gt 3 ]; then OSTYPE=linux-gnu expect_guard allow "$c" "$tmp/dec feat"; fi
 done
 OSTYPE=darwin23 expect_guard allow "git commit -m \"\$(cat <<'EOF'${nl}docs: git push --force (#12)${nl}EOF${nl})\"" "$tmp/dec feat"
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
