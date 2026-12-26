@@ -179,6 +179,259 @@ MAIN='(main|master|trunk|production|release)'
 # nhằng), thêm ref $GIT_DIR/heads/main thì in "refs/heads/main" (reviewer PR #96); so -x với MAIN không khớp và push lọt.
 # MAIN còn dùng cho luật push thẳng nên không đổi nó.
 MAIN_BR="((refs/)?heads/)?$MAIN"
+tool="$(json_get "$input" tool_name)"
+# NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash: nội dung `git commit -m` không phải lệnh, lệnh có
+# --dry-run không đổi gì, tạo nhánh mới rồi push nối bằng && thì push nhánh mới. PLAIN đọc cả lệnh như bash, chỉ nhận phần cú pháp
+# thường: gặp gì ngoài đó (ngoặc, backtick, $(…) trừ lệnh cat một here-doc có dấu kết thúc trong nháy, đặt trong nháy kép, $'…', here-doc, ống vào shell hay
+# xargs, nháy không đóng) thì không in gì và guard hỏi như cũ. In: dòng đầu là tên nhánh mới (hay `-`), sau đó là lệnh với nội dung
+# commit thay bằng `_`, lệnh --dry-run thay bằng `:`. Mọi luật chạy trên bản đó. Sửa ở đây thì thêm ca lách vào khối "Vẫn phải hỏi".
+PLAIN='
+  function bail() { bad = 1; exit }
+  function add(y) { if (length(w) < 256) w = w y; else x = 1 } # từ bị cắt thì coi như có phần chưa biết
+  function endw() {
+    if (!inw) return
+    if (rd) { rd = 0; if (x || tolower(w) ~ /git/) ok = 0 } # ghi vào .git/HEAD hay đích chưa biết: có thể đổi nhánh
+    else { k++; W[k] = w; Q[k] = q; X[k] = x; A[k] = ws; Z[k] = i - 1 }
+    inw = 0; w = ""; q = 0; x = 0
+  }
+  function begin() { if (!inw) { inw = 1; ws = i } }
+  function mask(a, z, t, cm) { M[a] = t; Mz[a] = z; Mc[a] = cm }
+  # dry: lệnh k từ W có chắc là chạy thử không. Chỉ nhận option trong danh sách của công cụ (bo: không giá trị; va: có giá
+  # trị), nên --dry-run không thể là giá trị của option đứng trước, và không có dạng viết tắt hay phủ định của nó.
+  function dry(  n, j, p, t, v, y, bo, va) {
+    for (j = 1; j <= k; j++) {
+      if (X[j] || W[j] == "--" || W[j] ~ /^(true|null)$/ || W[j] ~ /false/) return 0
+      if (W[j] ~ /^--dry-run/) { n++; p = j }
+    }
+    t = (W[1] == "npx") ? 2 : 1
+    for (j = 1; j <= t + 1; j++) if (Q[j]) return 0
+    v = W[t + 1]
+    if (W[1] == "git" && !n && (v == "push" || v == "clean")) {
+      for (j = 3; j <= k; j++) if (W[j] ~ (v == "push" ? "^-[fnquvd]*n[fnquvd]*$" : "^-[dfqxXn]*n[dfqxXn]*$")) { n++; p = j }
+    }
+    if (n != 1 || p <= t + 1 || Q[p]) return 0
+    y = W[p]
+    va = "^$"
+    if (W[1] == "git" && v == "push") bo = "^(-[fuqvd]+|--(force|force-with-lease|set-upstream|quiet|verbose|delete|all|tags|mirror|no-verify|porcelain|atomic|prune)|--force-with-lease=.*)$"
+    else if (W[1] == "git" && v == "clean") bo = "^(-[dfqxX]+|--force|--quiet)$"
+    else if (W[1] ~ /^(npm|pnpm|bun)$/ && v ~ /^(un)?publish$/) { bo = "^--(force|provenance|no-git-checks|ignore-scripts|json|quiet|silent|workspaces)$|^-f$"; va = "^--(access|tag|registry|otp|workspace|filter)$|^-w$" }
+    else if (W[1] == "cargo" && v == "publish") { bo = "^--(allow-dirty|no-verify|quiet|verbose|locked|all-features|workspace)$|^-[qv]+$"; va = "^--(package|registry|features|manifest-path)$|^-p$" }
+    else if (W[1] ~ /^(poetry|uv)$/ && v == "publish") { bo = "^--build$"; va = "^--repository$|^-r$" }
+    else if (W[1] == "kubectl" && v ~ /^(apply|create|delete|replace|patch|scale|set|label|annotate|expose|autoscale|taint|cordon|uncordon|drain|run)$/) {
+      bo = "^--(recursive|force|server-side|prune|all|wait|now|overwrite|ignore-not-found|all-namespaces)$|^-[RA]$|^-o(yaml|json|name|wide)$"
+      va = "^--(filename|namespace|kustomize|selector|output|context|cluster|field-manager|patch|type|image|replicas)$|^-[fnklop]$"
+      if (y !~ /^--dry-run=(client|server)$/) return 0
+      y = "--dry-run"
+    } else if (W[1] == "helm" && v ~ /^(upgrade|install|uninstall|delete|rollback)$/) {
+      bo = "^--(install|wait|atomic|debug|create-namespace|reuse-values|reset-values|force)$|^-i$"
+      va = "^--(values|namespace|set|set-string|version|timeout|kube-context)$|^-[fn]$"
+      sub(/=(client|server)$/, "", y)
+    } else if (W[t] == "wrangler" && v == "deploy") { bo = "^--minify$"; va = "^--(outdir|env|config|name)$|^-[ec]$" }
+    else return 0
+    if (y != "--dry-run" && W[1] != "git") return 0
+    for (j = t + 2; j <= k; j++) {
+      if (j == p || W[j] !~ /^-/ || W[j] ~ bo) continue
+      y = W[j]
+      if (y ~ /=/) { sub(/=.*/, "", y); if (y ~ va) continue; return 0 }
+      j++
+      if (y !~ va || j > k || j == p || W[j] ~ /^-/) return 0
+    }
+    return 1
+  }
+  function endc(o,  j, c, sub1, m, b) {
+    endw()
+    if (rd) bail()
+    if (!k) { if (o != "\n" && o != "") bail(); return }
+    nc++
+    c = W[1]
+    # Sau ống chỉ nhận các lệnh chỉ đọc chữ: shell, xargs, awk, biến… có thể chạy chữ nhận được.
+    if (piped && (Q[1] || X[1] || c !~ /^(tail|head|grep|egrep|cat|wc|sort|uniq|jq|tr|cut)$/)) bail()
+    # Có lệnh chạy lại được nội dung commit (`git log -1 --format=%B > x.sh && bash x.sh`, `function git { eval "$3"; }`) thì không che.
+    if (c ~ /^(source|\.|eval|function|alias|hash|trap|enable|exec|chmod)$/) nomask = 1
+    for (j = 1; j <= k; j++) if (W[j] ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|eval|source|xargs)$/) nomask = 1
+    if (c == "git" && !Q[1]) {
+      j = 2
+      while ((W[j] == "-C" || W[j] == "-c") && !Q[j]) j += 2
+      if (W[j] == "commit" && !Q[j])
+        for (j++; j <= k; j++) {
+          if (W[j] == "--") break
+          if (W[j] ~ /^(-[A-Za-z]*m|--message)$/ && !Q[j]) { if (Q[j + 1]) mask(A[j + 1], Z[j + 1], "_", 1); j++ }
+          else if (Q[j] && W[j] ~ /^--message=/) mask(A[j], Z[j], "--message=_", 1)
+          else if (Q[j] && W[j] ~ /^-m/) mask(A[j], Z[j], "-m_", 1)
+        }
+    }
+    if (dry()) mask(A[1], Z[k], ":")
+    # Nhánh mới: sw là số thứ tự lệnh tạo nhánh; ok còn đúng khi mọi lệnh tới lần push hay merge cuối cùng không đổi được nhánh
+    # hay thư mục, và nối bằng && (hay ống, sau lệnh tạo nhánh). Lệnh khác git phải có tên trong danh sách và không có chữ git
+    # ở từ nào (`timeout 60 git push`, `bash -c "git checkout main"`).
+    b = 0
+    if (Q[1] || X[1] || c !~ /^(git|npm|npx|pnpm|yarn|bun|node|make|cargo|go|pytest|python3?|ruff|tsc|eslint|prettier|echo|printf|cat|head|tail|grep|ls|wc|true|test|\[|mkdir|cp|touch|sort|uniq|jq|tr|cut|(\.\.?\/)?([A-Za-z0-9_-]+\/)+[A-Za-z0-9_.-]+)$/) ok = 0
+    if (c != "git") for (j = 1; j <= k; j++) if (X[j] || tolower(W[j]) ~ /git/) ok = 0
+    if (c == "git") {
+      sub1 = W[2]
+      if (X[2] || Q[2]) ok = 0
+      for (j = 3; j <= k; j++) if (W[j] ~ /^--output/) ok = 0 # `git diff --output=.git/HEAD`
+      if (sub1 ~ /^(checkout|switch)$/) {
+        j = 3
+        if (W[j] ~ /^(-q|--quiet)$/) j++
+        if (!sw && ok && W[j] ~ (sub1 == "checkout" ? "^-[bB]$" : "^(-[cC]|--create|--force-create)$") &&
+          W[j + 1] ~ /^[A-Za-z0-9_][A-Za-z0-9_.\/-]*$/ && !X[j + 1] && tolower(W[j + 1]) !~ main && k <= j + 2 && !piped) {
+          sw = nc; name = W[j + 1]; start = (k == j + 2); b = 1
+          if (o != "&&") ok = 0
+        } else ok = 0
+      } else if (sub1 ~ /^(push|merge)$/) {
+        if (!sw) ok = 0
+        if (sub1 == "push") {
+          # Chỉ `push [-u…] [remote [HEAD hay tên nhánh mới]]`: refspec khác có thể đẩy nhánh khác. Nhánh tạo từ một điểm cho
+          # trước có thể theo dõi nhánh chính nên phải ghi rõ ref.
+          m = 0
+          for (j = 3; j <= k; j++) {
+            if (Q[j] || X[j]) ok = 0
+            if (W[j] ~ /^(-[uqv]+|--(set-upstream|quiet|verbose|no-verify|porcelain))$/) continue
+            m++
+            if (m == 1 ? W[j] !~ /^[A-Za-z0-9][A-Za-z0-9_-]*$/ : (m > 2 || W[j] != "HEAD" && W[j] != name)) ok = 0
+          }
+          if (start && m < 2) ok = 0
+        }
+        if (ok) last = nc
+        else dead = 1
+      } else if (sub1 !~ (sw ? "^(add|commit|status|diff|log|show|fetch|rm|mv|tag|rev-parse|ls-files)$" : "^(add|commit|status|diff|log|show|fetch|pull|stash|rev-parse|ls-files)$")) ok = 0
+    }
+    if (sw && !b && o != "&&" && o != "|") ok = 0
+    piped = (o == "|")
+    k = 0; split("", W); split("", Q); split("", X)
+  }
+  { t = t (NR > 1 ? "\n" : "") $0 }
+  END {
+    if (bad) exit
+    ok = 1
+    n = split(t, c1, "")
+    for (i = 1; i <= n; i++) {
+      c = c1[i]; d = c1[i + 1]
+      if (c == " " || c == "\t") { endw(); continue }
+      if (c == "#" && !inw) { while (i < n && c1[i + 1] != "\n") i++; continue }
+      if (c == "\n" || c == ";") { if (c == ";" && d == ";") bail(); endc(c); if (bad) exit; continue }
+      if (c == "&" && d == ">") { endw(); if (rd) bail(); i++; if (c1[i + 1] == ">") i++; if (c1[i + 1] ~ /[(<&|>]/) bail(); rd = 1; continue }
+      if (c == "&" || c == "|") {
+        a = i; o = c
+        if (c == "|" && d == c) orop = 1 # A || git checkout -b x && git push: push chạy cả khi chưa tạo nhánh
+        if (d == c) { o = c c; i++ } else if (c == "|" && d == "&") i++
+        j = i; i = a; endc(o == "|" ? "|" : o); if (bad) exit; i = j
+        if (piped != (o == "|")) piped = (o == "|")
+        continue
+      }
+      if (c == ">" || c == "<") {
+        if (c == "<" && d ~ /[(<]/ || c == ">" && d == "(") bail()
+        if (inw && w ~ /^[0-9]+$/ && !q) { inw = 0; w = "" } else endw()
+        if (rd) bail()
+        while (c1[i + 1] ~ /[>&|]/) i++
+        if (c1[i + 1] == "(") bail()
+        rd = 1; continue
+      }
+      if (c == "(" || c == ")" || c == "`") bail()
+      begin()
+      if (c == "\\") {
+        # Dấu \ xuống dòng chỉ nhận sau dấu cách: giữa hai ký tự thì bash ghép chúng lại (`$\`, `<\`, `--no-\`).
+        if (d == "\n") { if (c1[i - 1] !~ /[ \t]/) bail(); i++; if (w == "" && !q) inw = 0; continue }
+        if (i == n) bail()
+        q = 1; i++; add(d); continue
+      }
+      if (c == "\047") {
+        q = 1
+        for (i++; i <= n && c1[i] != "\047"; i++) add(c1[i])
+        if (i > n) bail()
+        continue
+      }
+      if (c == "\"") {
+        q = 1
+        for (i++; i <= n && c1[i] != "\""; i++) {
+          c = c1[i]
+          if (c == "\\") { i++; if (c1[i] == "\n") bail(); add(c1[i]); continue }
+          # Trong nháy kép: chỉ $tên, ${tên}, $1, $?…, dấu $ đứng riêng, và $(cat here-doc) bên dưới.
+          if (c == "$") {
+            d = c1[i + 1]
+            if (d == "{") { for (j = i + 2; c1[j] ~ /[A-Za-z0-9_]/; j++); if (c1[j] != "}" || j == i + 2) bail() }
+            else if (d !~ /[A-Za-z0-9_?#*@!(" \t\n.,;:\/%)-]/) bail()
+          }
+          if (c == "`") bail()
+          if (c == "$") {
+            x = 1
+            if (c1[i + 1] == "(") {
+              # Chỉ $(cat here-doc) mà dấu kết thúc nằm trong nháy: cat in lại chữ của here-doc có dấu kết thúc trong nháy, không chạy gì.
+              h = ""
+              for (j = i; j <= n && c1[j] != "\n" && j < i + 40; j++) h = h c1[j]
+              if (h !~ /^[$]\(cat <[<](\047[A-Za-z_][A-Za-z_]*\047|"[A-Za-z_][A-Za-z_]*")$/) bail()
+              gsub(/^[$]\(cat <[<].|.$/, "", h)
+              e = ""; f = 0
+              for (j++; j <= n; j++) {
+                if (c1[j] == "\n") { if (e == h) { f = 1; break } e = ""; continue }
+                if (length(e) <= length(h)) e = e c1[j]
+                # `EOF)`: bash mới kết thúc here-doc ở đó.
+                if (length(e) > length(h) && substr(e, 1, length(h)) == h) bail()
+                # bash 3.2 đếm ngoặc và nháy trong thân.
+                if (b32) { if (c1[j] ~ /["\047`\\]/) bail(); if (c1[j] == "(") np++; if (c1[j] == ")" && --np < 0) bail() }
+              }
+              if (!f || np) bail()
+              while (c1[j] ~ /[ \t\n]/) j++
+              if (c1[j] != ")") bail()
+              i = j; add("_"); continue
+            }
+          }
+          add(c)
+        }
+        if (i > n) bail()
+        continue
+      }
+      # `$[…]` và `tên[…]=`: bash đọc nguyên khối tới `]`, dấu # hay nháy trong đó không như ngoài.
+      if (c == "$" && d == "[" || c == "[" && !q && w ~ /^[A-Za-z_][A-Za-z0-9_]*$/) bail()
+      if (c == "$") { if (d !~ /[A-Za-z_0-9?#*@{!-]/) { if (d ~ /[(\047"]/) bail() } x = 1 }
+      if (c == "{" && c1[i - 1] == "$") { for (j = i + 1; c1[j] ~ /[A-Za-z0-9_]/; j++); if (c1[j] != "}") bail() }
+      if (c ~ /[*?\[{~]/) x = 1
+      add(c)
+    }
+    i = n + 1
+    endc("")
+    if (bad) exit
+    print (sw && !dead && !orop && last > sw ? name : "-")
+    for (i = 1; i <= n; i++) {
+      if ((i in M) && !(Mc[i] && nomask)) { printf "%s", M[i]; i = Mz[i]; continue }
+      printf "%s", c1[i]
+    }
+    print ""
+  }'
+nl0=$'\n'
+if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
+  plain=""
+  case "$raw" in
+    *dry-run* | *git*[cC]ommit* | *'git push '*-*n* | *'git clean '*-*n*) plain=1 ;;
+    *'git checkout '* | *'git switch '*) case "$raw" in *push* | *merge*) plain=1 ;; esac ;;
+  esac
+  if [ -n "$plain" ]; then
+    budget
+    b32=""
+    # Shell chạy lệnh có thể là bash 3.2 của macOS dù guard chạy bằng bash khác.
+    case "${OSTYPE:-}${BASH_VERSINFO[0]}" in darwin* | *3) b32=1 ;; esac
+    plain="$(printf '%s\n' "$raw" | LC_ALL=C awk -v main="^$MAIN_BR\$" -v b32="$b32" "$PLAIN")"
+    nb="${plain%%"$nl0"*}"
+    if [ -n "$plain" ] && [ "$nb" != "$plain" ]; then
+      cmd="${plain#*"$nl0"}"
+      raw="$cmd"
+      if [ "$nb" != - ]; then
+        [ -n "$base_read" ] || base_branch="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch)"
+        [ "$base_branch" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+        # Chỉ thay khi đọc được nhánh và đó là nhánh chính: nhánh lúc push là nhánh mới.
+        # push.default là upstream hay matching, hay remote.*.push, thì push nhánh mới có thể tới nhánh khác.
+        pcfg="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch config --get-regexp '^(push\.default|remote\..*\.(push|mirror))$')"
+        [ "$pcfg" = '?' ] && ask_exit "không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)"
+        if ! printf '%s\n' "$pcfg" | LC_ALL=C grep -Eiv '^(push\.default (simple|current|nothing))?$' >/dev/null &&
+          text_grep "$base_branch" -Eqx -- "$MAIN_BR"; then
+          base_branch="$nb"
+          base_read=1
+        fi
+      fi
+    fi
+  fi
+fi
 # rule <mẫu> <lý do>: gom luật; sau luật cuối, một lần grep với mọi mẫu lấy dòng khớp đầu tiên, rồi mới xét từng luật theo
 # thứ tự trên dòng đó (cmd gồm nhiều dạng của lệnh, 24 lần quét cả cmd từng mất vài giây với lệnh dài). LC_ALL=C: mọi mẫu là
 # ASCII, và grep -Ei ở locale UTF-8 chậm bậc hai trên dòng nối rất dài (luật refspec `:` trên 253 KB mất 10 giây).
@@ -307,7 +560,6 @@ grep_lc() {
   LC_ALL=C text_grep "$1" -q -- "$HIB" && GL="$LC0"
   return 0
 }
-tool="$(json_get "$input" tool_name)"
 # join_lines <lệnh> <dấu nối> <join|keep>: dòng có dòng sau mà kết thúc bằng dấu nối (xét lần lượt từng ký
 # tự của <dấu nối>) thì bỏ dấu đó cùng xuống dòng, thay bằng dấu cách (join), hoặc chỉ bỏ dấu và giữ xuống
 # dòng (keep, khi đó dấu kế tiếp cũng được bỏ). \\ là dấu \ thật, không phải dấu nối. Dùng awk, không dùng

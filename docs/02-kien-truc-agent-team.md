@@ -102,6 +102,7 @@ Quy tắc: **mỗi rule trong CLAUDE.md phải ghi rõ thứ thực thi nó.** B
 Guard so chữ của lệnh với một danh sách mẫu, trước khi lệnh chạy. Nó là lưới đỡ cho các lệnh nguy hay gặp, không phải hộp cát. Nó **cho qua**:
 
 - **Git trên máy:** `git merge --ff-only` và `git pull` khi đang ở `main`, `git checkout -- <tệp>`, `git restore <tệp>`, `git stash drop`, `git branch -D`, `git commit --amend`, `git rebase`. Các lệnh này có thể làm mất commit hoặc thay đổi chưa commit.
+- **Ba nhóm được nới có chủ ý** (chỉ với Bash, khi guard đọc hiểu trọn cả lệnh; cú pháp lạ thì vẫn hỏi): chữ trong nội dung `git commit -m`; lệnh có `--dry-run` (`git push`, `npm publish`, `kubectl apply --dry-run=client`, `helm`…); tạo nhánh mới rồi push nối bằng `&&` (`git checkout -b feat/x && git push -u origin feat/x`) khi đang ở `main`.
 - **Push nhánh thường và tag:** `git push origin feat/x`, `git push --tags`.
 - **Xoá một thư mục cụ thể:** `rm -rf src`, `rm -rf packages/app`, `rm -rf ~/projects/app`, `rm -rf ../repo-khác`, `rm -rf "$DIR"`, xoá từng file, `find src -delete`. Guard chỉ hỏi với đích rộng như `/`, `~`, `.`, `..`, `.git`, `*`, một cấp dưới gốc hay dưới thư mục nhà.
 - **Việc nằm trong script:** `./cleanup.sh`, `python -c "shutil.rmtree(…)"`, `npm run ship`, `make release`, `./publish.sh`, `.\deploy.ps1` (đường dẫn viết bằng `\`), `psql -f drop.sql`. Guard không mở file ra đọc. Nó chỉ nhận theo tên: script tên `deploy` (`./deploy.sh`, `python deploy.py`), target tên `deploy` hay `publish` của `make`, `just`, `npm run`, và `npm run release`.

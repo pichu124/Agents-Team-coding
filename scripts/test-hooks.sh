@@ -798,7 +798,8 @@ EOF
   # Tên shell nằm trong chuỗi có nháy (tiêu đề PR, commit message) rồi tới cờ "$(…)": hỏi thừa có chủ ý, vì luật tên shell
   # đọc dx/dz (bỏ hết nháy) để không lọt các ca ở trên (docs/viec-can-lam.md 4.10).
   expect_guard ask "git push -u origin feat/x && gh pr create --title \"fix(guard): support zsh\" --body \"\$(cat <<'EOF'${nl}## Summary${nl}- x${nl}EOF${nl})\""
-  expect_guard ask "git commit -m \"fix: support fish\" -m \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
+  # (nội dung git commit -m thì không xét nữa: nới lỏng có chủ ý, 25/12)
+  expect_guard allow "git commit -m \"fix: support fish\" -m \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
   expect_guard ask "echo \"using zsh\" \"\$(git rev-parse HEAD)\" && git push origin feat/x"
   # Code inline trong commit message / thân PR kết thúc bằng cờ: không hỏi.
   expect_guard allow "git commit -m \"\$(cat <<'EOF'${nl}use \`mkdir -p\` here, \`ls -l\` too${nl}EOF${nl})\" && git push origin feat/x"
@@ -2433,7 +2434,8 @@ git commit -m 'guard hỏi `make deploy`'
 gh pr create --draft --body 'Chạy `npm run deploy` sau merge'
 EOF
 # Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
-expect_guard ask "git checkout -b x && git push -u origin x" "$on_main"
+expect_guard allow "git checkout -b x && git push -u origin x" "$on_main" # nới lỏng có chủ ý, 25/12
+expect_guard ask "git checkout -b x; git push -u origin x" "$on_main"
 # Không đọc được lệnh từ JSON (JSON cụt): so mẫu trên input thô, thà hỏi thừa.
 for mode in $modes; do
   out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push --force origin x' |
@@ -2622,6 +2624,242 @@ grep -rn "git checkout ." docs
 echo "đừng chạy git stash clear"
 grep -rn 'git restore .' docs
 EOF
+
+# NỚI LỎNG có chủ ý (quyết định của người dùng 25/12), chỉ với tool Bash và khi đọc hiểu trọn cả lệnh: chữ trong nội dung commit,
+# lệnh --dry-run, tạo nhánh mới từ nhánh chính rồi push nối bằng &&. Khối "phải hỏi" ở dưới canh các cách lách.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+git commit -m "docs: explain git push --force"
+git commit -am "docs: rm -rf / is asked"
+git commit -m 'chore: npm publish is manual'
+git commit -q -m "x" -m "terraform destroy; kubectl delete ns"
+git commit --message="docs: git reset --hard" && git push origin feat/z
+git add -A && git commit -m "fix: ask on git push --force" && git push origin HEAD
+git add -A && git commit -m "fix: git checkout main && git push" | tail -1
+git -C "../dec feat" commit -m "npm run deploy"
+git commit --amend -m "git merge main; git push origin main"
+# ghi chú
+npm publish --dry-run
+npm publish --access public --dry-run
+npm publish --dry-run --tag next
+pnpm publish --dry-run
+cargo publish --dry-run
+git push --dry-run --force origin feat/z
+git push --force --dry-run origin feat/z
+git push -n origin main
+git push --dry-run origin main
+git clean -nfd
+git clean -fd --dry-run
+kubectl apply --dry-run=client -f k.yml
+kubectl apply -f k.yml --dry-run=server
+kubectl delete pod x --dry-run=client
+helm upgrade app ./c --dry-run
+helm uninstall app --dry-run
+npx wrangler deploy --dry-run
+npm test && npm publish --dry-run 2>&1 | tail -5
+npm publish --dry-run &>/dev/null
+npm publish --dry-run &>/dev/null; ls
+pnpm publish --no-git-checks --access public --dry-run
+cargo publish -p core --allow-dirty --dry-run
+kubectl delete -n prod pod x --dry-run=client
+kubectl apply -f k.yml --server-side --dry-run=server
+kubectl create ns x --dry-run=client -o yaml
+helm upgrade --install app ./c -f v.yml -n prod --dry-run
+git push --dry-run --force-with-lease -u origin feat/z
+git commit -m "costs $5, ${HOME} and $USER; git push --force"
+EOF
+expect_guard allow "git commit -m \"\$(cat <<'EOF'
+docs: explain git push --force
+
+- npm publish; rm -rf /
+EOF
+)\"" "$tmp/dec feat"
+expect_guard allow "git add -A && git commit -q -m \"fix: git reset --hard
+
+git push origin main\" && git push -u origin feat/z" "$tmp/dec feat"
+# Comment không nằm trong ba nhóm được nới: vẫn hỏi như trước.
+expect_guard ask "# git push --force
+git status" "$tmp/dec feat"
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec main"; done <<'EOF'
+git checkout -b feat/y && git push -u origin feat/y
+git checkout -b feat/y && git add -A && git commit -m "x" && git push -u origin feat/y
+git switch -c feat/y && git push
+git switch -c feat/y && git add . && git commit -qm "y" | tail -2 && git push origin HEAD
+git pull && git checkout -b feat/y && npm test && git push -u origin HEAD
+git checkout -q -b feat/y origin/main && git push -u origin feat/y
+git checkout -b feat/y && git merge feat/z
+git checkout -b feat/y && ./scripts/check.sh && git push --set-upstream origin feat/y 2>&1 | tail -3
+git checkout -b feat/y && npm test 2>&1 | tail -5 && git add -A && git commit -m "a || b" && git push -q -u origin HEAD
+EOF
+# Vẫn phải hỏi.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+git commit -m "x" && git push --force
+git commit -m "x"; git push --force; echo "y"
+echo "git commit -m "; git push --force; echo " z"
+echo 'git commit -m '; git push --force; echo ' z'
+git commit -m "x $(git push --force)"
+git commit -m "x `git push --force`"
+git commit -m x git push --force; git push --force
+git commit -m "a\" ; git push --force ; echo \"" ; git push --force
+git commit -m 'a\' ; git push --force ; echo 'b'
+git commit -m "x" $(git push --force)
+git commit -m "x" | bash -c 'git push --force'
+git commit -m $'x\'; git push --force; echo \'y'
+bash -c "git push --force" -m "git commit"
+git commit -F <(git push --force) -m "x"
+npm publish
+npm publish --dry-run=false
+npm publish --dry-run false
+npm publish --dry-run --no-dry-run
+npm publish --tag --dry-run
+npm publish -- --dry-run
+npm publish; echo --dry-run
+npm publish # --dry-run
+echo --dry-run && npm publish
+npm publish "--dry-run x"
+npm publish $X --dry-run
+npm publish --dry-run && npm publish
+yarn publish --dry-run
+npm run deploy -- --dry-run
+make deploy --dry-run=x
+git push --force origin feat/z -- --dry-run
+git push -o --dry-run --force origin feat/z
+git push --force --dry-run --no-dry-run origin feat/z
+git push --force --dry-run --no-dry origin feat/z
+git push --dry-run && git push --force
+git push --dry-run; git push --force
+git push --dry-run --force $(git push --force)
+git clean -fd -e --dry-run
+git clean -fden
+kubectl apply -f k.yml --dry-run=none
+kubectl apply -f k.yml --dry-run
+kubectl apply -f k.yml --dry-run=client --dry-run=none
+terraform destroy --dry-run
+helm upgrade app ./c --dry-run=false
+bash -c "npm publish --dry-run; npm publish"
+npm publish --dry-run | xargs npm publish
+npm publish --dry-run --no-dry
+npm publish --dry-run --no-dry-r
+npm publish --dry-run --dry=false
+npm publish --dry-run --DRY-RUN=0
+npm publish --dry-run null
+npm publish --dry-run --access
+npm publish --access --dry-run
+npm publish &>/dev/null --tag --dry-run
+npm publish --tag &>log --dry-run
+npm publish --tag&>log --dry-run
+kubectl --cache-dir --dry-run=client delete pod x
+kubectl delete pod x --cache-dir --dry-run=client
+kubectl delete pod x -f --dry-run=client
+helm uninstall app --kubeconfig --dry-run
+git push --receive-pack --dry-run --force origin feat/z
+git push --exec --dry-run --force origin feat/z
+git push --repo --dry-run --force
+git push --push-option --dry-run --force origin feat/z
+git push --force -n --no-d origin feat/z
+git clean -fd --exclude --dry-run
+npm publish --dry-run | X=1 npm publish
+npm publish --dry-run | "$SH"
+npm publish --dry-run | awk '{ system("npm publish") }'
+git commit -m "$$(git push --force)"
+git commit -m "$[$(git push --force)]"
+git commit -m "x$[`git push --force origin x`]"
+git commit -m "${x:-$(git push --force)}"
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && bash x.sh
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh; . ./x.sh
+alias git=eval; git commit -m "git push --force origin feat/z"
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && "bash" x.sh
+git commit -qm "git push --force origin feat/z" && git log -1 --format=%B > x.sh && chmod +x x.sh && ./x.sh
+EOF
+# Dấu \ xuống dòng giữa từ, dòng here-doc bắt đầu bằng dấu kết thúc mà không bằng: bash đọc khác cách đọc từng ký tự.
+for c in "git commit -m \"x\" <\\${nl}(git push --force)" "git commit -m \"\$\\${nl}(git push --force)\"" "git commit -m x \$\\${nl}(git push --force)" \
+  "npm publish --dry-run --no-\\${nl}dry-run" "git commit -m \"\$(cat <<'EOF'${nl}x${nl}EOF)\" ; git push --force; echo \"${nl}EOF${nl})\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# `$[…]` và `tên[…]=`: bash đọc nguyên khối, `#` trong đó không mở comment. Dấu \\ xuống dòng trong nháy kép: bash ghép chữ.
+for c in "false && : \$[ 1 # \" ]${nl}git commit -m \" ] ; git push --force origin feat/z ; echo '\"'\\'" \
+  "false && a[ # \" ]=1${nl}git commit -m \" ]=1 ; git push --force origin feat/z ; echo '\"'\\'" "npm publish --dry-run \"fal\\${nl}se\"" \
+  "function git { eval \"\$3\"; }${nl}git commit -m \"git push --force origin feat/z\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
+long_w="$(printf 'x = 1;%.0s' $(seq 60))"
+expect_guard ask "python3 -c \"$long_w${nl}import os; os.system('git push')\" && git checkout -b feat/y && git push" "$tmp/dec main"
+expect_guard ask "git checkout -b feat/y && node -e \"/*$long_w*/ run('git', 'checkout', 'main')\" && git push" "$tmp/dec main"
+expect_guard allow "git checkout -b feat/y && git commit -m \"$long_w\" && git push -u origin feat/y" "$tmp/dec main"
+expect_guard allow "git commit -m \"$long_w git push --force\"" "$tmp/dec feat"
+# bash 3.2 (macOS) đếm ngoặc và nháy trong thân here-doc của $(…): thân có nháy, dấu thoát hay ngoặc lệch thì hỏi như cũ.
+for c in "it's" 'a) b' '(a' 'say "x"' 'a \ b'; do
+  c="git commit -m \"\$(cat <<'EOF'${nl}git push --force $c${nl}EOF${nl})\""
+  OSTYPE=darwin23 expect_guard ask "$c" "$tmp/dec feat"
+  # Guard chạy bằng bash 3.2 thì cũng coi là máy đó, bất kể OSTYPE.
+  if [ "${BASH_VERSINFO[0]}" -gt 3 ]; then OSTYPE=linux-gnu expect_guard allow "$c" "$tmp/dec feat"; fi
+done
+OSTYPE=darwin23 expect_guard allow "git commit -m \"\$(cat <<'EOF'${nl}docs: git push --force (#12)${nl}EOF${nl})\"" "$tmp/dec feat"
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec main"; done <<'EOF'
+git checkout -b feat/y; git push
+git checkout -b feat/y || git push
+git checkout -b feat/y | cat && git push
+git checkout -b feat/y & git push
+git checkout -b main && git push
+git checkout -b "$B" && git push
+git checkout -b $B && git push
+git checkout -b feat/y && git add . ; git push
+git checkout -b feat/y && git add . || true && git push
+git checkout -b feat/y && git checkout main && git push
+git checkout -b feat/y && git checkout - && git push
+git checkout -b feat/y && git switch - && git push
+git checkout -b feat/y && git branch -M main && git push
+git checkout -b feat/y && git push && git checkout main && git push
+git checkout -b feat/y && git push origin main
+git checkout -b feat/y && git push origin HEAD:main
+git checkout -b feat/y && git push --force
+git checkout -b feat/y origin/main && git push
+(cd ../x && git checkout -b feat/y) && git push
+cd ../x && git checkout -b feat/y && cd - && git push
+git -C ../x checkout -b feat/y && git push
+GIT_DIR=../x/.git git checkout -b feat/y && git push
+echo git checkout -b feat/y && git push
+git push && git checkout -b feat/y
+git checkout -b feat/y && eval "git checkout main" && git push
+git checkout -b feat/y && git co main && git push
+if git checkout -b feat/y; then git push; fi
+false || git checkout -b feat/y && git push
+git add -A || git checkout -b feat/y && git push
+git checkout -b feat/y && timeout 60 git push && git push
+git checkout -b feat/y && timeout 60 git checkout main && git push
+git checkout -b feat/y && /usr/bin/git checkout main && git push
+git checkout -b feat/y && bash -c "git checkout main" && git push
+git checkout -b feat/y && nohup git switch main && git push
+git checkout -b feat/y && ./x.sh "$(cat y)" && git push
+timeout 60 git push && git checkout -b feat/y && git push
+git checkout -b feat/y && git push origin feat/y main
+git checkout -b feat/y && git push origin +HEAD
+git checkout -b feat/y && git push origin "HEAD"$X
+git checkout -b feat/y && git push --all origin
+git checkout -b feat/y && git push --mirror
+git checkout -b feat/y && git commit -m a && git diff --output=.git/HEAD && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" > .git/HEAD && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" >"$F" && git push
+git checkout -b feat/y && echo "ref: refs/heads/main" &>.git/HEAD && git push
+git checkout -b feat/y && git push -o x origin main
+git checkout -b feat/y && git push origin :
+git checkout -b feat/y && git push ../x HEAD
+git checkout -b feat/y && git push origin "refs/heads/*"
+git checkout -b feat/y && git -c push.default=matching push
+EOF
+# Cấu hình của repo có thể đưa lần push nhánh mới tới nhánh khác: push.default là upstream hay matching, remote.*.push.
+new_repo "$tmp/dec cfg" main
+for c in "push.default upstream" "push.default tracking" "push.default matching" "remote.origin.push HEAD:main" "remote.up.x.push refs/heads/*:refs/heads/main" "remote.origin.mirror true"; do
+  git -C "$tmp/dec cfg" config "${c%% *}" "${c#* }"
+  expect_guard ask 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
+  git -C "$tmp/dec cfg" config --unset "${c%% *}"
+done
+for c in current simple nothing; do
+  git -C "$tmp/dec cfg" config push.default "$c"
+  expect_guard allow 'git checkout -b feat/y && git push -u origin feat/y' "$tmp/dec cfg"
+done
+TOOL=PowerShell expect_guard ask 'git commit -m "x`"; git push --force; echo "y"' "$tmp/dec feat"
+TOOL=PowerShell expect_guard ask 'npm publish --dry-run --%' "$tmp/dec feat"
 
 # Từ cd dài hơn 4096 byte có nháy: lượt từ ghép và unquote_word bỏ vì "quá PATH_MAX, không cd được", nhưng cd -L rút
 # `..` theo chữ trước khi chdir nên bash vẫn tới `main repo` (4.3 (2), reviewer PR #70). 700 `"a b"/../` (6,3 KB).

@@ -6,11 +6,9 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 1. Chờ bạn quyết định
 
-1. **Có bớt các câu hỏi thừa của guard không?** Năm nhóm hay gặp:
-   - chữ nằm trong chuỗi: `git commit -m "docs: explain git push --force"`, `grep -r "npm publish" .`;
+1. **Có bớt thêm câu hỏi thừa của guard không?** Ba nhóm đã bớt ngày 25/12 (nội dung `git commit -m`, `--dry-run`, nhánh mới từ `main`). Còn các nhóm:
+   - chữ nằm trong chuỗi của lệnh khác: `grep -r "npm publish" .`, `gh pr create --body "…"`;
    - chữ lệnh nguy nằm trong thân heredoc ghi ra file (`cat > x.py <<'E'`), từng làm một phiên đứng 2,5 giờ chờ người duyệt;
-   - tạo nhánh mới từ `main` rồi push nhánh đó trong cùng một lệnh;
-   - lệnh có `--dry-run`: `npm publish --dry-run`, `git push --dry-run --force`, `kubectl apply --dry-run=client`;
    - lệnh có chữ push mà tên lệnh đầu là biến: `$EDITOR f && git push`.
 
    Bớt hỏi là nới lỏng: phải ở commit riêng `guard: NỚI LỎNG …`.
@@ -19,6 +17,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard và audit.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi". Làm sau khi có hai quyết định trên.
+- **Guard cho qua lệnh nguy đứng sát backtick đóng**: `` echo "`git push --force`" ``. Thêm backtick vào dấu kết thúc từ thì hỏi oan mô tả PR có `` `npm run deploy` `` trong nháy đơn; cần phân biệt nháy đơn với nháy kép.
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
 - **Đối chiếu feature map của skill `verify-kit` với kit định kỳ** (4.5), bằng `/loop` hay `/schedule`. Map từng lệch với trần độ dài của guard mà không ai biết.
 
