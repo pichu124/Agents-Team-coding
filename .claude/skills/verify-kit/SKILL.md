@@ -43,7 +43,7 @@ Chọn tính năng trong [features/README.md](features/README.md) (từ gốc re
 |---|---|
 | `$H big-input <file ra> <dòng đầu> <cwd> [số dòng=12000]` | JSON PreToolUse: dòng đầu là lệnh nguy hiểm, sau đó N dòng `echo line-N`. Lệnh được ghi vào file rồi mới đưa vào JSON (`jq --rawfile`, hoặc Python đọc file), không đi qua argv. |
 | `$H guard-loop "$SBX" <input.json> [số lần=10]` | Chạy `app/.claude/hooks/guard-irreversible.sh` với `CLAUDE_PROJECT_DIR=app`, mỗi `KIT_JSON_TOOL=auto\|python\|sed`. In `n/N "permissionDecision":"ask"`, lý do và số byte stderr. Exit 0 chỉ khi mọi lần đều hỏi và stderr rỗng. `EXPECT_REASON='<lý do>'` chỉ đếm lần hỏi đúng lý do đó. `IGNORE_SIGPIPE=1` chạy guard trong `( trap '' PIPE; ... )`. `VIA_PLUGIN=1` gọi qua `plugin/run-hook.sh`. |
-| `$H load "$SBX" <thư mục log> [số vòng=4] [số bản=6]` | Mỗi vòng chạy song song N bản `./scripts/test-hooks.sh` trong `app/`, mỗi bản một log riêng. Ghi `summary.txt`. Exit 0 khi 0 lần đỏ. Số vòng, số bản phải là số nguyên dương. Khoảng 4 phút mỗi vòng trên 4 CPU, nên chạy nền. |
+| `$H load "$SBX" <thư mục log> [số vòng=4] [số bản=6]` | Mỗi vòng chạy song song N bản `./scripts/test-hooks.sh` trong `app/`, mỗi bản một log riêng. Ghi `summary.txt`. Exit 0 khi 0 lần đỏ. Số vòng, số bản phải là số nguyên dương. Khoảng 22 phút mỗi vòng 6 bản trên 4 CPU (đo 28/12/2026), nên chạy nền. |
 
 ## Evidence
 

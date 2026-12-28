@@ -2107,6 +2107,71 @@ for f in scripts/check.local.sh examples/vnstock-dashboard/check.local.sh; do
   cp "$tmp/check-local.orig" "$vl/$f"
 done
 
+# VK. Số mà feature map của verify-kit nhắc lại phải khớp code. Map từng ghi input mẫu dài hơn trần RAW_MAX: hành trình
+#     vẫn "hỏi" nhưng vì độ dài, không kiểm được điều nó nói (4.5).
+fm="$kit/.claude/skills/verify-kit/features"
+hk="$kit/.claude/hooks"
+# code_num <file> <mẫu grep -E>: các số trong dòng code khớp mẫu. doc_num <file> <số trong code> <mẫu>: mọi chỗ khớp mẫu
+# trong map phải ghi đúng số đó. Không thấy số ở một trong hai bên cũng là đỏ, để đổi câu chữ không làm ca này thành rỗng.
+code_num() { grep -oE "$2" "$1" | grep -oE '[0-9]+' | paste -sd ' ' -; }
+doc_num() {
+  local hits h n=0
+  hits="$(grep -oE "$3" "$fm/$1")"
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    n=$((n + 1))
+    h="$(printf '%s\n' "$h" | grep -oE '[0-9]+' | paste -sd ' ' -)"
+    assert "VK: $1 ghi [$h], code là [$2] (mẫu: $3)" [ "$h" = "$2" ]
+  done <<< "$hits"
+  assert "VK: $1 không còn chỗ nào khớp mẫu: $3" [ "$n" -gt 0 ]
+  assert "VK: không đọc được số trong code cho mẫu: $3" [ -n "$2" ]
+}
+raw_max="$(code_num "$hk/guard-irreversible.sh" '^RAW_MAX=[0-9]+')"
+push_max="$(code_num "$hk/guard-irreversible.sh" '^PUSH_CMD_MAX=[0-9]+')"
+tmax="$(code_num "$hk/guard-irreversible.sh" '^TMAX=[0-9]+')"
+gdead="$(code_num "$hk/guard-irreversible.sh" '^GDEAD=\$\(\(TMAX \+ [0-9]+')"
+doc_num guard-irreversible.md "$raw_max" 'RAW_MAX` của guard \([0-9]+ byte'
+doc_num guard-irreversible.md "$raw_max" 'kiểm kịp: hơn [0-9]+ byte'
+doc_num guard-irreversible.md "$((${raw_max:-0} / 1024))" 'dưới trần [0-9]+ KiB của guard'
+doc_num guard-irreversible.md "$((${raw_max:-0} / 1024))" 'Quá [0-9]+ KiB \(`RAW_MAX`'
+doc_num guard-irreversible.md "$push_max" 'dưới [0-9]+ byte \(`PUSH_CMD_MAX'
+doc_num guard-irreversible.md "$((${tmax:-0} - 1)) $tmax" 'chạy quá khoảng [0-9]+–[0-9]+ giây'
+doc_num guard-irreversible.md "$((${tmax:-0} + ${gdead:-0}))" 'chưa xong ở giây [0-9]+'
+hook_secs="$("$py" -c 'import json, sys
+print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"])' "$kit/.claude/settings.json" | tr -d '\r')"
+doc_num guard-irreversible.md "$hook_secs" 'timeout [0-9]+ giây của hook'
+stop_max="$(code_num "$hk/stop-gate.sh" '^max="\$\{AGENT_STOP_GATE_MAX:-[0-9]+')"
+doc_num stop-gate.md "$stop_max" 'liên tiếp \(mặc định [0-9]+\)'
+# Mẫu số của "lần chặn n/max". 1/1 là của bước release, bước đó đặt AGENT_STOP_GATE_MAX=1.
+dens="$(grep -oE 'lần chặn [0-9]+/[0-9]+' "$fm/stop-gate.md" | grep -v ' 1/1$' | sed 's|.*/||' | sort -u)"
+assert "VK: stop-gate.md ghi (lần chặn n/[$dens]), code là [$stop_max]" [ "$dens" = "$stop_max" ]
+doc_num stop-gate.md "$(code_num "$hk/stop-gate.sh" 'tail -n [0-9]+|#out\}" -le [0-9]+')" '[0-9]+ dòng \([0-9]+ byte\) cuối'
+vkd="$tmp/vk"
+new_repo "$vkd"
+install "$vkd"
+nkit="$(awk '/^kit-dropped:/ { on = 0 } on && NF { n++ } /^kit-files:/ { on = 1 } END { print n + 0 }' "$vkd/.claude/agent-team-kit.txt")"
+doc_num install-kit.md "$nkit" 'đã chép [0-9]+ file của kit'
+doc_num install-kit.md "$nkit" 'đúng [0-9]+ file đã chép'
+doc_num install-kit.md "$nkit" 'Số file chép \(`[0-9]+`'
+# Input mặc định: trên 128 KiB và dưới cả hai trần, để guard đi hết đường phân tích. Input của raw-max: trên RAW_MAX.
+sb="$kit/.claude/skills/verify-kit/helpers/sandbox.sh"
+lines="$(grep -oE 'n="\$\{4:-[0-9]+' "$sb" | grep -oE '[0-9]+$')"
+doc_num guard-irreversible.md "$lines" '`[0-9]+ dòng vô hại`'
+doc_num guard-irreversible.md "$lines" 'Mặc định [0-9]+ dòng'
+doc_num ../SKILL.md "$lines" 'số dòng=[0-9]+'
+raw_lines="$(grep -oE "in-raw.json\" 'ls -la' \"\\\$SBX/app\" [0-9]+" "$fm/guard-irreversible.md" | grep -oE '[0-9]+$')"
+"$sb" big-input "$vkd/big.json" 'git push' "$vkd" >/dev/null
+"$sb" big-input "$vkd/raw.json" 'ls -la' "$vkd" "$raw_lines" >/dev/null
+# 128 KiB và PUSH_CMD_MAX tính trên lệnh, RAW_MAX tính trên cả JSON.
+cmd_sz="$("$py" -c 'import json, sys
+print(len(json.load(open(sys.argv[1], encoding="utf-8"))["tool_input"]["command"].encode()))' "$vkd/big.json" | tr -d '\r')"
+big_sz=$(($(wc -c < "$vkd/big.json")))
+raw_sz=$(($(wc -c < "$vkd/raw.json")))
+assert "VK: lệnh mặc định của big-input ($cmd_sz byte) phải trên 128 KiB" [ "$cmd_sz" -gt 131072 ]
+assert "VK: lệnh mặc định của big-input ($cmd_sz byte) phải dưới PUSH_CMD_MAX ($push_max)" [ "$cmd_sz" -lt "$push_max" ]
+assert "VK: input mặc định của big-input ($big_sz byte) phải dưới RAW_MAX ($raw_max)" [ "$big_sz" -lt "$raw_max" ]
+assert "VK: input của raw-max ($raw_sz byte) phải trên RAW_MAX ($raw_max)" [ "$raw_sz" -gt "$raw_max" ]
+
 # P3. KIT_INSTALL_PART (chỉ cho CI tách job Windows): ngoài CI hay giá trị lạ thì đỏ ngay, không để ai chạy thiếu mà tưởng đủ.
 #     Workflow phải có đủ hai phần.
 for v in "CI= KIT_INSTALL_PART=hooks" "CI= KIT_INSTALL_PART=rest" "CI=1 KIT_INSTALL_PART=hook" "CI=1 KIT_INSTALL_PART=hooks,rest"; do
