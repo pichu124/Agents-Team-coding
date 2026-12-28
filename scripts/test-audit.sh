@@ -3007,6 +3007,35 @@ for what, mk in (("flock lặp", lambda k: ";" + "flock /tmp/l " * 3000 * k + "k
                  ("runuser -u lặp", lambda k: ";" + "runuser -u x " * 3000 * k + "ksh("),
                  ("runuser user dài", lambda k: ";runuser -u " + "a" * 40000 * k + " ksh(")):
     linear(f"other_sh (lệnh bọc khác) trên {what}", lambda c: a.other_sh(c), mk)
+# Lệnh xoá của PowerShell mà bản trước bỏ sót (trừ vài ca giữ cách đọc cũ, ghi rõ dưới), tìm ra bằng bộ phân tích cú pháp của PowerShell 7.4.6 thật (28/12/2026): nối
+# dòng bằng backtick, toán tử gọi sau ống, nháy lẻ trong chú thích khối hay trong here-string dữ liệu.
+for cmd in ("Remove-Item `\n  -Recurse `\n  src", "Remove-Item -Path src `\r\n  -Recurse `\r\n  -Force",
+            "if ($x) {\n  Remove-Item src `\n    -Recurse\n}", "@'\nrm -rf src\n'@ | & bash", "'rm -rf src' | & bash",
+            "'rm -rf src' | & 'C:\\Program Files\\Git\\bin\\bash.exe'",
+            "<# don't #>\nrd -r src; Write-Host '\"'", "$m = @'\nit's\n'@\nRemove-Item -Path 'src' -Recurse",
+            "$m = @\"\nit's\n\"@\nRemove-Item -Path 'src' -Recurse", "<# don't #>\n$m = @'\n'@\nri -Recurse 'src'\n$n = @'\nx\n'@",
+            # Cần cả thân here-string lẫn phép nối dòng hay bỏ `&` (reviewer)
+            "bash `\n -c @'\nrm -rf src\n'@", "& bash `\n  -lc @'\nrm -rf src\n'@",
+            "& 'C:\\Program Files\\Git\\bin\\bash.exe' `\n  -c @'\nrm -rf src\n'@", "@'\nrm -rf src\n'@ `\n | & bash",
+            "(@'\nrm -rf src\n'@) | & bash", "$m=@'\nrm -rf src\n'@\n$m | & bash", "'rm -rf src' |\n& bash",
+            "@'\nrm -rf src\n'@ |\n& bash",
+            # Here-string có nháy lẻ đi vào ống mà đích không phải shell (reviewer)
+            "@'\nit's\n'@ | Out-File a.txt\nRemove-Item -Recurse -Force 'src'", "@'\nit's\n'@ | Set-Content a.txt; rm -r 'src'",
+            "@'\nit's\n'@ | Set-Content -Path a.txt -Encoding utf8\nRemove-Item -Recurse -Force 'src'",
+            "@'\nit's\n'@ | git commit -F -\nRemove-Item -Recurse -Force 'src'",
+            # Bản gốc vẫn được đọc: here-string đưa vào bash có backtick cuối dòng, thân có `<#`
+            "@'\nx=`ls`\nrm -rf src\n'@ | bash", "@'\necho '<#'\nrm -rf src\necho '#>'\n'@ | bash"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" in got, f"PowerShell nối dòng, chú thích khối, here-string: xoá src: {cmd!r}: {got!r}")
+for cmd in ("Remove-Item `\n  -Recurse `\n  dist", "Write-Host a `\n  b",
+            "Get-ChildItem `\n  -Recurse src", "'ls src' | & bash", "Remove-Item src.txt ``\n-Recurse"):
+    got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool="PowerShell")
+    check("xoá đệ quy" not in got, f"PowerShell nối dòng, chú thích khối: vô hại: {cmd!r}: {got!r}")
+for what, mk in (("nhiều backtick", lambda k: "`" * 40000 * k), ("nhiều dòng nối", lambda k: "a `\n" * 20000 * k),
+                 ("nhiều chú thích không đóng", lambda k: "<# " * 20000 * k), ("nhiều here-string không đóng", lambda k: "@'\n" * 20000 * k),
+                 ("nhiều here-string", lambda k: "@'\na\n'@\n" * 10000 * k), ("ống rồi khoảng trắng dài", lambda k: "|" + " " * 40000 * k),
+                 ("nhiều ống rồi dòng trống", lambda k: ("|" + "\n" * 50) * 1000 * k), ("mở here-string rồi khoảng trắng dài", lambda k: "@'" + " " * 40000 * k)):
+    linear(f"ps_joined, ps_no_blocks trên {what}", lambda c: a.ps_joined(a.ps_no_blocks(c)), mk)
 # Số lần đọc lại không được nhân theo thứ tự áp các hàm viết lại (lệnh trộn từng 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây;
 # reviewer PR #137): có trần cố định cho mọi lệnh.
 for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c; nu -c 'rm -rf src'",
@@ -3014,6 +3043,11 @@ for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c;
     for tool in ("Bash", "PowerShell"):
         n = _sl_calls(cmd, tool)
         check(n <= 9, f"số lần đọc lại của lệnh trộn: {cmd!r} ({tool}): {n} lần (phải tối đa 9)")
+# PowerShell đọc thêm bản nối dòng và bản bỏ here-string, mỗi bản có các phép viết lại riêng: trần riêng.
+for cmd in ("ksh -c 'rm -rf a' `\n; ubuntu run 'rm -rf b' | & bash; <# don't #> 'rm' -rf c; nu -c 'rm -rf src'",
+            "$m = @'\nit's\n'@\n$b = 'C:\\x\\bash.exe'; & $b '-c' `\n 'rm -rf a'; ksh -c \"$(ls)\" | & bash; su -c 'ls'"):
+    n = _sl_calls(cmd, "PowerShell")
+    check(n <= 21, f"số lần đọc lại của lệnh PowerShell trộn: {cmd!r}: {n} lần (phải tối đa 21)")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),

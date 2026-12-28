@@ -37,9 +37,14 @@ Chạy lần lượt từng session: ngày 20/10 và 21/10, nhiều session ch�
 
 ### 2.5 Chưa kiểm chứng
 - `git-bash.exe` của Git for Windows có chạy thân `-lc '…'` không.
-- PowerShell, git-bash.exe: chưa có oracle thật. bash 4.x thật chưa chạy. Máy cloud không lấy được: ftp.gnu.org bị chặn, và
-  lệnh tải bản PowerShell từ GitHub hay tìm mirror khác của mã nguồn bash bị bộ phân loại an toàn của phiên từ chối (18/11);
-  cần người cho phép, hay chạy trên máy có sẵn.
+- git-bash.exe: chưa có oracle thật.
+- **Đã có (bash 4.x và PowerShell thật, 28/12, người dùng cho phép tải):** ngày 18/11 bộ phân loại an toàn của phiên từ chối tải
+  hai bản này, nên lần sau cần tải thì hỏi trước. Bash lấy từ ảnh `bash` chính thức trên Docker Hub, chạy khối oracle của
+  test-audit, mở cả lô PR8 và lưới (14546 lệnh mỗi bản): 4.1, 4.2, 4.3, 4.4, 5.0, 5.3 xanh; 4.0 không sót lệnh nào, lưới lệch mô
+  hình ở 100 lệnh kiểu `X=/x; X=/tmp/w bash <<EOF`. PowerShell 7.4.6 chỉ dùng bộ phân tích cú pháp (không chạy lệnh): tìm ra lệnh
+  xoá bị sót khi nối dòng bằng backtick, `| & bash`, nháy lẻ trong `<# … #>` hay here-string dữ liệu; đã sửa (`ps_joined`,
+  `ps_no_blocks`), sau đó 24000 lệnh sinh ngẫu nhiên không sót lệnh nào. Bộ sinh chỉ có các dạng đó, nên chưa nói gì về dạng khác.
+  Còn sót, đã biết: xem dòng PowerShell ở mục 5 của viec-can-lam.md.
 - **Đã có (oracle zsh, 18/11):** test-audit chạy lại khối oracle với zsh làm shell ngoài cùng khi máy có zsh (CI Linux cài
   zsh; macOS có sẵn). zsh 5.9: 12821 lệnh, mục A báo đủ 3918 lệnh xoá ngoài thư mục tạm của lô chung, 1739 của lô PR8, 1435
   của lưới; lưới lệch mô hình bash ở 78 lệnh, đều theo chiều lành (mô hình nguy, zsh không xoá: zsh không tách từ $X không
