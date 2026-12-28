@@ -3036,6 +3036,41 @@ for what, mk in (("nhiều backtick", lambda k: "`" * 40000 * k), ("nhiều dòn
                  ("nhiều here-string", lambda k: "@'\na\n'@\n" * 10000 * k), ("ống rồi khoảng trắng dài", lambda k: "|" + " " * 40000 * k),
                  ("nhiều ống rồi dòng trống", lambda k: ("|" + "\n" * 50) * 1000 * k), ("mở here-string rồi khoảng trắng dài", lambda k: "@'" + " " * 40000 * k)):
     linear(f"ps_joined, ps_no_blocks trên {what}", lambda c: a.ps_joined(a.ps_no_blocks(c)), mk)
+# Cách xoá cả thư mục trên Windows mà không gõ `Remove-Item -Recurse` (28/12/2026): .NET, liệt kê rồi xoá qua ống, iex, splat, và
+# `cmd //c` gọi từ Git Bash (MSYS đổi `//c` thành `/c`).
+for tool, cmds in (("PowerShell", (
+        "[IO.Directory]::Delete('src', $true)", '[System.IO.Directory]::Delete("C:\\proj\\src", $true)',
+        "[IO.Directory]::Delete((Join-Path $PWD 'src'), $true)", "$p = 'src'; [io.directory]::delete($p, 1)",
+        "(Get-Item src).Delete($true)", "$d = Get-Item src; $d.Delete($true)", "gci src | % { $_.Delete($true) }",
+        "gci -r src | ri", "gci src -Recurse | foreach { del $_.FullName }", "Get-ChildItem src -Recurse -File | Remove-Item",
+        "dir src -rec | ForEach-Object { Remove-Item $_.FullName }", "gci dist, src -r | ri",
+        "gci src -Recurse | ? { $_.Length -gt 1 } | ri", "gci src -Recurse `\n | ri",
+        'Invoke-Expression "Remove-Item -Recurse src"', "iex 'rd -r src'", "iex -Command 'ri -r ''src'''",
+        "$a = @{ Path='src'; Recurse=$true; Force=$true }; Remove-Item @a", "$a = @{\n  Path = 'src'\n  Recurse = $true\n}\nRemove-Item @a",
+        'powershell -c "[IO.Directory]::Delete(\'src\', $true)"')),
+        ("Bash", (
+        "cmd //c 'rd /s /q src'", 'cmd.exe //c "rmdir /s /q src"', "cmd //c rd //s //q src", 'cmd //c "cd app && rd /s /q src"',
+        'cmd //d //c "del /s /q src"', "powershell -c \"[IO.Directory]::Delete('src', \\$true)\"",
+        "pwsh -c '[IO.Directory]::Delete(\"src\", $true)'", "powershell -Command 'gci src -Recurse | ri'"))):
+    for cmd in cmds:
+        got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+        check("xoá đệ quy" in got, f"cách xoá thư mục khác ({tool}): xoá src: {cmd!r}: {got!r}")
+for tool, cmds in (("PowerShell", (
+        "[IO.Directory]::Delete('dist', $true)", "[IO.Directory]::Delete('src')", "[IO.Directory]::Delete('src', $false)",
+        "[IO.File]::Delete('a.txt')", "(Get-Item dist).Delete($true)", "gci -r dist | ri", "gci src -r | Select-String del",
+        "gci src | ri", "gci -r src | % { Write-Host $_ }", "gci -r src; ri a.txt", "iex 'ls src'", "iex 'rd -r dist'",
+        "$a = @{ Path='a.txt'; Force=$true }; Remove-Item @a", "$a = @{ Path='src'; Recurse=$true }; Get-ChildItem @a; Remove-Item a.txt",
+        "robocopy src dst /MIR")),
+        ("Bash", (
+        "cmd //c 'rd /s /q dist'", "cmd //c rd //s //q node_modules", "cmd //c 'dir /s src'", "cmd //c dir //s src",
+        "ls -r src | rm", "ls -R src | grep del", "echo a //c 'rd /s /q src'", "ls -r src | xargs rm a.txt"))):
+    for cmd in cmds:
+        got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
+        check("xoá đệ quy" not in got, f"cách xoá thư mục khác ({tool}): vô hại: {cmd!r}: {got!r}")
+for what, mk in (("nhiều Delete( không đóng", lambda k: "[IO.Directory]::Delete(" * 1000 * k), ("nhiều gci không ống xoá", lambda k: "gci -r a | " * 2000 * k),
+                 ("nhiều iex không đóng", lambda k: "iex ''" * 4000 * k), ("nhiều bảng không đóng", lambda k: "$a=@{" * 4000 * k),
+                 ("nhiều cmd", lambda k: "cmd //d " * 3000 * k), ("nhiều biến có chấm", lambda k: "$a.b" * 6000 * k)):
+    linear(f"windows_deletes trên {what}", lambda c: a.windows_deletes("pwsh " + c, "Bash"), mk)
 # Số lần đọc lại không được nhân theo thứ tự áp các hàm viết lại (lệnh trộn từng 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây;
 # reviewer PR #137): có trần cố định cho mọi lệnh.
 for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c; nu -c 'rm -rf src'",
@@ -3044,13 +3079,13 @@ for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c;
         n = _sl_calls(cmd, tool)
         check(n <= 9, f"số lần đọc lại của lệnh trộn: {cmd!r} ({tool}): {n} lần (phải tối đa 9)")
 # PowerShell đọc thêm bản nối dòng và bản bỏ here-string, mỗi bản có các phép viết lại riêng: trần riêng, 3 bản × 8
-# cách đọc. Lệnh đầu chạm đúng trần (reviewer).
+# cách đọc, cộng 2 bản của windows_deletes. Lệnh đầu chạm đúng trần.
 for cmd in ("bash '-o' pipefail '-c' \"bash -lc 'ls'\"; ubuntu run \"$(ksh -c 'x')\"; bash +e -c \"bash -lc 'ls'\"; "
-            "$b='C:\\G\\bash.exe'; & $b 'x'; ls `\n a\n$m = @'\nbash '-c' x\n'@\n<# x #>",
+            "$b='C:\\G\\bash.exe'; & $b 'x'; ls `\n a\n$m = @'\nbash '-c' x\n'@\n<# x #> iex 'ls'",
             "ksh -c 'rm -rf a' `\n; ubuntu run 'rm -rf b' | & bash; <# don't #> 'rm' -rf c; nu -c 'rm -rf src'",
             "$m = @'\nit's\n'@\n$b = 'C:\\x\\bash.exe'; & $b '-c' `\n 'rm -rf a'; ksh -c \"$(ls)\" | & bash; su -c 'ls'"):
     n = _sl_calls(cmd, "PowerShell")
-    check(n <= 24, f"số lần đọc lại của lệnh PowerShell trộn: {cmd!r}: {n} lần (phải tối đa 24)")
+    check(n <= 26, f"số lần đọc lại của lệnh PowerShell trộn: {cmd!r}: {n} lần (phải tối đa 26)")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),

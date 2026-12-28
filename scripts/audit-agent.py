@@ -1997,6 +1997,59 @@ def ps_no_blocks(cmd):
     return "".join(out) + cmd[i:]
 
 
+# Cách xoá cả thư mục trên Windows mà không có chữ `Remove-Item -Recurse`. Mỗi mẫu ăn trọn đoạn nó xét nên không quét lại
+# (tuyến tính); việc lọc nằm trong hàm.
+PS_DEL = r"(?:remove-item|ri|rm|del|erase|rd|rmdir)"
+PS_TRUE = r"(?:\\?\$true|1)"
+PS_NET_DELETE = re.compile(r"\[(?:System\.)?IO\.Directory\]::Delete\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)", re.IGNORECASE)
+PS_NET_ARGS = re.compile(r"(.*),\s*" + PS_TRUE + r"\s*", re.IGNORECASE | re.DOTALL)
+PS_ITEM_DELETE = re.compile(r"(?:\(\s*(?:get-item|gi|get-childitem|gci)\s+([^()\n]*)\)|(\$\w+(?:\.\w+)*))\.Delete\(\s*" + PS_TRUE + r"\s*\)",
+                            re.IGNORECASE)
+PS_LIST = re.compile(r"(?<![\w.$-])(?:get-childitem|gci|dir|ls)(?=\s)((?:\|\s*|[^\n;|])*)", re.IGNORECASE)
+PS_LIST_DEL = re.compile(r"\s*(?:(?:%|foreach(?:-object)?)\s*\{\s*)?" + PS_DEL + r"(?![\w.-])", re.IGNORECASE)
+PS_RECURSE = re.compile(r"\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?(?![\w-])", re.IGNORECASE)
+PS_LIST_OPT = re.compile(r"\s-(?:filter|include|exclude|depth|attributes|erroraction|ea)\s+[^\s|]+", re.IGNORECASE)
+PS_IEX = re.compile(r"(?<![\w.$-])(?:iex|invoke-expression)\s+(?:-command\s+)?(?:'((?:[^']|'')*)'|\"([^\"]*)\")", re.IGNORECASE)
+PS_TABLE = re.compile(r"\$(\w+)\s*=\s*@\{([^{}]*)\}")
+PS_TABLE_PATH = re.compile(r"(?<!\w)(?:literal)?path\s*=([^;\n]*)", re.IGNORECASE)
+PS_SPLAT = re.compile(r"(?<![\w.$-])" + PS_DEL + r"(?=\s)([^\n;|]*)", re.IGNORECASE)
+CMD_C = re.compile(r"(?<![\w.-])cmd(?:\.exe)?(?=\s+/)((?:\s+//?[a-z](?::\w+)?(?=\s))+)\s+(?:'([^']*)'|\"([^\"]*)\"|([^\n;&|'\"]*))",
+                   re.IGNORECASE)
+
+
+def windows_deletes(cmd, tool):
+    """Lệnh với các cách xoá cả thư mục khác của Windows viết lại thành `Remove-Item -Recurse <đích>`: `[IO.Directory]::Delete(x,
+    $true)`, `(Get-Item x).Delete($true)`, `gci x -Recurse | ri`, `iex '…'`, splat có `Recurse = $true`; và `cmd //c '…'` của
+    Git Bash thành thân của nó. Chỉ để đọc thêm. Không tính `robocopy /MIR`: thường là đồng bộ, như `rsync --delete`."""
+    def net(m):
+        args = PS_NET_ARGS.fullmatch(m[1])
+        return f"Remove-Item -Recurse {args[1]}" if args else m[0]
+
+    def listing(m):
+        first, *rest = m[1].split("|")
+        if not PS_RECURSE.search(first) or not any(PS_LIST_DEL.match(x) for x in rest):
+            return m[0]
+        return "Remove-Item -Recurse " + (PS_LIST_OPT.sub(" ", PS_RECURSE.sub(" ", first)).strip() or ".")
+
+    def cmd_c(m):
+        if not re.search(r"/[ck]\b", m[1], re.IGNORECASE):
+            return m[0]
+        return re.sub(r"(?<=\s)//(?=\w(?:\s|$))", "/", m[2] or m[3] or m[4] or "")
+
+    if tool != "PowerShell":
+        cmd = CMD_C.sub(cmd_c, cmd)
+        if not re.search(r"powershell|pwsh", cmd, re.IGNORECASE):
+            return cmd
+    cmd = PS_IEX.sub(lambda m: m[1].replace("''", "'") if m[1] is not None else m[2], cmd)
+    tables = {m[1].lower(): (PS_TABLE_PATH.search(m[2]) or ("", "$" + m[1]))[1].strip() for m in PS_TABLE.finditer(cmd)
+              if re.search(r"(?<!\w)recurse\s*=\s*" + PS_TRUE, m[2], re.IGNORECASE)}
+    if tables:
+        cmd = PS_SPLAT.sub(lambda m: next((f"Remove-Item -Recurse {tables[x.lower()]}" for x in re.findall(r"@(\w+)", m[1])
+                                           if x.lower() in tables), m[0]), cmd)
+    cmd = PS_ITEM_DELETE.sub(lambda m: f"Remove-Item -Recurse {m[1] or m[2]}", PS_NET_DELETE.sub(net, cmd))
+    return PS_LIST.sub(listing, cmd)
+
+
 def rewrites(cmd, tool):
     """Các bản viết lại của lệnh để đọc thêm: lệnh bọc, shell khác, launcher thành `bash -c '…'`, `| bash`, tên lệnh trần."""
     def chain(c, steps):
@@ -2010,8 +2063,9 @@ def rewrites(cmd, tool):
             q = ps_quoted_flags(b)
             out += [c, b, ps_quoted_flags(b, 0), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
             out.append(chain(out[-1], PS_STEPS) if "$(" in c else c)  # lệnh bọc trong `"$(…)"` mà lượt đầu vừa mở ra
+        out += [windows_deletes(c, tool) for c in (ps_joined(cmd), ps_joined(ps_no_blocks(cmd)))]
     else:
-        out = []
+        out = [windows_deletes(cmd, tool)]
         for c in dict.fromkeys((cmd, backtick_sub(cmd) if "`" in cmd else cmd)):
             for _ in range(3):  # bước đầu chuỗi đọc được kết quả của bước cuối; hiếm khi còn đổi ở lượt ba
                 out.append(c)
