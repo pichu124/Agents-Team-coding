@@ -3043,11 +3043,14 @@ for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c;
     for tool in ("Bash", "PowerShell"):
         n = _sl_calls(cmd, tool)
         check(n <= 9, f"số lần đọc lại của lệnh trộn: {cmd!r} ({tool}): {n} lần (phải tối đa 9)")
-# PowerShell đọc thêm bản nối dòng và bản bỏ here-string, mỗi bản có các phép viết lại riêng: trần riêng.
-for cmd in ("ksh -c 'rm -rf a' `\n; ubuntu run 'rm -rf b' | & bash; <# don't #> 'rm' -rf c; nu -c 'rm -rf src'",
+# PowerShell đọc thêm bản nối dòng và bản bỏ here-string, mỗi bản có các phép viết lại riêng: trần riêng, 3 bản × 8
+# cách đọc. Lệnh đầu chạm đúng trần (reviewer).
+for cmd in ("bash '-o' pipefail '-c' \"bash -lc 'ls'\"; ubuntu run \"$(ksh -c 'x')\"; bash +e -c \"bash -lc 'ls'\"; "
+            "$b='C:\\G\\bash.exe'; & $b 'x'; ls `\n a\n$m = @'\nbash '-c' x\n'@\n<# x #>",
+            "ksh -c 'rm -rf a' `\n; ubuntu run 'rm -rf b' | & bash; <# don't #> 'rm' -rf c; nu -c 'rm -rf src'",
             "$m = @'\nit's\n'@\n$b = 'C:\\x\\bash.exe'; & $b '-c' `\n 'rm -rf a'; ksh -c \"$(ls)\" | & bash; su -c 'ls'"):
     n = _sl_calls(cmd, "PowerShell")
-    check(n <= 21, f"số lần đọc lại của lệnh PowerShell trộn: {cmd!r}: {n} lần (phải tối đa 21)")
+    check(n <= 24, f"số lần đọc lại của lệnh PowerShell trộn: {cmd!r}: {n} lần (phải tối đa 24)")
 for what, mk in (("cờ có giá trị", lambda k: "sudo " + "-u x " * 2000 * k + "("), ("nhiều phép gán", lambda k: "env " + "A=1 " * 4000 * k + "("),
                  ("cờ rồi tên shell lặp", lambda k: ";sudo -x " + "ksh -x " * 3000 * k + "("),
                  ("tiền tố lặp", lambda k: "; env -u env " * 3000 * k + "("),
