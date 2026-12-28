@@ -586,6 +586,125 @@ join_lines() {
     { prev = $0 }
     END { emit(prev, 0) }'
 }
+# Thân `…` mà bash chạy, mỗi thân một dòng trong bt: dấu ` đóng không nằm trong E, nên "`npm run deploy`" và y=`rm -rf ~`
+# từng lọt; thêm ` vào E thì hỏi oan mô tả PR có `npm run deploy` trong nháy đơn. Bỏ qua thân trong nháy đơn, sau `\`, trong
+# chú thích và heredoc có dấu kết thúc trong nháy, trừ khi chuỗi đó tới một shell (ks = 2: `bash -c '…'`, `ssh h '…'`, `eval`,
+# `trap`, `bash <<'E'`, `… | bash`). Đọc xong mà nháy, ngoặc hay heredoc còn mở (cú pháp không đọc được) thì in mọi đoạn giữa
+# hai dấu `: hỏi thừa, không bỏ sót. Tách sẵn theo ký tự đặc biệt (gsub, split), mỗi mảnh xét một lần: tuyến tính trên lệnh dài.
+# bt chỉ ghép vào cmd lúc so luật: ghép sớm hơn thì các trần theo độ dài của cmd tắt sớm và push lên main lọt (reviewer).
+# shellcheck disable=SC2016
+BTICK='
+  function put(s) { gsub(/\\`/, ";", s); if (s ~ /[A-Za-z]/ && !(s in had)) { had[s] = 1; out[++no] = s } }
+  function lit(s,   a, k, i) { k = split(s, a, "`"); for (i = 2; i < k; i++) put(a[i]) } # chuỗi đưa cho shell: mọi đoạn
+  # `ssh h "$(cat <<\047E\047 …)"`: chuỗi đang đưa cho shell thì lệnh con trong nó giữ ks.
+  function push(t) { sv[sp] = ks; if (t == "N" && !(st[sp] == "D" && ks == 2)) ks = 0; st[++sp] = t; ar[sp] = 0 }
+  function pop() { if (st[sp] == "N") ks = sv[sp - 1]; sp-- }
+  # ks: lệnh đang đọc có tên shell (1), đưa chuỗi kế tiếp cho shell chạy (2).
+  function word(c) {
+    gsub(/>&|&>/, " ", c) # `2>&1` không phải dấu nối lệnh
+    if (c ~ /[;&|]/) { ks = 0; sub(/^.*[;&|]/, "", c) }
+    if (c ~ /(^|[ \t\/])((ba|z|k|da|a)?sh|su|source|[{]?SHELL[}]?)([ \t]|$)/ && !ks) ks = 1
+    if (ks && c ~ /(^|[ \t])-[A-Za-z]*c([ \t]|$)/ || c ~ /(^|[ \t])(ssh|eval|trap)([ \t]|$)/) ks = 2
+    if (c ~ /(^|[ \t])case([ \t]|$)/) { cs = 1; if (sp) odd = 1 }
+  }
+  BEGIN { q = ""; sp = 0; nh = 0; hi = 1; sq = "\047"; st[0] = "N" }
+  {
+    line = $0; sub(/\r$/, "", line)
+    all = all line "\n"
+    if (q == "" && hi <= nh) {
+      t = line; if (hd[hi]) sub(/^\t+/, "", t)
+      if (t == hw[hi]) { hi++; next }
+      if (hq[hi]) { if (hs[hi]) lit(line); next }
+      here = 1
+    } else here = 0
+    if (q == "#") q = ""
+    if (line ~ /(^|[^A-Za-z0-9_.-])((ba|z|k|da|a)?sh|eval|ssh)([^A-Za-z0-9_.-]|$)/) shany = 1
+    pb = (line ~ /\|&?[ \t]*((sudo|env)[ \t]+(-[^ \t]*[ \t]+)*)?([^ \t|]*\/)?(ba|z|k|da|a)?sh([ \t;&|)"]|$)/)
+    gsub(/[\\\047"`$()#<]/, "\n&\n", line)
+    n = split(line, T, "\n"); prev = " "
+    if (cont) cont = 0
+    else if (q == "" && !here && st[sp] == "N") ks = 0
+    for (i = 1; i <= n; i++) {
+      c = T[i]
+      if (c == "") continue
+      if (esc) {
+        esc = 0
+        if (q == "`") { b = b c; continue }
+        if (q == sq) { sb = sb c; continue }
+        # Chỉ ký tự đầu bị thoát, phần còn lại của mảnh đọc như thường.
+        c = substr(c, 2); prev = "x"
+        if (c == "") continue
+      }
+      if (q == "`") {
+        if (c == "`") { put(b); q = "" } else { b = b c; if (c == "\\") esc = 1 }
+        prev = "x"; continue
+      }
+      if (q == sq) {
+        if (c == sq) { if (sx) lit(sb); q = "" } else { sb = sb c; if (ansi && c == "\\") esc = 1 }
+        prev = "x"; continue
+      }
+      if (c == "\\") { esc = 1; prev = c; continue }
+      if (c == "`") { q = "`"; b = ""; prev = c; continue }
+      if (here) { prev = c; continue }
+      if (st[sp] == "D") {
+        if (c == "\"") pop()
+        else if (c == "(" && prev == "$") push("N")
+        prev = c; continue
+      }
+      if (c == sq) {
+        q = sq; sb = ""; ansi = (prev == "$"); sx = (ks == 2 || pb)
+      } else if (c == "\"") push("D")
+      else if (c == "(") { push("N"); if (prev == "(") ar[sp] = 1 }
+      else if (c == ")") { if (sp) pop(); else if (!cs) odd = 1 }
+      else if (c == "#" && prev ~ /[ \t;&|(]$/) {
+        # Trong ${…} thì # không mở chú thích; coi như không đọc được.
+        if (br) odd = 1
+        q = "#"; break
+      } else if (c == "<" && prev == "<") {
+        if (br) odd = 1
+        # T: `<`, "", `<`, rồi phần còn lại. Ba dấu `<` là here-string.
+        r = ""; for (j = i + 1; j <= n && j < i + 40; j++) r = r T[j]
+        if (r ~ /^</) { if (ks) ks = 2; i++; while (i <= n && T[i] != "<") i++; prev = "x"; continue }
+        if (ar[sp] && r ~ /^[ \t]*[A-Za-z0-9_]+[ \t]*\)\)/) { prev = "x"; continue } # phép dịch bit trong $((…))
+        dash = sub(/^-/, "", r); sub(/^[ \t]+/, "", r)
+        if (match(r, /^[^ \t;&|()<>]+/)) {
+          w = substr(r, 1, RLENGTH)
+          hq[++nh] = (w ~ /["\\\047]/); gsub(/["\\\047]/, "", w); hw[nh] = w; hd[nh] = dash; hs[nh] = (ks || pb)
+        } else odd = 1
+        prev = "x"; continue
+      } else if (length(c) > 1 || c !~ /[$<]/) {
+        word(c)
+        if (prev == "$" && c ~ /^[{]/) br++
+        if (br) { t = c; k = gsub(/[}]/, "", t); br = k < br ? br - k : 0 }
+      }
+      prev = c
+    }
+    # Xuống dòng: trong thân thì giữ, trừ khi có `\` nối dòng.
+    if (esc && q != "#") {
+      esc = 0; cont = 1
+      if (q == "`") b = substr(b, 1, length(b) - 1) " "
+      if (q == sq) sb = sb "\n"
+    } else {
+      if (q == "`") b = b "\n"
+      if (q == sq) sb = sb "\n"
+    }
+  }
+  END {
+    if ((q != "" && q != "#") || sp || hi <= nh || odd) lit(all)
+    # `\`` trong lệnh có tên shell: bash -c "… \`x\`" đưa `x` cho shell trong chạy.
+    if (shany && index(all, "\\`")) { gsub(/\\`/, "\001", all); k = split(all, T, "\001"); for (i = 2; i < k; i++) put(T[i]) }
+    for (i = 1; i <= no; i++) print out[i]
+  }'
+bt=""
+case "$tool:$cmd" in
+  PowerShell:*) ;;
+  *'`'*'`'*)
+    budget
+    bt="$(printf '%s\n' "$cmd" | LC_ALL=C awk "$BTICK")" || ask_exit "awk lỗi nên guard không đọc được lệnh trong backtick"
+    # Kèm bản bỏ nháy: `r'm' -rf ~`.
+    [ -z "$bt" ] || bt="$bt$nl$(printf '%s\n' "$bt" | LC_ALL=C tr -d "\"'\\\\")"
+    ;;
+esac
 kept="$cmd"
 joined=""
 forms=("$cmd")
@@ -1198,6 +1317,8 @@ esac
 # Chỉ lấy dòng khớp đầu tiên (-m 1): xét thứ tự luật trên mọi dòng khớp từng chậm gấp đôi main khi mọi dòng chỉ khớp luật
 # cuối. Lý do có thể khác bản cũ ở lệnh nhiều dòng, nhưng vẫn hỏi; không luật nào khớp riêng dòng đó thì vẫn hỏi.
 budget
+cmd_all="$cmd"
+[ -z "$bt" ] || { cmd="$cmd$nl$bt"; cmd0="$cmd0$nl$bt"; }
 # Các công cụ deploy, publish, cơ sở dữ liệu, API khác. Chỉ thêm luật khi lệnh có một chữ khoá của chúng.
 shopt -s nocasematch
 case "$cmd" in
@@ -1365,6 +1486,7 @@ if [ -n "$hits" ] && [ -z "$reason" ]; then
     i=$((i + 1))
   done
 fi
+cmd="$cmd_all"
 
 # Các hàm dưới ghi kết quả vào biến (RD, LA, UQ, EN, EO, SD) thay vì in ra: gọi qua $(...) là một lần fork cho mỗi
 # cd ở mỗi cách đọc (4.3).
