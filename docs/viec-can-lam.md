@@ -16,9 +16,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi".
-- **Guard cho qua lệnh nguy đứng sát backtick đóng**: `` echo "`git push --force`" ``. Thêm backtick vào dấu kết thúc từ thì hỏi oan mô tả PR có `` `npm run deploy` `` trong nháy đơn; cần phân biệt nháy đơn với nháy kép.
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
-- **Đối chiếu feature map của skill `verify-kit` với kit định kỳ** (4.5), bằng `/loop` hay `/schedule`. Map từng lệch với trần độ dài của guard mà không ai biết.
 
 ## 3. Chưa kiểm chứng được
 
@@ -35,6 +33,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 - **Push từ repo đang ở `main` qua một `cd` mà guard không đọc được:** tên lệnh là biến trong nháy kép hay sau phép gán (`X=cd; "$X" M && git push`, `A=1 $X M`, `command -- $X M`, trong nhánh `case`), chữ `cd` trong chuỗi đứng trước cd thật (`echo "cd q"; cd "a b"/../M; git push`), heredoc có dấu kết thúc viết kiểu `$'EOF'`.
 - **Push nhầm repo:** `GIT_DIR` đặt trong file được `source` hay qua tên biến ghép, lệnh tự tạo file `.git` rồi push.
 - **Chữ lệnh bị xé sâu:** `git pu{x,{y,s},z}h --force`, `git pu$( (true) )sh --force`, `git pu"$X"sh --force`, `rm -rf ${X:-~}`.
+- **Lệnh trong backtick của một chuỗi nháy đơn tới shell theo đường vòng:** `| bash` nằm ở dòng khác với chỗ mở nháy, ghi heredoc ra file rồi chạy file đó, `"bash" -c '…'`, `bash <(echo '…')`.
 - **Giá trị `-c` có nháy lồng nhau hay xuống dòng trước `push -f`:** `git -c x='a` ⏎ `b' push -f`, `git -c user.name=$'a b' pu``sh -f`. Dạng `git -c user.name="\"a b\"" "push" -f` bị bỏ sót khi cả lệnh dài hơn 65536 ký tự.
 
 ## 5. Lỗ đã biết của audit (mục A)

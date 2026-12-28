@@ -2433,6 +2433,60 @@ git checkout main # xong thì git push
 git commit -m 'guard hỏi `make deploy`'
 gh pr create --draft --body 'Chạy `npm run deploy` sau merge'
 EOF
+bt_main="$tmp/btmain"
+new_repo "$bt_main" main
+# Lệnh nguy đứng sát backtick đóng: E không có backtick, nên guard đọc riêng thân `…` mà bash chạy (BTICK).
+for mode in $modes; do
+  while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c"; done <<'EOF'
+echo "`npm run deploy`"
+y=`rm -rf ~`
+echo "it's `make deploy`"
+echo "${x:-`make deploy`}"
+echo $'a\'b' `make deploy`
+echo "a `echo \`make deploy\``"
+bash -c 'echo `make deploy`'
+bash -c "echo \`make deploy\`"
+ssh host 'echo `make deploy`'
+ssh "$HOST" 'x=`make deploy`'
+ssh -p 22 deploy@$H 'cd /srv && echo `make deploy`'
+bash <<< 'x=`make deploy`'
+echo 'x=`make deploy`' | bash
+bash -c $'x=`make deploy`'
+trap 'x=`make deploy`' EXIT
+ssh h >out.log 2>&1 'x=`make deploy`'
+echo 'x=`make deploy`' | sudo -E bash
+echo "$(case a in a) echo "it's `make deploy` isn't";; esac)"
+echo ${x:-a #b} `make deploy`
+echo 'chưa đóng `make deploy`
+EOF
+  while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c"; done <<'EOF'
+gh pr create --body 'Chạy `make deploy`'
+echo ok # `make deploy`
+echo "$(date)" 'it `make deploy`' "`date`"
+grep -c '`npm run deploy`' README.md
+n=$((1<<4)); echo 'Chạy `npm run deploy`'
+find . -name \*.md # rồi `npm run deploy`
+EOF
+  expect_guard ask $'# don\'t\necho `make deploy`'
+  expect_guard ask $'cat <<\'E\'\nit\'s\nE\necho `make deploy`'
+  expect_guard ask $'bash <<\'E\'\necho `make deploy`\nE'
+  expect_guard ask $'echo "`cd app\nmake deploy`"'
+  expect_guard ask $'# ghi chú \\\necho `make deploy`'
+  expect_guard ask $'echo `make \\\n deploy`'
+  expect_guard ask $'ssh h "$(cat <<\'EOF\'\nx=`make deploy`\nEOF\n)"'
+  # Từ bash, source trên dòng mở heredoc mà không phải lệnh nhận heredoc.
+  expect_guard allow $'bash scripts/check.sh && gh pr create --draft --body "$(cat <<\'EOF\'\nSau merge chạy `npm run deploy` nhé\nEOF\n)"'
+  expect_guard allow $'source .venv/bin/activate && cat > README.md <<\'EOF\'\nChạy `npm run deploy` để lên\nEOF'
+  expect_guard allow $'cat > docs/source/deploy.md <<\'EOF\'\nChạy `npm run deploy` để lên bản mới\nEOF'
+  expect_guard allow $'case $x in a) echo;; esac\ngh pr create --draft --body \'Chạy `npm run deploy` sau\''
+  # Thân backtick dài không được làm các trần theo độ dài của guard tắt sớm: push lên main và force-push từng lọt (reviewer).
+  bt_a="$(printf 'a%.0s' $(seq 600))"
+  expect_guard ask "echo \"\`ls $bt_a\`\"$nl>/dev/null cd $bt_main && git push"
+  expect_guard ask "echo \"\`ls $bt_a\`\"; cd &>/dev/null $bt_main && git push"
+  bt_a="$(printf 'a %.0s' $(seq 15000))"
+  expect_guard ask "x=\`echo $bt_a\`${nl}git -c user.name=\"\\\"a b\\\"\" \"push\" -f"
+done
+mode=auto
 # Đứng ở nhánh chính thì mọi push vẫn hỏi, kể cả sau khi chuyển nhánh.
 expect_guard allow "git checkout -b x && git push -u origin x" "$on_main" # nới lỏng có chủ ý, 25/12
 expect_guard ask "git checkout -b x; git push -u origin x" "$on_main"
@@ -2993,6 +3047,8 @@ done
 # Mỗi dòng một $'…' gần 16 KB (dưới ngưỡng bỏ qua của từng dòng), 17 dòng: phép giải $'…' của dạng xé chữ đọc từng ký tự
 # bằng length/substr, bậc hai theo độ dài, 278 KB mất 18 giây với bash 3.2 và awk BWK (main 1,3 giây; reviewer PR #60).
 # Nay 15 và 12 dòng (~246 KB): dưới RAW_MAX, để ca vẫn đi qua phép giải thay vì bị trần hỏi trước (reviewer PR #85).
+# Bộ đọc thân backtick: một regex trên cả dòng nhiều `${` từng chậm bậc hai trên mawk (54 KB mất 10 giây; reviewer).
+printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"echo `x`; echo %s; git push --force"}}\n' "$work" "'$(printf '${%.0s' $(seq 27000))'" > "$tmp/long-btbrace.json"
 long_input 'npm run deploy' "$work" " \$'$(printf 'A%.0s' $(seq 16370))'" 15 > "$tmp/long-ansi.json"
 long_input 'npm run deploy' "$work" " \$'$(printf '\\\\\\\\x41%.0s' $(seq 4090))'" 12 > "$tmp/long-ansiesc.json"
 # Glob ba chữ *{*,*}* của case chạy bậc ba trên bash 3.2: 4000 `{,` (8 KB) mất 22 giây, here-doc CSV 190 KB sau
@@ -3148,12 +3204,12 @@ guard_gaps() {
 # Fixture canh thời gian phải nằm dưới RAW_MAX, không thì trần hỏi trước và ca không còn đi qua đường code nó canh
 # (reviewer PR #85: long-ansi, long-ansiesc, long-csv từng vượt). long-qword490 cố ý trên trần.
 raw_max="$(awk -F= '/^RAW_MAX=/ { print $2; exit }' "$hooks/guard-irreversible.sh")"
-for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-gitcuq66 long-dq2un long-dzcap long-dzcjoin long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
+for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-btbrace long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-gitcuq66 long-dq2un long-dzcap long-dzcjoin long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
   sz="$(wc -c < "$tmp/$f.json" | tr -d ' \t\r')"
   assert "fixture $f ($sz byte) phải dưới RAW_MAX ($raw_max)" [ "$sz" -le "$raw_max" ]
 done
 for mode in $modes; do
-  for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-qword490 long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
+  for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-qword490 long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-btbrace long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
     # Locale UTF-8 (mặc định trên macOS và đa số Linux): phép cắt chuỗi của bash chậm hơn ở locale C nhiều lần.
     out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
     case "$out" in

@@ -75,7 +75,7 @@ cmd_doctor() {
 }
 
 cmd_big_input() {
-  local out="${1:-}" first="${2:-}" cwd="${3:-}" n="${4:-12000}" py
+  local out="${1:-}" first="${2:-}" cwd="${3:-}" n="${4:-12000}" py="" c
   [ -n "$out" ] && [ -n "$first" ] && [ -n "$cwd" ] || die "cách dùng: big-input <file ra> <dòng đầu> <cwd> [số dòng]"
   case "$n" in '' | *[!0-9]*) die "số dòng phải là số nguyên không âm: $n" ;; esac
   # Lệnh ghi vào file rồi mới đưa vào JSON: lệnh ~180 KiB đi qua argv thì vượt giới hạn đối số (Windows ~32K).
@@ -84,11 +84,18 @@ cmd_big_input() {
     printf '%s\n' "$first"
     if [ "$n" -gt 0 ]; then seq -f 'echo line-%g' "$n"; fi
   } > "$out.cmd" || die "không ghi được $out.cmd"
+  # Chạy thử từng tên: trên Windows, python3 có thể là bản giả của Microsoft Store dù python chạy được.
+  for c in python3 python py; do
+    if "$c" -I -c 'import json' >/dev/null 2>&1; then
+      py="$c"
+      break
+    fi
+  done
   if command -v jq >/dev/null 2>&1; then
     jq -cn --rawfile c "$out.cmd" --arg d "$cwd" \
       '{hook_event_name: "PreToolUse", session_id: "verify-kit", cwd: $d, tool_name: "Bash", tool_input: {command: $c, description: "verify-kit"}}' > "$out"
-  elif py="$(command -v python3 || command -v python)"; then
-    "$py" -c 'import json, sys
+  elif [ -n "$py" ]; then
+    "$py" -I -c 'import json, sys
 c = open(sys.argv[1], encoding="utf-8").read()
 print(json.dumps({"hook_event_name": "PreToolUse", "session_id": "verify-kit", "cwd": sys.argv[2], "tool_name": "Bash", "tool_input": {"command": c, "description": "verify-kit"}}))' "$out.cmd" "$cwd" > "$out"
   else

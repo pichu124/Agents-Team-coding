@@ -43,7 +43,7 @@ Preconditions:
 ## Gotchas
 
 - Gate chỉ chạy khi có thay đổi ở file không phải tài liệu. Quên tạo `check.local.sh` (hoặc chỉ đổi `.md`) thì gate im lặng. Đó là `docs-only` chứ không phải `pass-green`.
-- `check.sh` trong `$SBX/app` chỉ chạy test của kit khi hooks/scripts của kit có thay đổi chưa commit. Bản cài đã được commit nên bước `block-red` nhanh. Nếu bạn sửa hook trong sandbox thì mỗi lần gọi gate mất hơn 1 phút (chạy `test-hooks.sh`).
+- `check.sh` trong `$SBX/app` chỉ chạy test của kit khi hooks/scripts của kit có thay đổi chưa commit. Bản cài đã được commit nên bước `block-red` nhanh. Nếu bạn sửa hook trong sandbox thì mỗi lần gọi gate mất nhiều phút (chạy `test-hooks.sh`).
 - `AGENT_STOP_GATE=off` hoặc `AGENT_STOP_GATE_ACTIVE` chứa `$SBX/app` trong môi trường của bạn thì gate thoát ngay, im lặng. Kiểm bằng `env | grep AGENT_STOP_GATE` trước khi kết luận.
 - Dùng lại `session_id` cũ (hoặc quên dựng lại `stop.json` sau khi đổi session_id) thì bộ đếm cộng dồn từ lần trước, và `release` hay `(lần chặn 1/3)` sẽ lệch. Đổi `TMPDIR` giữa hai lần gọi cũng làm bộ đếm như mới.
 - Dựng input bằng `printf` chỉ đúng khi đường dẫn không chứa `"` hoặc `\`. Đường dẫn lạ thì dùng `jq -cn --arg d "$SBX/app" ...`.
