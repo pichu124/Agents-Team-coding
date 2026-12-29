@@ -316,8 +316,7 @@ PLAIN='
         a = i; o = c
         if (c == "|" && d == c) orop = 1 # A || git checkout -b x && git push: push chạy cả khi chưa tạo nhánh
         if (d == c) { o = c c; i++ } else if (c == "|" && d == "&") i++
-        j = i; i = a; endc(o == "|" ? "|" : o); if (bad) exit; i = j
-        if (piped != (o == "|")) piped = (o == "|")
+        j = i; i = a; endc(o); if (bad) exit; i = j
         continue
       }
       if (c == ">" || c == "<") {
@@ -399,7 +398,7 @@ PLAIN='
     }
     print ""
   }'
-nl0=$'\n'
+nl=$'\n'
 if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
   plain=""
   case "$raw" in
@@ -412,9 +411,9 @@ if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
     # Shell chạy lệnh có thể là bash 3.2 của macOS dù guard chạy bằng bash khác.
     case "${OSTYPE:-}${BASH_VERSINFO[0]}" in darwin* | *3) b32=1 ;; esac
     plain="$(printf '%s\n' "$raw" | LC_ALL=C awk -v main="^$MAIN_BR\$" -v b32="$b32" "$PLAIN")"
-    nb="${plain%%"$nl0"*}"
+    nb="${plain%%"$nl"*}"
     if [ -n "$plain" ] && [ "$nb" != "$plain" ]; then
-      cmd="${plain#*"$nl0"}"
+      cmd="${plain#*"$nl"}"
       raw="$cmd"
       if [ "$nb" != - ]; then
         [ -n "$base_read" ] || base_branch="$(CDPATH='' cd -P -- "${cwd:-.}" 2>/dev/null && git_branch)"
@@ -548,7 +547,6 @@ fi
 # dòng, nên so trên nhiều dạng: nối theo tool (đích nằm ở dòng sau), giữ dòng nhưng bỏ dấu
 # nối (lệnh ở dòng sau vẫn là đầu lệnh), nối cả hai kiểu (PowerShell lồng trong bash). Không
 # rõ tool thì so thêm bản gốc. Kiểm tra push trên nhánh chính đọc từng dạng riêng ($forms).
-nl=$'\n'
 soh=$'\001'
 # Locale gốc và lớp byte ≥ 0x80: grep thân -c và grep của vòng cd chạy ở locale C (tuyến tính) khi dạng chỉ có byte ASCII,
 # còn dạng có byte ≥ 0x80 thì chạy ở locale gốc như trước (khoảng trắng Unicode khớp [[:space:]], -i gập ſ và ı).
@@ -872,7 +870,7 @@ cmd="$(printf '%s\n' "$cmd" | LC_ALL=C awk '!s[$0]++')"
 src="$cmd"
 src_extra=0
 budget
-if LC_ALL=C text_grep "$cmd" -q -- "$(printf '[\200-\377]')" || case "$cmd" in *'\u'*) true ;; *) false ;; esac; then
+if LC_ALL=C text_grep "$cmd" -q -- "$HIB" || case "$cmd" in *'\u'*) true ;; *) false ;; esac; then
   uni="$(printf 's/\302[\205\240]/ /g;s/\341\232\200/ /g;s/\342\200[\200-\212\250\251\257]/ /g;s/\342\201\237/ /g;s/\343\200\200/ /g;s/\342\200[\223-\225]/-/g;s/\342\200[\230-\233]/'"'"'/g;s/\342\200[\234-\236]/"/g;s/\305\277/s/g;s/\304\261/i/g')"
   uesc='s/\\u00[aA]0/ /g;s/\\u0085/ /g;s/\\u1680/ /g;s/\\u200[0-9aA]/ /g;s/\\u202[89fF]/ /g;s/\\u205[fF]/ /g;s/\\u3000/ /g'
   uesc="$uesc;"'s/\\u201[3-5]/-/g;s/\\u201[89abAB]/'"'"'/g;s/\\u201[c-eC-E]/"/g;s/\\u017[fF]/s/g;s/\\u0131/i/g'
@@ -914,11 +912,21 @@ kw_awk='
   cd = cd "|^((ba|da|z|k|a|mk|y)?sh|bash[0-9.]*|fish)(\\.exe)?$" }
   { s = $0; gsub(/["\047\\$]/, "", s); s = tolower(s)
     if (s ~ kw || (s ~ cd && $0 != q s && $0 != s q && $0 != "\"" s && $0 != s "\"")) { print "x"; exit } }'
+DQS="s/\\$\\(['\"]\\)/\\1/g;s/'\\([^'[:space:]]*\\)'/\\1/g;"'s/"\([^"[:space:]]*\)"/\1/g;s/\\\([^[:space:]\\]\)/\1/g'
+# dq_add <chuỗi> [số ký tự không tính vào trần]: nối vào cmd dạng dq2 (và dq3) của chuỗi.
+dq_add() {
+  case "$1" in *[\"\'\\]*) ;; *) return 0 ;; esac
+  [ $((${#1} - ${2:-0})) -le 65536 ] || return 0
+  budget
+  cmd="$cmd$nl$(printf '%s\n' "$1" | LC_ALL=C sed -e "s/\\\\\"/$(printf '\002')/g" -e "$DQS")"
+  case "$1" in *'\\"'*) ;; *) return 0 ;; esac
+  budget
+  cmd="$cmd$nl$(printf '%s\n' "$1" | LC_ALL=C sed -e "s/\\\\\\\\/$(printf '\003')/g" -e "s/\\\\\"/$(printf '\002')/g" -e "$DQS")"
+}
 budget
 case "$src" in
   *[\"\'\\]*)
-    dq="$(printf '%s\n' "$src" | LC_ALL=C sed -e "s/\\$\\(['\"]\\)/\\1/g" -e "s/'\\([^'[:space:]]*\\)'/\\1/g" \
-      -e 's/"\([^"[:space:]]*\)"/\1/g' -e 's/\\\([^[:space:]\\]\)/\1/g')"
+    dq="$(printf '%s\n' "$src" | LC_ALL=C sed -e "$DQS")"
     budget
     dx="$(printf '%s\n' "$src" | LC_ALL=C tr -d "\"'\\\\")"
     budget
@@ -932,23 +940,7 @@ case "$src" in
     # dq3 thêm bên cạnh dq2, không thay: trong nháy đơn `\\` là hai ký tự thường, `'x\\"'"y z"` chỉ dq2 bắt được (reviewer
     # PR #79). $src quá 65536 ký tự (đếm ký tự, sau khi gom các dạng joined/kept/`bash -c`) thì bỏ (luật chạy trên cả $cmd,
     # mỗi dạng thêm một lượt).
-    case "$src" in
-      *'\"'*)
-        if [ $((${#src} - src_extra)) -le 65536 ]; then
-          dqs="s/\\$\\(['\"]\\)/\\1/g;s/'\\([^'[:space:]]*\\)'/\\1/g;"'s/"\([^"[:space:]]*\)"/\1/g;s/\\\([^[:space:]\\]\)/\1/g'
-          budget
-          dq2="$(printf '%s\n' "$src" | LC_ALL=C sed -e "s/\\\\\"/$(printf '\002')/g" -e "$dqs")"
-          cmd="$cmd$nl$dq2"
-          case "$src" in
-            *'\\"'*)
-              budget
-              dq3="$(printf '%s\n' "$src" | LC_ALL=C sed -e "s/\\\\\\\\/$(printf '\003')/g" -e "s/\\\\\"/$(printf '\002')/g" -e "$dqs")"
-              cmd="$cmd$nl$dq3"
-              ;;
-          esac
-        fi
-        ;;
-    esac
+    case "$src" in *'\"'*) dq_add "$src" "$src_extra" ;; esac
     # `;&|` trong nháy không ngắt lệnh, mà luật dừng ở chúng (`push[^;&|]*--force`): `git push origin "x;y" --force`,
     # `git push -o 'a|b' --force`. Thêm một dạng thay chúng bằng _ trong đoạn nháy không có khoảng trắng (chỉ thêm chữ để
     # khớp, lệnh gốc vẫn được so). Đoạn có khoảng trắng thường là thân lệnh (`bash -c "git push … && gh pr create --base
@@ -1176,25 +1168,8 @@ case "$raw" in
     # dq, dq2 không ghép `pu``sh`). Dạng dzq: các dòng của dz, dz2 trước khi xoá nháy, đọc như dq2 (và dq3 khi có `\\"`),
     # để giá trị thành một từ có nháy và `push` đứng sau nó. `$'a b'` vẫn lọt: dec_awk đã bỏ nháy của nó.
     # Chỉ các dòng có dấu xé (bỏ dòng trùng giữa dz và dz2), cùng trần 65536 ký tự như dq2.
-    dzq_add() {
-      case "$1" in
-        *[\"\'\\]*)
-          if [ "${#1}" -le 65536 ]; then
-            dzs="s/\\$\\(['\"]\\)/\\1/g;s/'\\([^'[:space:]]*\\)'/\\1/g;"'s/"\([^"[:space:]]*\)"/\1/g;s/\\\([^[:space:]\\]\)/\1/g'
-            dzq="$(printf '%s\n' "$1" | LC_ALL=C sed -e "s/\\\\\"/$(printf '\002')/g" -e "$dzs")"
-            cmd="$cmd$nl$dzq"
-            case "$1" in
-              *'\\"'*)
-                dzq="$(printf '%s\n' "$1" | LC_ALL=C sed -e "s/\\\\\\\\/$(printf '\003')/g" -e "s/\\\\\"/$(printf '\002')/g" -e "$dzs")"
-                cmd="$cmd$nl$dzq"
-                ;;
-            esac
-          fi
-          ;;
-      esac
-    }
     budget
-    dzq_add "$dzp"
+    dq_add "$dzp"
     # Nối dòng thường (` \` cuối dòng) rồi dòng sau có chữ xé (`git \` ⏎ `pu``sh -f`, `npm \` ⏎ `pub``lish`, reviewer PR #88):
     # awk của dz, dz2 chỉ nối khi `\` dính chữ, dạng nối của join_lines không bỏ mở rộng rỗng. Dạng dzc: mỗi chuỗi nối có ít
     # nhất một ` \` (cả `\` dính chữ và dòng chỉ có `\` trong chuỗi) nối thành một dòng, chỉ giữ chuỗi có dấu xé, rồi đọc như
@@ -1224,11 +1199,11 @@ case "$raw" in
       dzcp="$(printf '%s\n' "$dzc" "$dzc2" | LC_ALL=C awk '!s[$0]++')"
       budget
       cmd="$cmd$nl$(printf '%s\n' "$dzcp" | LC_ALL=C tr -d "\"'\\\\\`")"
-      # Riêng từng dạng: gộp dzc với dzc2 thì trần 65536 của dzq_add đầy ở ~35 KB chuỗi nối (reviewer PR #89 lần 2).
+      # Riêng từng dạng: gộp dzc với dzc2 thì trần 65536 của dq_add đầy ở ~35 KB chuỗi nối (reviewer PR #89 lần 2).
       budget
-      dzq_add "$dzc"
+      dq_add "$dzc"
       budget
-      dzq_add "$dzc2"
+      dq_add "$dzc2"
     fi
     # Cổng push không đọc dz. Một token của lệnh có dấu xé ($(, ${, $', backtick, {, hay \ nối dòng dính chữ) mà xé xong
     # thành từ khoá thư mục (`c$()d M`, ``c``d M``, `$'\x63'd M`, `git -$'\x43' M push`, `c\` ⏎ `d M`, `c{d..d} M`) làm thư
@@ -1587,6 +1562,63 @@ uqw_reason() {
   reason="push sau cd hay git -C qua đường nối dồn quá dài hay quá nhiều đoạn nháy: không đọc hết các thư mục"
   np="$(printf '%s\n' "${dl[@]}" "${cl[@]}" "$RD" | awk '!s[$0]++ { n += gsub("/", "/") } END { print n + 0 }')"
   [ "$np" -gt "$PART_MAX" ] && reason="push sau cd qua đường nối dồn quá dài: hơn $PART_MAX thành phần"
+}
+# read_c <đoạn khớp>: đọc một -C (LA, EO, EN; en là EN khi phải đọc thêm nó). 1: đã có lý do hỏi, 2: bỏ qua từ này.
+read_c() {
+  budget
+  ngx=$((ngx + 1))
+  if [ "$ngx" -gt "$GCX_MAX" ]; then
+    reason="push sau quá nhiều git -C: không đọc hết các thư mục"
+    return 1
+  fi
+  arg_read "$1" "$a"
+  [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; return 2; }
+  arg_expand "$LA" "$um" || { unknown=1; return 1; }
+  if [ "$uqw" -gt "$UQW_MAX" ]; then
+    uqw_reason
+    return 1
+  fi
+  en="$EN"
+  case "$EO" in *[\"\'\\]*) ;; *) [ "$EN" != "$EO" ] || en="" ;; esac
+}
+# EN trùng chữ EO vẫn phải đọc khi EO có nháy hay \: resolve_dir bỏ nháy EO lần nữa (`git -C '"main repo"'` cho EO = EN =
+# `"main repo"`, đọc thành `main repo`; reviewer PR #73). Lần đọc thêm cũng tính vào GC_MAX: bash 3.2 nối mảng bậc hai,
+# `git -C '"q"' status; `×8200 từng mất ~12,7 giây.
+# gc_join <đích> <cờ n của resolve_dir> [<đích tương đối> <có ký tự ngoài ASCII>]: ghép đích của một -C vào c. 1: quá trần.
+gc_join() {
+  ngc=$((ngc + 1))
+  if [ "$ngc" -gt "$GC_MAX" ]; then
+    reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
+    return 1
+  fi
+  if [ -n "${3:-}" ]; then
+    if [ -n "${cl_se[$ci]}" ]; then RD="${c%?}/$3"; else RD="$c/$3"; fi
+    if [ -n "${cl_na[$ci]}" ]; then nb_add 1; else nb_add "$4"; fi || return 1
+  else
+    resolve_dir "$c" "$1" "$2"
+    nb_add || return 1
+  fi
+  dl+=("$RD")
+}
+# dir_caps <n>: đặt gd là các đường đã gom (bỏ trùng, bỏ `gone`; chỉ khi có hơn <n> đường), hỏi khi quá PART_MAX hay DIR_MAX.
+# Không quá <n> thì khỏi xét `gone` từng đường (một phép so mẫu trên mỗi đường dài: ~0,09 giây với 290 đường nối dồn ~1000
+# ký tự UTF-8, long-dotchain4). Mỗi thành phần của đường là một lần stat khi cd (-P và -L), đường nối dồn (`cd a/..` dài rồi
+# 289 `cd ..`) thành hàng triệu thành phần: quá timeout (reviewer PR #68), nên đếm `/` của mọi đường bằng một lần awk.
+dir_caps() {
+  local d np=0
+  budget
+  gd=()
+  for d in $(printf '%s\n' "${dl[@]}" | awk -v dm="$1" '!s[$0]++ { u[++k] = $0; n += gsub("/", "/") }
+      END { if (k > dm) for (i = 1; i <= k; i++) print u[i]; printf "\001%d\n", n }'); do
+    budget
+    case "$d" in $'\001'*) np="${d#?}"; continue ;; esac
+    [ -z "$d" ] || gone "$d" || gd+=("$d")
+  done
+  if [ "$np" -gt "$PART_MAX" ]; then
+    reason="push sau cd qua đường quá dài: hơn $PART_MAX thành phần"
+  elif [ "${#gd[@]}" -gt "$DIR_MAX" ]; then
+    reason="push sau quá nhiều thư mục cần đọc nhánh: hơn $DIR_MAX đường"
+  fi
 }
 # cur_props: tính chất của cur cho vòng cd (c_na: có ký tự ngoài ASCII, c_dd: có `..` hay `\`, c_se: có `/` cuối), quét
 # cur một lần; vòng cd cập nhật chúng khi nối từ tương đối mà khỏi quét lại.
@@ -2075,9 +2107,6 @@ if [ -n "$gate" ]; then
   # với set -u báo lỗi khi mở rộng mảng rỗng).
   dl=("$base")
   unknown="$shc_unknown"
-  # Byte UTF-8 hỏng (chỉ có khi đọc JSON bằng sed): grep, regex của từng hệ đọc qua nó một kiểu, thư mục đọc ra không tin
-  # được. Hỏi. `.` của regex không khớp byte hỏng ở locale nhiều byte; chỉ xét khi có ký tự ngoài ASCII.
-  case "$raw" in *[![:ascii:]]*) [[ $raw =~ $AFU ]] || unknown=1 ;; esac
   longw=""
   # Thư mục của phiên ở nhánh chính thì hỏi ngay, khỏi duyệt mọi cd: lệnh có rất nhiều cd có thể quá timeout (4.3), và
   # mỗi dạng thêm (nháy xé từ khoá thư mục, thân bash -c) là thêm một lượt duyệt.
@@ -2570,73 +2599,26 @@ if [ -n "$gate" ]; then
       for m in $(printf '%s' "$f" | grep -Eo -- "$GDRE"); do
         [ -n "$m" ] || continue
         ngm=$((ngm + 1))
-        budget
-        ngx=$((ngx + 1))
-        if [ "$ngx" -gt "$GCX_MAX" ]; then
-          reason="push sau quá nhiều git -C: không đọc hết các thư mục"
-          break 3
-        fi
-        arg_read "$m" "$a"
-        [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue; }
-        arg_expand "$LA" "$um" || { unknown=1; break 3; }
-        if [ "$uqw" -gt "$UQW_MAX" ]; then
-          uqw_reason
-          break 3
-        fi
+        read_c "$m"
+        case $? in 1) break 3 ;; 2) continue ;; esac
         # EO tương đối (nhánh `*)` của resolve_dir, sau strip_q): RD là c (bỏ một `/` cuối) + `/` + EO, có ký tự ngoài ASCII
         # khi c hay EO có (cl_na, cl_se giữ tính chất của c, như vòng cd), khỏi quét lại từng đường dài trong trim_slash và
         # nb_add: monorepo 16 thư mục cd × 15 `git -C` là 240 lần mỗi lượt.
         strip_q "$EO"
         go="$SQ"
-        gf=1
-        case "$go" in . | ./ | \~ | \~/* | /* | [A-Za-z]:*) gf="" ;; esac
+        case "$go" in '' | . | ./ | \~ | \~/* | /* | [A-Za-z]:*) go="" ;; esac
         g_na=0
         case "$go" in *[![:ascii:]]*) g_na=1 ;; esac
         # EN (đọc thêm, cờ n của resolve_dir: không strip_q) cũng vậy.
-        gnf=1
-        case "$EN" in . | ./ | \~ | \~/* | /* | [A-Za-z]:*) gnf="" ;; esac
+        gn="$en"
+        case "$en" in . | ./ | \~ | \~/* | /* | [A-Za-z]:*) gn="" ;; esac
         gn_na=0
-        case "$EN" in *[![:ascii:]]*) gn_na=1 ;; esac
+        case "$en" in *[![:ascii:]]*) gn_na=1 ;; esac
         for ci in "${!cl[@]}"; do
           c="${cl[$ci]}"
           [ -n "$c" ] || continue
-          ngc=$((ngc + 1))
-          if [ "$ngc" -gt "$GC_MAX" ]; then
-            reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
-            break 4
-          fi
-          if [ -n "$gf" ]; then
-            if [ -n "${cl_se[$ci]}" ]; then RD="${c%?}/$go"; else RD="$c/$go"; fi
-            r_na="$g_na"
-            [ -n "${cl_na[$ci]}" ] && r_na=1
-            nb_add "$r_na" || break 4
-          else
-            resolve_dir "$c" "$EO"
-            nb_add || break 4
-          fi
-          dl+=("$RD")
-          # EN trùng chữ EO vẫn phải đọc khi EO có nháy hay \: resolve_dir ở trên bỏ nháy EO lần nữa (`git -C '"main repo"'`
-          # cho EO = EN = `"main repo"`, dòng trên đọc thành `main repo`; reviewer PR #73).
-          xq=""
-          case "$EO" in *[\"\'\\]*) xq=1 ;; esac
-          if [ -n "$EN" ] && { [ "$EN" != "$EO" ] || [ -n "$xq" ]; }; then
-            # Lần đọc thêm cũng tính vào GC_MAX: bash 3.2 nối mảng bậc hai, `git -C '"q"' status; `×8200 từng mất ~12,7 giây.
-            ngc=$((ngc + 1))
-            if [ "$ngc" -gt "$GC_MAX" ]; then
-              reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
-              break 4
-            fi
-            if [ -n "$gnf" ]; then
-              if [ -n "${cl_se[$ci]}" ]; then RD="${c%?}/$EN"; else RD="$c/$EN"; fi
-              r_na="$gn_na"
-              [ -n "${cl_na[$ci]}" ] && r_na=1
-              nb_add "$r_na" || break 4
-            else
-              resolve_dir "$c" "$EN" n
-              nb_add || break 4
-            fi
-            dl+=("$RD")
-          fi
+          gc_join "$EO" "" "$go" "$g_na" || break 4
+          [ -z "$en" ] || gc_join "$en" n "$gn" "$gn_na" || break 4
         done
       done
       # Chuỗi -C liền nhau của một lệnh git: git đổi thư mục lần lượt, `git -C a -C b push` chạy ở a/b, còn vòng trên nối
@@ -2652,44 +2634,18 @@ if [ -n "$gate" ]; then
         gb=("${cl[@]}")
         for m in $(printf '%s' "$ch" | grep -Eo -- "$GDRE"); do
           [ -n "$m" ] || continue
-          budget
-          ngx=$((ngx + 1))
-          if [ "$ngx" -gt "$GCX_MAX" ]; then
-            reason="push sau quá nhiều git -C: không đọc hết các thư mục"
-            break 4
-          fi
-          arg_read "$m" "$a"
-          [ -n "$q" ] && [ "${#LA}" -gt 4096 ] && { longw=1; continue 2; }
-          arg_expand "$LA" "$um" || { unknown=1; break 4; }
-          if [ "$uqw" -gt "$UQW_MAX" ]; then
-            uqw_reason
-            break 4
-          fi
+          read_c "$m"
+          case $? in 1) break 4 ;; 2) continue 2 ;; esac
           # `-C ""`: git đứng yên, chuỗi đi tiếp từ gb (reviewer PR #171).
           [ -n "$EO$EN" ] || continue
           gcn=()
           gcs="$nl"
-          # Như vòng -C ở trên: đọc EO, rồi EN (cờ n) khi khác EO hay EO có nháy hay \.
-          xq=""
-          case "$EO" in *[\"\'\\]*) xq=1 ;; esac
           for c in "${gb[@]}"; do
-            for xa in o n; do
-              if [ "$xa" = o ]; then
-                [ -n "$EO" ] || continue
-                x="$EO"
-                xa=""
-              else
-                [ -n "$EN" ] && { [ "$EN" != "$EO" ] || [ -n "$xq" ]; } || continue
-                x="$EN"
-              fi
-              ngc=$((ngc + 1))
-              if [ "$ngc" -gt "$GC_MAX" ]; then
-                reason="push sau quá nhiều git -C và cd: không đọc hết các thư mục"
-                break 6
-              fi
-              resolve_dir "$c" "$x" "$xa"
-              nb_add || break 6
-              dl+=("$RD")
+            for xa in "" n; do
+              x="$EO"
+              [ -z "$xa" ] || x="$en"
+              [ -n "$x" ] || continue
+              gc_join "$x" "$xa" || break 6
               # Bỏ trùng: EO và EN (hay `-C .`) thường ra cùng thư mục, không thì gb nhân đôi mỗi bước.
               if ! gone "$RD"; then
                 case "$gcs" in *"$nl$RD$nl"*) ;; *) gcn+=("$RD") && gcs="$gcs$RD$nl" ;; esac
@@ -2714,27 +2670,8 @@ if [ -n "$gate" ]; then
     # phần là dòng cuối, break sớm thì mất np.
     if [ -z "$reason" ] && [ -z "$ekd" ] && { [ "$((${#dl[@]} + dlv))" -gt "$DIR_MAX" ] || [ "$((nb + ${#base}))" -gt "$PART_MAX" ]; }; then
       ekd=1
-      budget
-      nd=0
-      np=0
-      # awk chỉ in các đường khi số đường khác nhau quá DIR_MAX: không quá thì nd (đường không `gone` trong số đó) cũng
-      # không quá, khỏi xét `gone` từng đường (một phép so mẫu trên mỗi đường dài: ~0,09 giây với 290 đường nối dồn
-      # ~1000 ký tự UTF-8, long-dotchain4).
-      for d in $(printf '%s\n' "${dl[@]}" | awk -v dm="$DIR_MAX" '!s[$0]++ { u[++k] = $0; n += gsub("/", "/") }
-          END { if (k > dm) for (i = 1; i <= k; i++) print u[i]; printf "\001%d\n", n }'); do
-        budget
-        case "$d" in $'\001'*) np="${d#?}"; continue ;; esac
-        [ -n "$d" ] || continue
-        gone "$d" || nd=$((nd + 1))
-      done
-      if [ "$np" -gt "$PART_MAX" ]; then
-        reason="push sau cd qua đường quá dài: hơn $PART_MAX thành phần"
-        break
-      fi
-      if [ "$nd" -gt "$DIR_MAX" ]; then
-        reason="push sau quá nhiều thư mục cần đọc nhánh: hơn $DIR_MAX đường"
-        break
-      fi
+      dir_caps "$DIR_MAX"
+      [ -z "$reason" ] || break
     fi
   done
   if [ -n "$cdbare" ] && [ -z "$reason" ]; then
@@ -2744,34 +2681,16 @@ if [ -n "$gate" ]; then
   [ -n "$longw" ] && [ -z "$reason" ] && reason="push sau cd qua từ có nháy hay dấu thoát dài hơn 4096 ký tự: không đọc được thư mục"
   # Đã có lý do thì các bước dưới không đọc dirs: khỏi bỏ trùng (một awk trên mọi đường đã gom, ~0,07 giây với chuỗi cd nối
   # dồn chạm BYTE_MAX, long-dotchain4).
-  budget
-  dirs=""
-  [ -n "$reason" ] || dirs="$(printf '%s\n' "${dl[@]}" | awk '!s[$0]++')"
+  gd=()
+  [ -n "$reason" ] || dir_caps 0
   # Đọc nhánh theo thư mục THẬT, không theo cách viết: 299 `cd ..` là 299 đường khác chữ mà chỉ vài thư mục thật, mỗi đường
   # có `..` từng tốn hai subshell chạy git (tới SUB_MAX: ~10 giây trên Git Bash, ca long-manydotdot đỏ chập chờn). Một
   # subshell cd lần lượt tới mọi đường (builtin, không fork) theo cả hai cách: -P (vật lý, như git -C) và -L (logic, như cd
   # của shell; chỉ khác -P khi đường có .. đi lùi ra từ một symlink), in pwd -P, bỏ trùng; rồi mới chạy git, mỗi thư mục
   # thật một lần (git chạy ở đó thấy đúng repo như sau cd). Thư mục `gone` (cd tới đó lỗi) không tính, không cd.
-  # Mỗi thành phần của đường là một lần stat khi cd (-P và -L), đường nối dồn (`cd a/..` dài rồi 289 `cd ..`) thành hàng
-  # triệu thành phần: quá timeout (reviewer PR #68). Đếm `/` của mọi đường bằng một lần awk (tuyến tính), quá thì hỏi;
-  # đếm trước vòng gone bên dưới (vòng đó cũng tuyến tính theo độ dài các đường).
-  budget
-  if [ -z "$reason" ] && [ -n "$dirs" ]; then
-    np="$(printf '%s\n' "$dirs" | awk '{ n += gsub("/", "/") } END { print n + 0 }')"
-    [ "$np" -gt "$PART_MAX" ] && reason="push sau cd qua đường quá dài: hơn $PART_MAX thành phần"
-  fi
-  nd=0
-  [ -n "$reason" ] || for d in $dirs; do
-    budget
-    [ -n "$d" ] || continue # cd "" ở lại thư mục của chính hook, không phải của lệnh
-    gone "$d" || nd=$((nd + 1))
-  done
-  if [ -z "$reason" ] && [ "$nd" -gt "$DIR_MAX" ]; then
-    reason="push sau quá nhiều thư mục cần đọc nhánh: hơn $DIR_MAX đường"
-  fi
   phys=""
   budget
-  if [ -z "$reason" ] && [ "$nd" -gt 0 ]; then
+  if [ -z "$reason" ] && [ "${#gd[@]}" -gt 0 ]; then
     # Mỗi đường tính từ chỗ đứng của hook: cd về đó sau mỗi lần; không về được thì in dòng không bắt đầu bằng / và thôi.
     # Đường chuẩn A (tuyệt đối, cd -P tới đó ra đúng A: không symlink, không `.`, `..`) rồi chỉ `/..` lặp lại (299 `cd ..`):
     # cha của A là cha vật lý, nên cd -P và cd -L (rút `..` theo chữ) cùng tới A bỏ k thành phần cuối (gốc thì ở gốc), và
@@ -2781,15 +2700,13 @@ if [ -n "$gate" ]; then
     phys="$(here="$PWD"
       CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; }
       ca=""
-      for d in $dirs; do
+      for d in "${gd[@]}"; do
         [ "$SECONDS" -lt "$TMAX" ] || { echo '?'; exit 0; }
-        [ -n "$d" ] || continue
         # Đường tương đối (cả `C:/…` trên Linux) tính từ chỗ đứng của hook, kể cả lần xét gone: về đó trước.
         case "$d" in
           (/*) ;;
           (*) CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; } ;;
         esac
-        gone "$d" && continue
         if [ -n "$ca" ]; then
           case "$d" in
             ("$ca"/..*)
