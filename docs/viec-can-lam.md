@@ -21,7 +21,8 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 3. Chưa kiểm chứng được
 
 - Lệnh PowerShell ở đoạn "Cập nhật kit" của docs/04 mục 12 (4.8): cần một lần làm tay trên `C:\vnstock-trial`.
-- `git-bash.exe -lc '…'` có chạy thân lệnh không; PowerShell thật và bash 4.x thật cho oracle của audit (2.5). Máy cloud không tải được các bản này.
+- `git-bash.exe -lc '…'` có chạy thân lệnh không (2.5): cần máy Windows.
+- PowerShell thật cho audit (2.5) mới chạy tay một lần bằng bộ phân tích cú pháp 7.4.6 trên Linux, chưa nằm trong CI. Windows PowerShell 5.1 chưa thử.
 - Awk BWK bản 20231127: lệnh gán biến 190 KB từng làm guard chạy quá 400 giây (4.10). macOS trên CI đang dùng bản cũ hơn và không bị. macOS đổi awk thì đo lại.
 - Chạy cả kit trong một phiên Claude Code thật trên macOS.
 - Luật `Read(**/.env)` có chặn `apps/web/.env` trong một phiên Claude Code thật không (viết theo tài liệu permissions, chưa thử tay).
@@ -47,4 +48,4 @@ Audit chỉ báo cáo, không chặn. Danh sách dưới là các nhóm chính, 
 - **Đích viết như phép gán:** `rm -rf S=/tmp/y` coi đích `S=/tmp/y` là nằm trong thư mục tạm.
 - **Tên lệnh lạ:** `"$HOME/bin/rm"`, `$'\x72m'`, `$'nu' -c`, `find -exec $'rm'`, `| k\sh`.
 - **Shell và lệnh bọc hiếm:** `fish -l --command`, `nu --commands`, `ksh2020 -c`, `sudo -u x ksh93 -c`, `ksh -c'…'` viết dính, `A=$(pwd) ksh -c`, `taskset -c 0-7:2`, `timeout 1e3`, `env -S '…'`, `/usr/bin/time -o f`, `watch ksh -c`, `watch -s DIR`, `flock … -c`, `time -- coproc`, `| nu`, `elvish<<'EOF'`.
-- **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash.
+- **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash, `… | wsl bash`, `… | C:\Git\bin\bash.exe` (đường trần), `… | . bash`, `iex @'…'@`, `& 'Remove-Item' -Recurse src`, chú thích dòng giữa `|` và `& bash`.

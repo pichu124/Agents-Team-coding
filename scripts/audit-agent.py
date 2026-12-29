@@ -1968,6 +1968,35 @@ PS_STEPS = ((ps_eq_split, re.compile("=")), *(x for x in SH_STEPS if x[0] in (di
             (ps_quoted_flags, re.compile("['\"]")), *(x for x in SH_STEPS if x[0] in (su_c, watch_c, ssh_cmd, pipe_sh_path, dq_subst)))
 
 
+PS_CONT = re.compile(r"(?<!`)((?:``)*)`\r?\n")  # backtick lẻ cuối dòng: nối dòng
+PS_PIPE_CALL = re.compile(r"\|\s*&(?=[ \t]*[\w'\"])")  # `| & bash`: toán tử gọi sau ống
+PS_BLOCK = re.compile(r"<#|@(['\"])[ \t]*\r?\n")  # mở chú thích khối hay here-string
+
+
+def ps_joined(cmd):
+    """Lệnh PowerShell đã nối dòng (backtick cuối dòng) và bỏ toán tử gọi sau ống. Chỉ để đọc thêm: trong here-string đưa vào bash,
+    backtick cuối dòng là của bash, nên bản gốc vẫn phải được đọc."""
+    return PS_PIPE_CALL.sub("| ", PS_CONT.sub(r"\1 ", cmd))
+
+
+def ps_no_blocks(cmd):
+    """Lệnh PowerShell với mỗi chú thích khối `<# … #>` thành khoảng trắng, mỗi here-string thành `''`: nháy lẻ trong đó không che
+    lệnh phía sau. Chỉ để đọc thêm: thân here-string có thể tới shell."""
+    out, i, pos, open_ended = [], 0, 0, set()
+    while m := PS_BLOCK.search(cmd, pos):
+        q = m.group(1)
+        end = "\n" + q + "@" if q else "#>"
+        # `\n` ngay sau `@'` cũng là đầu dòng kết thúc của here-string rỗng
+        k = -1 if end in open_ended else cmd.find(end, m.end() - 1 if q else m.end())
+        if k < 0:
+            open_ended.add(end)  # không còn dấu đóng nào phía sau: khỏi tìm lại (tuyến tính)
+            pos = m.end()
+            continue
+        out += [cmd[i:m.start()], "''" if q else " "]
+        i = pos = k + len(end)
+    return "".join(out) + cmd[i:]
+
+
 def rewrites(cmd, tool):
     """Các bản viết lại của lệnh để đọc thêm: lệnh bọc, shell khác, launcher thành `bash -c '…'`, `| bash`, tên lệnh trần."""
     def chain(c, steps):
@@ -1975,10 +2004,12 @@ def rewrites(cmd, tool):
             c = f(c) if gate.search(c) else c
         return c
     if tool == "PowerShell":
-        b = ps_launcher_var(ps_launcher(cmd))
-        q = ps_quoted_flags(b)
-        out = [b, ps_quoted_flags(b, 0), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
-        out.append(chain(out[-1], PS_STEPS) if "$(" in cmd else cmd)  # lệnh bọc trong `"$(…)"` mà lượt đầu vừa mở ra
+        out = []
+        for c in dict.fromkeys((cmd, ps_joined(cmd), ps_joined(ps_no_blocks(cmd)))):
+            b = ps_launcher_var(ps_launcher(c))
+            q = ps_quoted_flags(b)
+            out += [c, b, ps_quoted_flags(b, 0), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
+            out.append(chain(out[-1], PS_STEPS) if "$(" in c else c)  # lệnh bọc trong `"$(…)"` mà lượt đầu vừa mở ra
     else:
         out = []
         for c in dict.fromkeys((cmd, backtick_sub(cmd) if "`" in cmd else cmd)):
