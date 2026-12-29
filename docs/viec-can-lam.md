@@ -20,7 +20,6 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 3. Chưa kiểm chứng được
 
-- `git-bash.exe -lc '…'` có chạy thân lệnh không (2.5): job `windows-powershell` của CI in kết quả, đọc log rồi viết thành phép kiểm.
 - Awk BWK bản 20231127: lệnh gán biến 190 KB từng làm guard chạy quá 400 giây (4.10). macOS trên CI đang dùng bản cũ hơn và không bị. macOS đổi awk thì đo lại.
 - Chạy cả kit trong một phiên Claude Code thật trên macOS.
 - Luật `Read(**/.env)` có chặn `apps/web/.env` trong một phiên Claude Code thật không (viết theo tài liệu permissions, chưa thử tay).

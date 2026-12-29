@@ -36,8 +36,7 @@ Chạy lần lượt từng session: ngày 20/10 và 21/10, nhiều session ch�
 - **Xong khi:** (phần heredoc đã xong; mục giữ lại cho các ngưỡng tuyệt đối.)
 
 ### 2.5 Chưa kiểm chứng
-- `git-bash.exe` của Git for Windows có chạy thân `-lc '…'` không.
-- git-bash.exe: chưa có oracle thật.
+- `git-bash.exe` của Git for Windows có chạy thân `-lc '…'` không: có, kiểm bằng `scripts/test-windows.ps1` trên CI Windows (29/12/2026).
 - **Đã có (bash 4.x và PowerShell thật, 28/12, người dùng cho phép tải):** ngày 18/11 bộ phân loại an toàn của phiên từ chối tải
   hai bản này, nên lần sau cần tải thì hỏi trước. Bash lấy từ ảnh `bash` chính thức trên Docker Hub, chạy khối oracle của
   test-audit, mở cả lô PR8 và lưới (14546 lệnh mỗi bản): 4.1, 4.2, 4.3, 4.4, 5.0, 5.3 xanh; 4.0 không sót lệnh nào, lưới lệch mô

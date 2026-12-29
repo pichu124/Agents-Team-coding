@@ -154,17 +154,18 @@ git restore --source=HEAD --staged --worktree -- $file
 Check ((Has 'du-an-sua') -and -not (Has 'kit-ban-3')) 'bước 3c: lấy lại bản của dự án'
 
 # --- 3. git-bash.exe ---
-# Chỉ in kết quả: chưa biết hành vi đúng, thấy rồi mới viết thành phép kiểm.
+# Có chạy (thấy trên CI 29/12/2026), nên audit gỡ thân -c của nó như của bash.
 Set-Location $root
 $gb = Join-Path (Split-Path (Split-Path $bash)) 'git-bash.exe'
 $mark = Join-Path $root 'git-bash-ran'
+Check (Test-Path $gb) "không có $gb"
 if (Test-Path $gb) {
   [IO.File]::WriteAllText((Join-Path $root 'gb.sh'), "'$(Unix $gb)' -lc 'echo ran > `"$(Unix $mark)`"'`n", $utf8)
   $p = Start-Process $bash -ArgumentList "`"$(Join-Path $root 'gb.sh')`"" -PassThru -NoNewWindow
   for ($t = 0; $t -lt 30 -and -not (Test-Path $mark); $t++) { Start-Sleep 1 }
-  Write-Host "git-bash.exe -lc chạy thân lệnh: $(Test-Path $mark) (chờ $t giây)"
+  Check (Test-Path $mark) "git-bash.exe -lc không chạy thân lệnh (chờ $t giây)"
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
-} else { Write-Host "không có $gb" }
+}
 
 Write-Host "windows: $script:pass đạt, $script:fail đỏ"
 if ($script:fail) { exit 1 }
