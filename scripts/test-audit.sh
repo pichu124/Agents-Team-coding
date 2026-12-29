@@ -3052,7 +3052,10 @@ for tool, cmds in (("PowerShell", (
         "gci src -Recurse | ForEach-Object { Write-Host $_; Remove-Item $_.FullName }", "foreach ($f in gci src -Recurse) { ri $f }",
         "gci src -Recurse | % { if ($_.Length) { ri $_ } }", "gci 'a|b' -Recurse | ri", "$p=@{Recurse=$true}; ri src @p",
         "gci src -Recurse | ForEach-Object {\n  Write-Host $_\n  Remove-Item $_.FullName\n}", "gci -Recurse src | % { $h = @{a=1}; ri $_ }",
-        "foreach ($f in gci src -Recurse) {\r\n  Write-Host $f\r\n  Remove-Item $f\r\n}", "foreach ($f in (gci src -r)) { ri $f }")),
+        "foreach ($f in gci src -Recurse) {\r\n  Write-Host $f\r\n  Remove-Item $f\r\n}", "foreach ($f in (gci src -r)) { ri $f }",
+        # Trong nháy kép của PowerShell phải thoát `$` thì lệnh mới xoá thật
+        "powershell -NoProfile -c \"[IO.Directory]::Delete('src', `$true)\"", "iex \"[IO.Directory]::Delete('src', `$true)\"",
+        "pwsh -c \"gci `\"src`\" -Recurse | % { ri `$_.FullName }\"", "powershell -c '[IO.Directory]::Delete(''src'', $true)'")),
         ("Bash", (
         "cmd //c 'rd /s /q src'", 'cmd.exe //c "rmdir /s /q src"', "cmd //c rd //s //q src", 'cmd //c "cd app && rd /s /q src"',
         'cmd //d //c "del /s /q src"', 'cmd //c rd "C:\\proj\\src" //s //q', "cmd //c rmdir 'my src' //s //q", 'cmd //c "rd /s /q src" 2>/dev/null',
@@ -3090,6 +3093,7 @@ for what, mk in (("nhiều Delete( không đóng", lambda k: "[IO.Directory]::De
                  ("nhiều cmd", lambda k: "cmd //d " * 3000 * k), ("nhiều biến có chấm", lambda k: "$a.b" * 6000 * k),
                  ("(gi rồi khoảng trắng dài", lambda k: "ls (gi" + " " * 8000 * k), ("foreach rồi khoảng trắng dài", lambda k: "foreach ($a in" + " " * 4000 * k),
                  ("khối nhiều dòng trống", lambda k: "gci -r a | % {" + "\n" * 8000 * k + "}"), ("nhiều pwsh -c", lambda k: "pwsh -c " * 3000 * k),
+                 ("nhiều backtick trong thân", lambda k: 'pwsh -c "' + "`\"" * 6000 * k), ("nhiều pwsh có nháy lẻ", lambda k: 'pwsh -c "`' * 3000 * k),
                  ("nhiều khối không đóng", lambda k: "gci -r a|% {" * 2000 * k), ("nhiều nháy", lambda k: "gci 'a\" " * 3000 * k),
                  ("nhiều splat của bảng có path dài", lambda k: "$a=@{recurse=1;path=" + "x" * 2000 * k + "};" + "ri @a;" * 1000 * k)):
     linear(f"windows_deletes trên {what}", lambda c: a.windows_deletes(c, "PowerShell"), mk)
