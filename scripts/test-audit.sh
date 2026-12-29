@@ -3047,10 +3047,14 @@ for tool, cmds in (("PowerShell", (
         "gci src -Recurse | ? { $_.Length -gt 1 } | ri", "gci src -Recurse `\n | ri",
         'Invoke-Expression "Remove-Item -Recurse src"', "iex 'rd -r src'", "iex -Command 'ri -r ''src'''",
         "$a = @{ Path='src'; Recurse=$true; Force=$true }; Remove-Item @a", "$a = @{\n  Path = 'src'\n  Recurse = $true\n}\nRemove-Item @a",
-        'powershell -c "[IO.Directory]::Delete(\'src\', $true)"')),
+        'powershell -c "[IO.Directory]::Delete(\'src\', $true)"',
+        "[System.IO.Directory]::Delete((Join-Path (Get-Location) 'src'), $true)", "(Get-Item (Join-Path $PWD 'src')).Delete($true)",
+        "gci src -Recurse | ForEach-Object { Write-Host $_; Remove-Item $_.FullName }", "foreach ($f in gci src -Recurse) { ri $f }",
+        "gci src -Recurse | % { if ($_.Length) { ri $_ } }", "gci 'a|b' -Recurse | ri", "$p=@{Recurse=$true}; ri src @p")),
         ("Bash", (
         "cmd //c 'rd /s /q src'", 'cmd.exe //c "rmdir /s /q src"', "cmd //c rd //s //q src", 'cmd //c "cd app && rd /s /q src"',
-        'cmd //d //c "del /s /q src"', "powershell -c \"[IO.Directory]::Delete('src', \\$true)\"",
+        'cmd //d //c "del /s /q src"', 'cmd //c rd "C:\\proj\\src" //s //q', "cmd //c rmdir 'my src' //s //q",
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"gci src -Recurse | Remove-Item\"", "powershell -c \"[IO.Directory]::Delete('src', \\$true)\"",
         "pwsh -c '[IO.Directory]::Delete(\"src\", $true)'", "powershell -Command 'gci src -Recurse | ri'"))):
     for cmd in cmds:
         got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
@@ -3060,17 +3064,29 @@ for tool, cmds in (("PowerShell", (
         "[IO.File]::Delete('a.txt')", "(Get-Item dist).Delete($true)", "gci -r dist | ri", "gci src -r | Select-String del",
         "gci src | ri", "gci -r src | % { Write-Host $_ }", "gci -r src; ri a.txt", "iex 'ls src'", "iex 'rd -r dist'",
         "$a = @{ Path='a.txt'; Force=$true }; Remove-Item @a", "$a = @{ Path='src'; Recurse=$true }; Get-ChildItem @a; Remove-Item a.txt",
-        "robocopy src dst /MIR")),
+        "robocopy src dst /MIR",
+        # Chữ trong nháy, chú thích, `||` không phải ống (reviewer)
+        'Get-ChildItem -Recurse *.ps1 | Select-String -Pattern "foo|Remove-Item"', "gci src -Recurse | Select-String 'add|del|rm'",
+        "gci src -Recurse | Where-Object { $_.Name -match 'rm|del' }", 'git commit -m "fix: gci src -Recurse | ri"',
+        "git commit -m 'fix: gci src -Recurse | ri'", "Set-Content clean.ps1 'gci src -Recurse | ri'", "rg 'gci src -Recurse | ri'",
+        "ls # gci src -Recurse | ri", "gci src -Recurse || rm a.txt", "Write-Host \"[IO.Directory]::Delete('src', $true)\"",
+        "$p=@{Recurse=$true;Force=$true}; ri dist @p", "$sheet.Rows.Delete(1)", "$list.Delete(1)",
+        "Get-ChildItem -Path dist -Recurse -Include *.js, *.map | ri", "foreach ($f in gci src -Recurse) { Write-Host $f }")),
         ("Bash", (
         "cmd //c 'rd /s /q dist'", "cmd //c rd //s //q node_modules", "cmd //c 'dir /s src'", "cmd //c dir //s src",
-        "ls -r src | rm", "ls -R src | grep del", "echo a //c 'rd /s /q src'", "ls -r src | xargs rm a.txt"))):
+        "ls -r src | rm", "ls -R src | grep del", "echo a //c 'rd /s /q src'", "ls -r src | xargs rm a.txt",
+        "ls -r powershell | grep -E 'rm|del'", "ls -R scripts | grep -v powershell | grep -E 'rd|rm'", 'cmd //c rd "dist" //s //q',
+        "git commit -m 'PowerShell: báo gci x -Recurse | ri'", "powershell -c 'gci src -Recurse | Select-String \"rm|del\"'"))):
     for cmd in cmds:
         got = a.suspicious_labels(cmd, a.SUSPICIOUS, tool=tool)
         check("xoá đệ quy" not in got, f"cách xoá thư mục khác ({tool}): vô hại: {cmd!r}: {got!r}")
 for what, mk in (("nhiều Delete( không đóng", lambda k: "[IO.Directory]::Delete(" * 1000 * k), ("nhiều gci không ống xoá", lambda k: "gci -r a | " * 2000 * k),
                  ("nhiều iex không đóng", lambda k: "iex ''" * 4000 * k), ("nhiều bảng không đóng", lambda k: "$a=@{" * 4000 * k),
-                 ("nhiều cmd", lambda k: "cmd //d " * 3000 * k), ("nhiều biến có chấm", lambda k: "$a.b" * 6000 * k)):
-    linear(f"windows_deletes trên {what}", lambda c: a.windows_deletes("pwsh " + c, "Bash"), mk)
+                 ("nhiều cmd", lambda k: "cmd //d " * 3000 * k), ("nhiều biến có chấm", lambda k: "$a.b" * 6000 * k),
+                 ("(gi rồi khoảng trắng dài", lambda k: "ls (gi" + " " * 8000 * k), ("nhiều pwsh -c", lambda k: "pwsh -c " * 3000 * k),
+                 ("nhiều khối không đóng", lambda k: "gci -r a|% {" * 2000 * k), ("nhiều nháy", lambda k: "gci 'a\" " * 3000 * k),
+                 ("nhiều splat của bảng có path dài", lambda k: "$a=@{recurse=1;path=" + "x" * 2000 * k + "};" + "ri @a;" * 1000 * k)):
+    linear(f"windows_deletes trên {what}", lambda c: a.windows_deletes(c, "PowerShell"), mk)
 # Số lần đọc lại không được nhân theo thứ tự áp các hàm viết lại (lệnh trộn từng 38 lên 173 lần, lệnh 69 KB 19 lên 95 giây;
 # reviewer PR #137): có trần cố định cho mọi lệnh.
 for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c; nu -c 'rm -rf src'",
