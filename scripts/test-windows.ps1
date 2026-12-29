@@ -18,7 +18,9 @@ $utf8 = New-Object Text.UTF8Encoding $false
 function Check([bool]$ok, [string]$what) {
   if ($ok) { $script:pass++ } else { $script:fail++; Write-Host "✘ $what" }
 }
-function Unix([string]$p) { (& $bash -c 'cygpath -u "$1"' _ $p | Out-String).Trim() }
+# Gọi thẳng cygpath: qua `bash -c` thì 5.1 làm mất nháy kép, đường có khoảng trắng bị xé
+$cygpath = Join-Path (Split-Path (Split-Path $bash)) 'usr\bin\cygpath.exe'
+function Unix([string]$p) { (& $cygpath -u $p | Out-String).Trim() }
 
 Write-Host "PowerShell $($PSVersionTable.PSVersion), bash: $bash"
 

@@ -2019,7 +2019,7 @@ PS_TABLE_RECURSE = re.compile(r"(?<!\w)recurse\s*=\s*(?:\$true|1)", re.IGNORECAS
 PS_TABLE_PATH = re.compile(r"(?<!\w)(?:literal)?path\s*=([^;\n]*)", re.IGNORECASE)
 PS_SPLAT = re.compile(r"(?<![\w.$-])" + PS_DEL + r"(?=\s)([^\n;|]*)", re.IGNORECASE)
 PS_NESTED = re.compile(r"(?<![\w.-])(?:powershell|pwsh)(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?){0,12}\s+(?:'([^']*)'|\"((?:[^\"\\]|\\.)*)\")", re.IGNORECASE)
-PS_NESTED_PS = re.compile(PS_NESTED.pattern.replace(r"[^\"\\]|\\.", r"[^\"\\`]|[\\`].").replace("([^']*)", "((?:[^']|'')*)"),
+PS_NESTED_PS = re.compile(PS_NESTED.pattern.replace(r"[^\"\\]|\\.", r"[^\"\\`]|[\\`].|\"\"").replace("([^']*)", "((?:[^']|'')*)"),
                           re.IGNORECASE | re.DOTALL)  # gọi từ PowerShell
 # Thân của cmd /c: chuỗi trong nháy có khoảng trắng là cả câu lệnh, không thì là các từ (kể cả từ trong nháy)
 CMD_C = re.compile(r"(?<![\w.-])cmd(?:\.exe)?(?=\s+/)((?:\s+//?[a-z](?::\w+)?(?=\s))+)\s+"
