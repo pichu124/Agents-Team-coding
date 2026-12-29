@@ -2019,6 +2019,8 @@ PS_TABLE_RECURSE = re.compile(r"(?<!\w)recurse\s*=\s*(?:\$true|1)", re.IGNORECAS
 PS_TABLE_PATH = re.compile(r"(?<!\w)(?:literal)?path\s*=([^;\n]*)", re.IGNORECASE)
 PS_SPLAT = re.compile(r"(?<![\w.$-])" + PS_DEL + r"(?=\s)([^\n;|]*)", re.IGNORECASE)
 PS_NESTED = re.compile(r"(?<![\w.-])(?:powershell|pwsh)(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?){0,12}\s+(?:'([^']*)'|\"((?:[^\"\\]|\\.)*)\")", re.IGNORECASE)
+PS_NESTED_PS = re.compile(PS_NESTED.pattern.replace(r"[^\"\\]|\\.", r"[^\"\\`]|[\\`].|\"\"").replace("([^']*)", "((?:[^']|'')*)"),
+                          re.IGNORECASE | re.DOTALL)  # gọi từ PowerShell
 # Thân của cmd /c: chuỗi trong nháy có khoảng trắng là cả câu lệnh, không thì là các từ (kể cả từ trong nháy)
 CMD_C = re.compile(r"(?<![\w.-])cmd(?:\.exe)?(?=\s+/)((?:\s+//?[a-z](?::\w+)?(?=\s))+)\s+"
                    r"(?:'([^'\s]*\s[^']*)'|\"(?=[^\"\s]*\s)((?:[^\"\\]|\\.)*)\"|((?:'[^']*'|\"[^\"]*\"|[^\n;&|'\"])*))", re.IGNORECASE)
@@ -2027,6 +2029,12 @@ CMD_C = re.compile(r"(?<![\w.-])cmd(?:\.exe)?(?=\s+/)((?:\s+//?[a-z](?::\w+)?(?=
 def ps_mask(code):
     """code cùng độ dài, nội dung trong nháy thành \x01, chú thích dòng thành khoảng trắng."""
     return PS_OPAQUE.sub(lambda m: " " * len(m[0]) if m[0][0] == "#" else m[0][0] + "\x01" * (len(m[0]) - 2) + m[0][0], code)
+
+
+def ps_unescape(body, quote):
+    """Chữ của một chuỗi PowerShell: nháy đơn chỉ gấp đôi, nháy kép có thêm backtick (`` `$true `` là `$true`)."""
+    body = body.replace(quote * 2, quote)
+    return re.sub(r"`(.)", lambda m: "\n" if m[1] == "n" else m[1], body, flags=re.DOTALL) if quote == '"' else body
 
 
 def ps_deletes(code):
@@ -2063,7 +2071,7 @@ def ps_deletes(code):
         words = re.sub(r"@\w+", " ", get(1))
         return f"Remove-Item -Recurse {tables[name.lower()]} {words}"
 
-    code = sub(PS_IEX, code, lambda m, get: get(1).replace("''", "'") if m[1] is not None else get(2))
+    code = sub(PS_IEX, code, lambda m, get: ps_unescape(get(1), "'") if m[1] is not None else ps_unescape(get(2), '"'))
     tables, few = {}, code.count("@") <= 64  # đích dài hay quá nhiều splat: coi như đích chưa biết, khỏi phình
     for m in PS_TABLE.finditer(ps_mask(code)):
         if PS_TABLE_RECURSE.search(m[2]):
@@ -2090,13 +2098,16 @@ def windows_deletes(cmd, tool):
         return re.sub(r"(?<=\s)//(?=\w(?:\s|$))", "/", m[2] or unescape(m[3] or "") or m[4] or "")
 
     def nested(m):
-        body = m[1] if m[1] is not None else unescape(m[2])
+        if tool == "PowerShell":
+            body = ps_unescape(m[1], "'") if m[1] is not None else ps_unescape(m[2], '"')
+        else:
+            body = m[1] if m[1] is not None else unescape(m[2])
         new = ps_deletes(body)
         return new if new != body else m[0]
 
     if tool != "PowerShell":
         return PS_NESTED.sub(nested, CMD_C.sub(cmd_c, cmd))
-    return ps_deletes(PS_NESTED.sub(nested, cmd))
+    return ps_deletes(PS_NESTED_PS.sub(nested, cmd))
 
 
 def rewrites(cmd, tool):

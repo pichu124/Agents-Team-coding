@@ -20,9 +20,6 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 3. Chưa kiểm chứng được
 
-- Lệnh PowerShell ở đoạn "Cập nhật kit" của docs/04 mục 12 (4.8): cần một lần làm tay trên `C:\vnstock-trial`.
-- `git-bash.exe -lc '…'` có chạy thân lệnh không (2.5): cần máy Windows.
-- PowerShell thật cho audit (2.5) mới chạy tay một lần bằng bộ phân tích cú pháp 7.4.6 trên Linux, chưa nằm trong CI. Windows PowerShell 5.1 chưa thử.
 - Awk BWK bản 20231127: lệnh gán biến 190 KB từng làm guard chạy quá 400 giây (4.10). macOS trên CI đang dùng bản cũ hơn và không bị. macOS đổi awk thì đo lại.
 - Chạy cả kit trong một phiên Claude Code thật trên macOS.
 - Luật `Read(**/.env)` có chặn `apps/web/.env` trong một phiên Claude Code thật không (viết theo tài liệu permissions, chưa thử tay).
