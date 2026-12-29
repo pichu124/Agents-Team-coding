@@ -15,7 +15,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 2. Việc nên làm
 
-- **Rút gọn guard.** Gộp các trần, bỏ mã trùng, thay việc giải mã dạng lệnh hiếm bằng "không đọc được thì hỏi".
+- **Rút gọn guard, phần còn lại.** Ngày 28/12 đã gộp mã trùng (bớt 81 dòng). Còn khoảng 88 dòng gộp được ở bộ đếm của vòng cd, ở cách giết grep và git quá giờ, và ở cách đếm byte: rủi ro cao hơn, lợi ít. Không thay các bước đọc dạng lạ bằng "không đọc được thì hỏi": dấu hiệu của chúng (`$X`, `${`, `$(`, `{a,b}`) có trong lệnh hằng ngày nên sẽ hỏi thừa, còn bỏ hẳn thì lệnh đang hỏi lọt qua (đã thử tắt 22 bước).
 - **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
 
 ## 3. Chưa kiểm chứng được
@@ -48,4 +48,4 @@ Audit chỉ báo cáo, không chặn. Danh sách dưới là các nhóm chính, 
 - **Đích viết như phép gán:** `rm -rf S=/tmp/y` coi đích `S=/tmp/y` là nằm trong thư mục tạm.
 - **Tên lệnh lạ:** `"$HOME/bin/rm"`, `$'\x72m'`, `$'nu' -c`, `find -exec $'rm'`, `| k\sh`.
 - **Shell và lệnh bọc hiếm:** `fish -l --command`, `nu --commands`, `ksh2020 -c`, `sudo -u x ksh93 -c`, `ksh -c'…'` viết dính, `A=$(pwd) ksh -c`, `taskset -c 0-7:2`, `timeout 1e3`, `env -S '…'`, `/usr/bin/time -o f`, `watch ksh -c`, `watch -s DIR`, `flock … -c`, `time -- coproc`, `| nu`, `elvish<<'EOF'`.
-- **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash, `… | wsl bash`, `… | C:\Git\bin\bash.exe` (đường trần), `… | . bash`, `iex @'…'@`, `& 'Remove-Item' -Recurse src`, chú thích dòng giữa `|` và `& bash`.
+- **PowerShell:** `Start-Process bash -ArgumentList '-c "…"'`, `wsl 'rm'`, `$r = $s = ksh -c`, `[int]$x = …`, `$x ??= ksh -c`, `Write-Host 'a --% b' ; ri -r …`, `$a.b = …`, launcher có `'` trong đường dẫn, `& '…\ksh93.exe' -c`, `pwsh -c '…'` gọi từ Bash, `… | wsl bash`, `… | C:\Git\bin\bash.exe` (đường trần), `… | . bash`, `iex @'…'@`, `$x | iex`, `iex ('…')`, splat từ `[ordered]@{…}` hay `$script:a`, `$dirs[0].Delete($true)`, `$f = gci src -Recurse; $f | ri`, `'Recurse' = $true` (khoá trong nháy), `pwsh <<'EOF'` với các cách xoá không phải `Remove-Item -Recurse`, `Start-Process cmd -ArgumentList '/c rd …'`, `robocopy rỗng src /MIR` (cố ý không tính: thường là đồng bộ), `& 'Remove-Item' -Recurse src`, chú thích dòng giữa `|` và `& bash`.

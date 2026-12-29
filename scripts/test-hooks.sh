@@ -433,6 +433,8 @@ EOF
   expect_guard ask 'git -c "user.name=a b" pu``sh -f origin feat/x'
   expect_guard ask "git -c 'user.name=\"a b\"' pu\`\`sh -f origin feat/x"
   expect_guard ask 'git -c user.name=a\ b pu``sh -f origin feat/x'
+  # Backtick lẻ trong nháy đơn ở lệnh trước: chỉ dạng dzc (không qua dzc2) ghép được chữ push ở dòng nối.
+  expect_guard ask $'echo \'`\'; git \\\npu``sh -f'
   expect_guard ask "npm --otp 'a b' pub\`\`lish"
   expect_guard ask "git -c user.name='a b' pu\`\`sh origin HEAD" "$on_main"
   # Backtick lẻ trong nháy đơn: dz2 bỏ cả `…` có nội dung nên ghép nó với backtick của `re``set` và nuốt mất lệnh; dz chỉ

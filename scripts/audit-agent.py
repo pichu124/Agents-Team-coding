@@ -1997,6 +1997,108 @@ def ps_no_blocks(cmd):
     return "".join(out) + cmd[i:]
 
 
+# Cách xoá cả thư mục trên Windows mà không có chữ `Remove-Item -Recurse`. Các mẫu PS_* so trên bản đã che nội dung nháy và chú
+# thích (ps_mask); mỗi mẫu ăn trọn đoạn nó xét hay dừng ở dấu mở kế tiếp nên không quét lại (tuyến tính).
+PS_DEL = r"(?:remove-item|ri|rm|del|erase|rd|rmdir)(?![\w.-])"
+PS_LS = r"(?:get-childitem|gci|dir|ls)"
+PS_ARG = r"([^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*)"  # đối số có ngoặc lồng hai tầng
+PS_CODE_BLOCK = r"\{(?:[^{}]|\{[^{}]*\})*\}"
+PS_OPAQUE = re.compile(r"'[^']*'|\"[^\"]*\"|(?<![^\s;|&(){}])#[^\n]*")
+PS_NET_DELETE = re.compile(r"\[(?:System\.)?IO\.Directory\]::Delete\(" + PS_ARG + r"\)", re.IGNORECASE)
+PS_NET_TRUE = re.compile(r",\s*(?:\$true|1)\s*\Z", re.IGNORECASE)
+PS_ITEM_DELETE = re.compile(r"(?:\(\s*(?:get-item|gi|" + PS_LS + r")\s" + PS_ARG + r"\)|(\$\w+(?:\.\w+)*))\.Delete\(\s*\$true\s*\)", re.IGNORECASE)
+PS_LIST = re.compile(r"(?<![\w.$-])" + PS_LS + r"(?=\s)((?:\|\s*|" + PS_CODE_BLOCK + r"|[^\n;|{])*)", re.IGNORECASE)
+PS_LIST_DEL = re.compile(r"\s*" + PS_DEL + r"|\s*(?:%|foreach(?:-object)?)(?=[\s{])[^{]*\{(?:[^{};\n]*[{};\n])*?[ \t]*" + PS_DEL, re.IGNORECASE)
+PS_FOREACH = re.compile(r"(?<![\w.$-])foreach\s*\(\s*\$\w+\s+in\s+(?:\(\s*)?" + PS_LS + r"(\s[^()]*)\)+\s*(" + PS_CODE_BLOCK + ")", re.IGNORECASE)
+PS_BLOCK_DEL = re.compile(r"[{};|\n][ \t]*" + PS_DEL, re.IGNORECASE)
+PS_RECURSE = re.compile(r"\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?(?![\w-])", re.IGNORECASE)
+PS_LIST_OPT = re.compile(r"\s-(?:filter|include|exclude|depth|attributes|erroraction|ea)\s+[^\s|,]+(?:\s*,\s*[^\s|,]+)*", re.IGNORECASE)
+PS_IEX = re.compile(r"(?<![\w.$-])(?:iex|invoke-expression)\s+(?:-command\s+)?(?:'(\x01*)'|\"(\x01*)\")", re.IGNORECASE)
+PS_TABLE = re.compile(r"\$(\w+)\s*=\s*@\{([^{}]*)\}")
+PS_TABLE_RECURSE = re.compile(r"(?<!\w)recurse\s*=\s*(?:\$true|1)", re.IGNORECASE)
+PS_TABLE_PATH = re.compile(r"(?<!\w)(?:literal)?path\s*=([^;\n]*)", re.IGNORECASE)
+PS_SPLAT = re.compile(r"(?<![\w.$-])" + PS_DEL + r"(?=\s)([^\n;|]*)", re.IGNORECASE)
+PS_NESTED = re.compile(r"(?<![\w.-])(?:powershell|pwsh)(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?){0,12}\s+(?:'([^']*)'|\"((?:[^\"\\]|\\.)*)\")", re.IGNORECASE)
+# Thân của cmd /c: chuỗi trong nháy có khoảng trắng là cả câu lệnh, không thì là các từ (kể cả từ trong nháy)
+CMD_C = re.compile(r"(?<![\w.-])cmd(?:\.exe)?(?=\s+/)((?:\s+//?[a-z](?::\w+)?(?=\s))+)\s+"
+                   r"(?:'([^'\s]*\s[^']*)'|\"(?=[^\"\s]*\s)((?:[^\"\\]|\\.)*)\"|((?:'[^']*'|\"[^\"]*\"|[^\n;&|'\"])*))", re.IGNORECASE)
+
+
+def ps_mask(code):
+    """code cùng độ dài, nội dung trong nháy thành \x01, chú thích dòng thành khoảng trắng."""
+    return PS_OPAQUE.sub(lambda m: " " * len(m[0]) if m[0][0] == "#" else m[0][0] + "\x01" * (len(m[0]) - 2) + m[0][0], code)
+
+
+def ps_deletes(code):
+    """Mã PowerShell với các cách xoá cả thư mục khác viết lại thành `Remove-Item -Recurse <đích>` (xem windows_deletes)."""
+    def sub(rx, code, fn):  # như rx.sub, so trên bản che; fn(m, get) trả None thì giữ nguyên, get(i) là chữ gốc của nhóm i
+        out, i, masked = [], 0, ps_mask(code)
+        for m in rx.finditer(masked):
+            new = fn(m, lambda g, m=m, c=code: c[m.start(g):m.end(g)] if m[g] is not None else "")
+            if new is not None:
+                out += [code[i:m.start()], new]
+                i = m.end()
+        return "".join(out) + code[i:]
+
+    def target(args):
+        return "Remove-Item -Recurse " + (PS_LIST_OPT.sub(" ", PS_RECURSE.sub(" ", args)).strip() or ".")
+
+    def net(m, get):
+        end = PS_NET_TRUE.search(m[1][-40:])
+        return "Remove-Item -Recurse " + get(1)[:len(m[1]) - (len(m[1][-40:]) - end.start())].strip() if end else None
+
+    def listing(m, get):
+        first, *rest = m[1].split("|")
+        rest = list(itertools.takewhile(str.strip, rest))  # `||`: lệnh sau không đọc ống
+        found = PS_RECURSE.search(first) and any(PS_LIST_DEL.match(x) for x in rest)
+        return target(get(1)[:len(first)]) if found else None
+
+    def loop(m, get):
+        return target(get(1)) if PS_RECURSE.search(m[1]) and PS_BLOCK_DEL.search(m[2]) else None
+
+    def splat(m, get):
+        name = next((x for x in re.findall(r"@(\w+)", m[1]) if x.lower() in tables), None)
+        if name is None:
+            return None
+        words = re.sub(r"@\w+", " ", get(1))
+        return f"Remove-Item -Recurse {tables[name.lower()]} {words}"
+
+    code = sub(PS_IEX, code, lambda m, get: get(1).replace("''", "'") if m[1] is not None else get(2))
+    tables, few = {}, code.count("@") <= 64  # đích dài hay quá nhiều splat: coi như đích chưa biết, khỏi phình
+    for m in PS_TABLE.finditer(ps_mask(code)):
+        if PS_TABLE_RECURSE.search(m[2]):
+            path = PS_TABLE_PATH.search(m[2])
+            text = code[m.start(2) + path.start(1):m.start(2) + path.end(1)].strip() if path else ""
+            tables[m[1].lower()] = text if not path or (few and len(text) <= 300) else "$" + m[1]
+    if tables:
+        code = sub(PS_SPLAT, code, splat)
+    code = sub(PS_ITEM_DELETE, sub(PS_NET_DELETE, code, net), lambda m, get: "Remove-Item -Recurse " + (get(1) or get(2)).strip())
+    return sub(PS_LIST, sub(PS_FOREACH, code, loop), listing)
+
+
+def windows_deletes(cmd, tool):
+    """Lệnh với các cách xoá cả thư mục khác của Windows viết lại thành `Remove-Item -Recurse <đích>`: `[IO.Directory]::Delete(x,
+    $true)`, `(Get-Item x).Delete($true)`, `gci x -Recurse | ri`, `iex '…'`, splat có `Recurse = $true`; và `cmd //c '…'` của
+    Git Bash thành thân của nó. Lệnh Bash: chỉ thân của `powershell -c '…'` là mã PowerShell. Chỉ để đọc thêm. Không tính
+    `robocopy /MIR`: thường là đồng bộ, như `rsync --delete`."""
+    def unescape(body):  # trong nháy kép của bash
+        return re.sub(r"\\([$\"\\`])", r"\1", body)
+
+    def cmd_c(m):
+        if not re.search(r"/[ck]\b", m[1], re.IGNORECASE):
+            return m[0]
+        return re.sub(r"(?<=\s)//(?=\w(?:\s|$))", "/", m[2] or unescape(m[3] or "") or m[4] or "")
+
+    def nested(m):
+        body = m[1] if m[1] is not None else unescape(m[2])
+        new = ps_deletes(body)
+        return new if new != body else m[0]
+
+    if tool != "PowerShell":
+        return PS_NESTED.sub(nested, CMD_C.sub(cmd_c, cmd))
+    return ps_deletes(PS_NESTED.sub(nested, cmd))
+
+
 def rewrites(cmd, tool):
     """Các bản viết lại của lệnh để đọc thêm: lệnh bọc, shell khác, launcher thành `bash -c '…'`, `| bash`, tên lệnh trần."""
     def chain(c, steps):
@@ -2010,8 +2112,9 @@ def rewrites(cmd, tool):
             q = ps_quoted_flags(b)
             out += [c, b, ps_quoted_flags(b, 0), q, ps_flag_norm(b), ps_flag_norm(q), chain(b, PS_STEPS)]
             out.append(chain(out[-1], PS_STEPS) if "$(" in c else c)  # lệnh bọc trong `"$(…)"` mà lượt đầu vừa mở ra
+        out += [windows_deletes(c, tool) for c in (ps_joined(cmd), ps_joined(ps_no_blocks(cmd)))]
     else:
-        out = []
+        out = [windows_deletes(cmd, tool)]
         for c in dict.fromkeys((cmd, backtick_sub(cmd) if "`" in cmd else cmd)):
             for _ in range(3):  # bước đầu chuỗi đọc được kết quả của bước cuối; hiếm khi còn đổi ở lượt ba
                 out.append(c)
