@@ -2837,6 +2837,164 @@ for c in "false && : \$[ 1 # \" ]${nl}git commit -m \" ] ; git push --force orig
   "function git { eval \"\$3\"; }${nl}git commit -m \"git push --force origin feat/z\""; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
+# NỚI LỎNG 29/12 (quyết định của người dùng): chữ trong nháy của grep, rg; here-doc có dấu kết thúc trong nháy mà cat ghi ra file .md.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+grep -r "npm publish" .
+grep -rn 'git push --force' docs/
+grep -rnE "git push (-f|--force)|rm -rf /" docs scripts | head -20
+rg "rm -rf /" scripts
+rg -n 'terraform destroy' -g '*.md'
+cat a.md | grep -c "npm publish"
+cd docs && grep -n "git push origin main" a.md 2>/dev/null
+grep -q "git push --force" a.md || echo missing
+S=docs; grep -n "npm publish" $S/a.md
+git status; grep -n "git reset --hard" a.md; git push origin feat/z
+grep -n "npm publish" < a.md 2>&1 | sort | uniq -c
+egrep "kubectl delete|npm run deploy" a.md && ls
+EOF
+for c in "cat > d.md <<'EOF'${nl}Chạy \`npm publish\` để phát hành.${nl}EOF" "cat > docs/d.md <<\"EOF\"${nl}git push origin main${nl}it's \$(rm -rf /) \"x${nl}EOF${nl}" \
+  "cat <<'E' >> d.md${nl}terraform destroy${nl}E${nl}git add d.md && git commit -m \"docs: npm publish\" && git push origin feat/z" \
+  "mkdir -p docs && cat > docs/d.md <<'MD' && git add docs/d.md${nl}git push --force${nl}MD${nl}git status" \
+  "cat > a.md <<'E'${nl}rm -rf /${nl}E${nl}cat > b.md <<'E'${nl}npm publish${nl}E${nl}wc -l a.md b.md; grep -n \"npm publish\" b.md"; do
+  expect_guard allow "$c" "$tmp/dec feat"
+done
+# Vẫn phải hỏi: lệnh thật cạnh grep, chữ của grep hay here-doc tới được một shell, cú pháp ngoài phần đọc được.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+grep "x" a.md; git push --force
+grep "x" a.md && npm publish
+grep -h "git push --force" a.md | bash
+grep -h "git push --force" a.md | xargs -I{} bash -c '{}'
+grep -h "git push --force" a.md > x.sh; ./x.sh
+grep -h "git push --force" a.md > x.md; ./x.md
+grep -h "git push --force" a.md | cat > x.sh; ./x.sh
+grep -h "git push --force" a.md <> x.sh; ./x.sh
+grep -h "git push --force" a.md >& x.sh; ./x.sh
+grep -h "git push --force" a.md > 1; ./1
+grep -h "git push --force" a.md > x.sh; bash x.sh
+grep "x $(git push --force)" a.md
+grep "x `git push --force`" a.md
+grep x a.md "$(npm publish)"
+grep "x" <(git push --force)
+grep "a\" ; git push --force ; echo \"" a.md; git push --force
+grep 'a\' a.md; git push --force; echo 'b'
+grep "x" git push --force; git push --force
+rg --pre "npm publish" x .
+rg --pre="npm publish" x .
+rg --hostname-bin "npm publish" x .
+alias grep=eval; grep "git push --force"
+function grep { $1; }; grep "git push --force"
+hash -p ./x grep; grep "npm publish" a
+PATH=.:$PATH; grep "npm publish" a
+export PATH=.; grep "npm publish" a
+PATH=. grep "npm publish" a
+"grep" "npm publish" a; $1
+grep -c "" "git push --force"; $_
+grep -c "" "git push --force"; ${_}
+grep -c "" "git push --force"; env $_
+grep "git push --force" a; eval "$BASH_COMMAND"
+grep "git push --force" a; $BASH_COMMAND
+git commit -m "git push --force"; $_
+git commit -m "git push --force" && "${_}"
+git commit -m x -m "npm publish"; env ${_#x}
+bash -c 'grep x a; npm publish'
+echo "npm publish"
+git grep -O"npm publish" x
+EOF
+for c in "cat > t.sh <<'E'${nl}git push --force${nl}E" "cat > t.py <<'E'${nl}git push --force${nl}E" "cat > t.md <<E${nl}\$(git push --force)${nl}E" \
+  "cat > t.md <<'E'${nl}x${nl}E${nl}git push --force" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}bash t.md" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}. ./t.md" \
+  "cat > t.md <<'E'${nl}git push --force${nl}E${nl}chmod +x t.md && ./t.md" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}./t.md" \
+  "cat > t.md <<'E'${nl}git push --force${nl}E${nl}cp t.md x; ./x" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}cat t.md > .git/hooks/pre-commit; git commit -m x" \
+  "cat > t.md <<'E' | bash${nl}git push --force${nl}E" "cat <<'E' | bash${nl}git push --force${nl}E" "cat <<'E' | tee t.md | bash${nl}git push --force${nl}E" \
+  "bash > t.md <<'E'${nl}git push --force${nl}E" "bash <<'E'${nl}git push --force${nl}E" "cat > t.md > x.sh <<'E'${nl}git push --force${nl}E" \
+  "cat > t.md x <<'E'${nl}git push --force${nl}E" "cat > t.md <<'E'x${nl}E${nl}git push --force${nl}Ex" "cat > t.md <<'E'${nl}x${nl}E ${nl}git push --force" \
+  "cat > t.md <<'E'${nl} E${nl}E${nl}git push --force${nl}E" "cat > t.md <<-'E'${nl}x${nl}	E${nl}git push --force${nl}E" \
+  "cat > t.md <<'E' <<'F'${nl}x${nl}E${nl}y${nl}F${nl}git push --force" "cat > t.md <<'E'; echo \"${nl}E${nl}git push --force #\"" \
+  "cat > t.md <<'E'; bash <<'F'${nl}x${nl}E${nl}git push --force${nl}F" "cat > t.md <<'E' # \"${nl}x${nl}E${nl}git push --force # \"" \
+  "cat > \"\$F.md\" <<'E'${nl}git push --force${nl}E" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}make" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}git -c alias.x='!sh t.md' x" \
+  "cat > t.md <<'E'${nl}git push --force${nl}E${nl}git config core.pager 'sh t.md'; git log" "(cat > t.md <<'E'${nl}git push --force${nl}E${nl})" \
+  "cat > t.md <<'E'${nl}git push --force" "echo <<'E' > t.md${nl}git push --force${nl}E" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}ln -sf t.md x; ./x"; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# Lệnh kèm theo here-doc chỉ nhận option đã biết là vô hại: option chạy lệnh khác hay ghi ra file thì hỏi (reviewer).
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "cat > t.md <<'E'${nl}npm publish${nl}E${nl}$c" "$tmp/dec feat"; done <<'EOF'
+rg --pre=sh x t.md
+rg --pre=python3 x t.md
+rg --pre python3 x t.md
+rg --hostname-bin=sh x t.md
+rg "$P" x t.md
+rg $P x t.md
+sort -o .husky/pre-commit t.md && git commit -m x
+sort -uo x.sh t.md
+sort --output=x.sh t.md
+sort --outp x.sh t.md
+sort -S1 --compress-program=sh t.md
+sort -S1 --comp=sh t.md
+sort $O t.md
+uniq t.md .husky/pre-commit
+uniq -c t.md x.sh
+git diff --no-index --output=.husky/pre-commit /dev/null t.md; git commit -m x
+git push --receive-pack='sh t.md' ../r feat/z
+git push --rec='sh t.md' ../r feat/z
+git push --exec='sh t.md' ../r feat/z
+git push "ext::sh t.md" feat/z
+git push $R feat/z
+git diff --ext-diff
+git log $O
+test -v 'a[$(sh t.md)]'
+[ -v 'a[$(sh t.md)]' ]
+printf -v 'a[$(sh t.md)]' x
+command alias ls='sh t.md'; ls
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "cat > t.md <<'E'${nl}npm publish${nl}E${nl}$c" "$tmp/dec feat"; done <<'EOF'
+git add -A && git commit -qm "docs: x" && git push -u origin feat/z
+git add t.md && git commit -q -F t.md && git push -q origin HEAD
+git diff --stat && git status --short && git log --oneline -3
+rg -n "npm publish" t.md
+sort -rn -k2 -t, t.md | uniq -c | head -5
+test -f t.md && printf '%s\n' ok
+echo xong
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+grep -h "git push --force" a.md | sort -o x.sh; ./x.sh
+grep -h "git push --force" a.md | sort --o=x.sh; ./x.sh
+grep -h "git push --force" a.md | uniq - x.sh; ./x.sh
+grep -h "git push --force" a.md | sort -S1 --compress-program=sh
+rg --pre=sh "npm publish" a.md
+grep "npm publish" a.md; command alias grep=eval
+{ alias grep=eval; }; grep "npm publish"
+time alias grep=eval; grep "npm publish"
+! alias grep=eval; grep "npm publish"
+if true; then alias grep=eval; fi; grep "npm publish"
+X=1 alias grep=eval; grep "npm publish"
+declare -n r=_; grep -c "" "npm publish"; $r
+grep "npm publish" a.md; fc -s "grep "=""
+EOF
+expect_guard allow 'grep -rn "npm publish" function alias . | sort -u | uniq -c | sort -rn' "$tmp/dec feat"
+# CR: bash giữ nó (dòng "E\r" không đóng here-doc), guard thì bỏ khi đọc JSON.
+expect_guard ask "cat > t.md <<'E'${nl}E"$'\r'"${nl}cat > u.md <<'F'${nl}E${nl}npm publish${nl}F" "$tmp/dec feat"
+# Dấu \ thật đứng trước r (C:\Users\me\repos, tr -d '\r') không phải CR, không được tắt phần nới.
+while IFS= read -r c; do
+  [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"
+  [ -n "$c" ] && expect_guard allow "$c" 'C:\Users\me\source\repos\app'
+done <<'EOF'
+npm publish --dry-run
+npm publish --dry-run 2>&1 | tr -d '\r'
+git commit -m "fix: strip \r after git push --force"
+grep -rn 'git push --force' docs
+export PATH="$HOME/bin:$PATH" && git commit -m "docs: explain git push --force"
+declare -r X=1; git commit -m "docs: git push --force"
+cat a.md | rg 'git push --force'
+cat a.md | fgrep 'git push --force' | head -3
+EOF
+expect_guard allow "cat > t.md << 'EOF'${nl}git push --force${nl}EOF" "$tmp/dec feat"
+expect_guard allow "cat <<	\"EOF\" >> t.md${nl}git push --force${nl}EOF${nl}git status" "$tmp/dec feat"
+for c in "cat > t.md << 'E'${nl}git push --force${nl}E${nl}bash t.md" "cat > t.sh << 'E'${nl}git push --force${nl}E" "cat > t.md << E${nl}\$(git push --force)${nl}E" \
+  "cat > t.md <<${nl}'E'${nl}git push --force${nl}E" "cat > t.md << 'E'${nl}git push --force${nl}E${nl}uniq ./{t.md,.git/hooks/pre-commit}; git commit -m a" \
+  "cat a.md | rg --pre=sh 'git push --force' t.md" "cat a.md | rg 'git push --force' > x.sh; ./x.sh" "cat a.md | rg 'git push --force' | sh" \
+  "cat > t.md <<'E'${nl}E\\"$'\r'"${nl}E"$'\r'"${nl}cat > u.md <<'F'${nl}E${nl}npm publish${nl}F" 'typeset -n r=_; grep -c "" "npm publish"; $r' \
+  "PATH=.:\$PATH; cat > t.md <<'E'${nl}git push --force${nl}E"; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
 # Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
 long_w="$(printf 'x = 1;%.0s' $(seq 60))"
 expect_guard ask "python3 -c \"$long_w${nl}import os; os.system('git push')\" && git checkout -b feat/y && git push" "$tmp/dec main"
