@@ -119,3 +119,18 @@ jobs:
             [ "$n" = 10 ] || { echo "$out"; status=1; }
           done
           exit "$status"
+
+  # PowerShell và Git Bash thật: lệnh xoá mà audit báo có xoá thật không, và đoạn "Cập nhật kit" của docs/04 có chạy đúng như
+  # viết không. Chạy bằng cả PowerShell 5.1 có sẵn trên Windows lẫn PowerShell 7. -NonInteractive: lệnh hỏi lại thì lỗi, không treo.
+  windows-powershell:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: PowerShell 5.1
+        shell: cmd
+        run: powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts\test-windows.ps1
+      - name: PowerShell 7
+        if: ${{ !cancelled() }}
+        shell: cmd
+        run: pwsh -NoProfile -NonInteractive -File scripts\test-windows.ps1
