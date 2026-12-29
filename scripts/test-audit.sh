@@ -3050,10 +3050,14 @@ for tool, cmds in (("PowerShell", (
         'powershell -c "[IO.Directory]::Delete(\'src\', $true)"',
         "[System.IO.Directory]::Delete((Join-Path (Get-Location) 'src'), $true)", "(Get-Item (Join-Path $PWD 'src')).Delete($true)",
         "gci src -Recurse | ForEach-Object { Write-Host $_; Remove-Item $_.FullName }", "foreach ($f in gci src -Recurse) { ri $f }",
-        "gci src -Recurse | % { if ($_.Length) { ri $_ } }", "gci 'a|b' -Recurse | ri", "$p=@{Recurse=$true}; ri src @p")),
+        "gci src -Recurse | % { if ($_.Length) { ri $_ } }", "gci 'a|b' -Recurse | ri", "$p=@{Recurse=$true}; ri src @p",
+        "gci src -Recurse | ForEach-Object {\n  Write-Host $_\n  Remove-Item $_.FullName\n}", "gci -Recurse src | % { $h = @{a=1}; ri $_ }",
+        "foreach ($f in gci src -Recurse) {\r\n  Write-Host $f\r\n  Remove-Item $f\r\n}", "foreach ($f in (gci src -r)) { ri $f }")),
         ("Bash", (
         "cmd //c 'rd /s /q src'", 'cmd.exe //c "rmdir /s /q src"', "cmd //c rd //s //q src", 'cmd //c "cd app && rd /s /q src"',
-        'cmd //d //c "del /s /q src"', 'cmd //c rd "C:\\proj\\src" //s //q', "cmd //c rmdir 'my src' //s //q",
+        'cmd //d //c "del /s /q src"', 'cmd //c rd "C:\\proj\\src" //s //q', "cmd //c rmdir 'my src' //s //q", 'cmd //c "rd /s /q src" 2>/dev/null',
+        "cmd //c 'rd /s /q src' >/dev/null 2>&1", 'cmd //c "rd /s /q src" 2>&1 | tail -3', "cmd //c 'rd /s /q src' > log.txt",
+        "cmd //c 'rd /s /q src' # dọn", 'cmd //c "rmdir /s /q \\"my src\\""', "`cmd //c 'rd /s /q src'`", "bash -lc 'cmd //c \"rd /s /q src\"'",
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"gci src -Recurse | Remove-Item\"", "powershell -c \"[IO.Directory]::Delete('src', \\$true)\"",
         "pwsh -c '[IO.Directory]::Delete(\"src\", $true)'", "powershell -Command 'gci src -Recurse | ri'"))):
     for cmd in cmds:
@@ -3071,7 +3075,8 @@ for tool, cmds in (("PowerShell", (
         "git commit -m 'fix: gci src -Recurse | ri'", "Set-Content clean.ps1 'gci src -Recurse | ri'", "rg 'gci src -Recurse | ri'",
         "ls # gci src -Recurse | ri", "gci src -Recurse || rm a.txt", "Write-Host \"[IO.Directory]::Delete('src', $true)\"",
         "$p=@{Recurse=$true;Force=$true}; ri dist @p", "$sheet.Rows.Delete(1)", "$list.Delete(1)",
-        "Get-ChildItem -Path dist -Recurse -Include *.js, *.map | ri", "foreach ($f in gci src -Recurse) { Write-Host $f }")),
+        "Get-ChildItem -Path dist -Recurse -Include *.js, *.map | ri", "foreach ($f in gci src -Recurse) { Write-Host $f }",
+        "gci src -Recurse | % {\n  Write-Host $_\n}\nri a.txt", "foreach ($f in gci src -Recurse) {\n  Write-Host $f\n}\nri a.txt")),
         ("Bash", (
         "cmd //c 'rd /s /q dist'", "cmd //c rd //s //q node_modules", "cmd //c 'dir /s src'", "cmd //c dir //s src",
         "ls -r src | rm", "ls -R src | grep del", "echo a //c 'rd /s /q src'", "ls -r src | xargs rm a.txt",
@@ -3083,7 +3088,8 @@ for tool, cmds in (("PowerShell", (
 for what, mk in (("nhiều Delete( không đóng", lambda k: "[IO.Directory]::Delete(" * 1000 * k), ("nhiều gci không ống xoá", lambda k: "gci -r a | " * 2000 * k),
                  ("nhiều iex không đóng", lambda k: "iex ''" * 4000 * k), ("nhiều bảng không đóng", lambda k: "$a=@{" * 4000 * k),
                  ("nhiều cmd", lambda k: "cmd //d " * 3000 * k), ("nhiều biến có chấm", lambda k: "$a.b" * 6000 * k),
-                 ("(gi rồi khoảng trắng dài", lambda k: "ls (gi" + " " * 8000 * k), ("nhiều pwsh -c", lambda k: "pwsh -c " * 3000 * k),
+                 ("(gi rồi khoảng trắng dài", lambda k: "ls (gi" + " " * 8000 * k), ("foreach rồi khoảng trắng dài", lambda k: "foreach ($a in" + " " * 4000 * k),
+                 ("khối nhiều dòng trống", lambda k: "gci -r a | % {" + "\n" * 8000 * k + "}"), ("nhiều pwsh -c", lambda k: "pwsh -c " * 3000 * k),
                  ("nhiều khối không đóng", lambda k: "gci -r a|% {" * 2000 * k), ("nhiều nháy", lambda k: "gci 'a\" " * 3000 * k),
                  ("nhiều splat của bảng có path dài", lambda k: "$a=@{recurse=1;path=" + "x" * 2000 * k + "};" + "ri @a;" * 1000 * k)):
     linear(f"windows_deletes trên {what}", lambda c: a.windows_deletes(c, "PowerShell"), mk)
@@ -3096,8 +3102,8 @@ for cmd in ("ksh -c 'rm -rf a'; ubuntu run 'rm -rf b'; \\ksh -c 'x'; 'rm' -rf c;
         check(n <= 9, f"số lần đọc lại của lệnh trộn: {cmd!r} ({tool}): {n} lần (phải tối đa 9)")
 # PowerShell đọc thêm bản nối dòng và bản bỏ here-string, mỗi bản có các phép viết lại riêng: trần riêng, 3 bản × 8
 # cách đọc, cộng 2 bản của windows_deletes. Lệnh đầu chạm đúng trần.
-for cmd in ("bash '-o' pipefail '-c' \"bash -lc 'ls'\"; ubuntu run \"$(ksh -c 'x')\"; bash +e -c \"bash -lc 'ls'\"; "
-            "$b='C:\\G\\bash.exe'; & $b 'x'; ls `\n a\n$m = @'\nbash '-c' x\n'@\n<# x #> iex 'ls'",
+for cmd in ("iex 'ls'; bash '-o' pipefail '-c' \"bash -lc 'ls'\"; ubuntu run \"$(ksh -c 'x')\"; bash +e -c \"bash -lc 'ls'\"; "
+            "$b='C:\\G\\bash.exe'; & $b 'x'; ls `\n a\n$m = @'\nbash '-c' x\n'@\n<# x #>",
             "ksh -c 'rm -rf a' `\n; ubuntu run 'rm -rf b' | & bash; <# don't #> 'rm' -rf c; nu -c 'rm -rf src'",
             "$m = @'\nit's\n'@\n$b = 'C:\\x\\bash.exe'; & $b '-c' `\n 'rm -rf a'; ksh -c \"$(ls)\" | & bash; su -c 'ls'"):
     n = _sl_calls(cmd, "PowerShell")

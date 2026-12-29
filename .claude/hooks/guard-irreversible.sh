@@ -2117,10 +2117,10 @@ if [ -n "$gate" ]; then
     branch="$(CDPATH='' cd -P -- "$base" 2>/dev/null && git_branch)"
   fi
   [ "$branch" = '?' ] && ask_exit "${reason:-không kiểm kịp trong $TMAX giây (máy chậm hay lệnh dài)}"
-  # Đọc được nhánh thì thư mục của phiên có mặt, nên dòng đầu của phys (đường vật lý của dirs, bắt đầu bằng base) là nó:
+  # Đọc được nhánh thì thư mục của phiên có mặt, nên dòng đầu của phys (đường vật lý của gd, bắt đầu bằng base) là nó:
   # vòng đọc nhánh khỏi gọi git lại ở đó (cùng thư mục, cùng env, cùng kết quả).
   skip_base=""
-  # base có xuống dòng thì vòng phys (đọc dirs theo dòng) cắt nó, dòng đầu có thể là thư mục khác: không bỏ (reviewer).
+  # base có xuống dòng thì vòng phys (đọc gd theo dòng) cắt nó, dòng đầu có thể là thư mục khác: không bỏ (reviewer).
   case "$base" in *"$nl"*) ;; *) [ -n "$branch" ] && skip_base=1 ;; esac
   text_grep "$branch" -Eqx -- "$MAIN_BR" && reason="push khi đang ở nhánh $branch"
   if [ -z "$reason" ] && [ -z "$branch" ] && git_unread "$base"; then
@@ -2420,7 +2420,7 @@ if [ -n "$gate" ]; then
       rv_close
       f="${cforms[$fx]}"
       [ "$fx" -ge "$nf" ] && [ "$a" != "$ARG_BSQ" ] && continue
-      # Không có nháy hay \ thì lượt từ ghép khớp đúng như lượt cũ: khỏi chạy lại (chuỗi dirs dài bậc hai theo số cd).
+      # Không có nháy hay \ thì lượt từ ghép khớp đúng như lượt cũ: khỏi chạy lại (chuỗi gd dài bậc hai theo số cd).
       if [ -n "$q" ]; then
         case "$f" in *[\"\'\\]*) ;; *) continue ;; esac
       fi
@@ -2679,7 +2679,7 @@ if [ -n "$gate" ]; then
   fi
   [ -n "$unknown" ] && reason="push vào thư mục chưa biết trước (biến hoặc lệnh lồng)"
   [ -n "$longw" ] && [ -z "$reason" ] && reason="push sau cd qua từ có nháy hay dấu thoát dài hơn 4096 ký tự: không đọc được thư mục"
-  # Đã có lý do thì các bước dưới không đọc dirs: khỏi bỏ trùng (một awk trên mọi đường đã gom, ~0,07 giây với chuỗi cd nối
+  # Đã có lý do thì các bước dưới không đọc gd: khỏi bỏ trùng (một awk trên mọi đường đã gom, ~0,07 giây với chuỗi cd nối
   # dồn chạm BYTE_MAX, long-dotchain4).
   gd=()
   [ -n "$reason" ] || dir_caps 0
@@ -2702,7 +2702,7 @@ if [ -n "$gate" ]; then
       ca=""
       for d in "${gd[@]}"; do
         [ "$SECONDS" -lt "$TMAX" ] || { echo '?'; exit 0; }
-        # Đường tương đối (cả `C:/…` trên Linux) tính từ chỗ đứng của hook, kể cả lần xét gone: về đó trước.
+        # Đường tương đối (cả `C:/…` trên Linux) tính từ chỗ đứng của hook: về đó trước.
         case "$d" in
           (/*) ;;
           (*) CDPATH='' cd -- "$here" 2>/dev/null || { echo '?'; exit 0; } ;;

@@ -2008,9 +2008,9 @@ PS_NET_DELETE = re.compile(r"\[(?:System\.)?IO\.Directory\]::Delete\(" + PS_ARG 
 PS_NET_TRUE = re.compile(r",\s*(?:\$true|1)\s*\Z", re.IGNORECASE)
 PS_ITEM_DELETE = re.compile(r"(?:\(\s*(?:get-item|gi|" + PS_LS + r")\s" + PS_ARG + r"\)|(\$\w+(?:\.\w+)*))\.Delete\(\s*\$true\s*\)", re.IGNORECASE)
 PS_LIST = re.compile(r"(?<![\w.$-])" + PS_LS + r"(?=\s)((?:\|\s*|" + PS_CODE_BLOCK + r"|[^\n;|{])*)", re.IGNORECASE)
-PS_LIST_DEL = re.compile(r"\s*" + PS_DEL + r"|\s*(?:%|foreach(?:-object)?)(?=[\s{])[^{]*\{(?:[^{};]*[{;])*?\s*" + PS_DEL, re.IGNORECASE)
-PS_FOREACH = re.compile(r"(?<![\w.$-])foreach\s*\(\s*\$\w+\s+in\s+\(?\s*" + PS_LS + r"(\s[^()]*)\)+\s*(" + PS_CODE_BLOCK + ")", re.IGNORECASE)
-PS_BLOCK_DEL = re.compile(r"[{;|]\s*" + PS_DEL, re.IGNORECASE)
+PS_LIST_DEL = re.compile(r"\s*" + PS_DEL + r"|\s*(?:%|foreach(?:-object)?)(?=[\s{])[^{]*\{(?:[^{};\n]*[{};\n])*?[ \t]*" + PS_DEL, re.IGNORECASE)
+PS_FOREACH = re.compile(r"(?<![\w.$-])foreach\s*\(\s*\$\w+\s+in\s+(?:\(\s*)?" + PS_LS + r"(\s[^()]*)\)+\s*(" + PS_CODE_BLOCK + ")", re.IGNORECASE)
+PS_BLOCK_DEL = re.compile(r"[{};|\n][ \t]*" + PS_DEL, re.IGNORECASE)
 PS_RECURSE = re.compile(r"\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?(?![\w-])", re.IGNORECASE)
 PS_LIST_OPT = re.compile(r"\s-(?:filter|include|exclude|depth|attributes|erroraction|ea)\s+[^\s|,]+(?:\s*,\s*[^\s|,]+)*", re.IGNORECASE)
 PS_IEX = re.compile(r"(?<![\w.$-])(?:iex|invoke-expression)\s+(?:-command\s+)?(?:'(\x01*)'|\"(\x01*)\")", re.IGNORECASE)
@@ -2019,8 +2019,9 @@ PS_TABLE_RECURSE = re.compile(r"(?<!\w)recurse\s*=\s*(?:\$true|1)", re.IGNORECAS
 PS_TABLE_PATH = re.compile(r"(?<!\w)(?:literal)?path\s*=([^;\n]*)", re.IGNORECASE)
 PS_SPLAT = re.compile(r"(?<![\w.$-])" + PS_DEL + r"(?=\s)([^\n;|]*)", re.IGNORECASE)
 PS_NESTED = re.compile(r"(?<![\w.-])(?:powershell|pwsh)(?:\.exe)?(?:\s+-\w+(?:\s+\w+)?){0,12}\s+(?:'([^']*)'|\"((?:[^\"\\]|\\.)*)\")", re.IGNORECASE)
+# Thân của cmd /c: chuỗi trong nháy có khoảng trắng là cả câu lệnh, không thì là các từ (kể cả từ trong nháy)
 CMD_C = re.compile(r"(?<![\w.-])cmd(?:\.exe)?(?=\s+/)((?:\s+//?[a-z](?::\w+)?(?=\s))+)\s+"
-                   r"(?:(?:'([^']*)'|\"([^\"]*)\")(?=\s*(?:[\n;&|)]|\Z))|((?:'[^']*'|\"[^\"]*\"|[^\n;&|'\"])*))", re.IGNORECASE)
+                   r"(?:'([^'\s]*\s[^']*)'|\"(?=[^\"\s]*\s)((?:[^\"\\]|\\.)*)\"|((?:'[^']*'|\"[^\"]*\"|[^\n;&|'\"])*))", re.IGNORECASE)
 
 
 def ps_mask(code):
@@ -2080,13 +2081,16 @@ def windows_deletes(cmd, tool):
     $true)`, `(Get-Item x).Delete($true)`, `gci x -Recurse | ri`, `iex '…'`, splat có `Recurse = $true`; và `cmd //c '…'` của
     Git Bash thành thân của nó. Lệnh Bash: chỉ thân của `powershell -c '…'` là mã PowerShell. Chỉ để đọc thêm. Không tính
     `robocopy /MIR`: thường là đồng bộ, như `rsync --delete`."""
+    def unescape(body):  # trong nháy kép của bash
+        return re.sub(r"\\([$\"\\`])", r"\1", body)
+
     def cmd_c(m):
         if not re.search(r"/[ck]\b", m[1], re.IGNORECASE):
             return m[0]
-        return re.sub(r"(?<=\s)//(?=\w(?:\s|$))", "/", m[2] or m[3] or m[4] or "")
+        return re.sub(r"(?<=\s)//(?=\w(?:\s|$))", "/", m[2] or unescape(m[3] or "") or m[4] or "")
 
     def nested(m):
-        body = m[1] if m[1] is not None else re.sub(r"\\([$\"\\`])", r"\1", m[2])
+        body = m[1] if m[1] is not None else unescape(m[2])
         new = ps_deletes(body)
         return new if new != body else m[0]
 
