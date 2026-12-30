@@ -34,6 +34,7 @@ Chạy lần lượt từng session: ngày 20/10 và 21/10, nhiều session ch�
 - **Đã có thêm (18/11):** `slow` > 3 giây (dòng mở heredoc có `\` lẻ cuối) đổi sang `linear` (gấp 4 cỡ dưới 8 lần thời gian): từng đỏ oan 3,2 giây khi ba test-audit chạy song song trên 4 CPU, lúc rảnh 1,7 giây.
 - **Vì sao còn:** các assert tốc độ khác của test-audit.sh có ngưỡng tuyệt đối (1–6 giây) chỉ in thời gian khi đỏ; cái nào đỏ oan trên runner chậm thì đổi sang tỉ lệ. Thân heredoc thật sự đổi env (gán, unset trong thân) vẫn chép env một lần mỗi heredoc.
 - **Xong khi:** (phần heredoc đã xong; mục giữ lại cho các ngưỡng tuyệt đối.)
+- **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`: giữ nguyên (30/12).** Quét log 150 job CI đỏ gần nhất: không job nào đỏ vì ngưỡng tuyệt đối (3 giây…). Các assert đỏ oan đều là assert tỉ lệ với mốc đo vài ms, lần cuối 15/12, đã sửa ở `best_time` và `linear_ok`. Ca nào đỏ oan thì mới đổi.
 
 ### 2.5 Chưa kiểm chứng
 - `git-bash.exe` của Git for Windows có chạy thân `-lc '…'` không: có, kiểm bằng `scripts/test-windows.ps1` trên CI Windows (29/12/2026).
