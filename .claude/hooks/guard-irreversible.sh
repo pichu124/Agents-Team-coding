@@ -1456,7 +1456,7 @@ if [ -z "$hits" ]; then
   RMK='(rm|ri|del|erase|rd|rmdir|remove-item)[[:space:]].*(-[a-z]*r|/s)'
   shopt -s nocasematch
   case "$cmd" in
-    *rm* | *ri\ * | *del* | *erase* | *rd* | *remove-item*)
+    *rm* | *ri\ * | *ri | *del* | *erase* | *rd* | *remove-item*)
       seg "$cmd" "$RMK"
       if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -e "${BX}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" \
         -e "${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
@@ -1475,17 +1475,21 @@ if [ -z "$hits" ]; then
       PSW="($PSW|[\"']${PSW}[\"']|[\"'](([a-z]:[\\\\/]+|${PSY}[\\\\/]+|${PSH}[\\\\/]+)[^\\\\/\"'*;&|]+)([\\\\/]+\\*?)?[\"'])"
       if [ -z "$hits" ]; then
         # Chữ không phải đích: thư mục tạm, giá trị của -Exclude/-Filter/-ErrorAction, đích của `>`, chú thích. `(Join-Path a b)`
-        # thành a\b, dấu phẩy thành dấu cách, `}` đóng khối thành `;`, dòng kết thúc bằng ống nối với dòng sau.
+        # thành a\b (hai lượt cho dạng lồng), dấu phẩy thành dấu cách, `}` đóng khối thành `;`, dòng kết thúc bằng ống nối với dòng sau.
         PV="(\"[^\"]*\"|'[^']*'|[^[:space:],;&|\"'{}()]+)"
-        SP="$(printf '%s\n' "$cmd0" | LC_ALL=C awk '{ printf "%s%s", $0, ($0 ~ /\|[ \t\r]*$/ ? " " : "\n") }' | LC_ALL=C sed -E \
+        SP="$(printf '%s\n' "$cmd0" | LC_ALL=C sed -E "s/(^|[[:space:]])#[^\"']*\$//" | LC_ALL=C awk '{ printf "%s%s", $0, ($0 ~ /\|[ \t\r]*$/ ? " " : "\n") }' | LC_ALL=C sed -E \
           -e 's/\$\{([A-Za-z_:]+)\}/$\1/g' \
           -e 's/[A-Za-z]:[\\/]+[tT]([eE][mM])?[mM]?[pP]([^A-Za-z0-9_.-]|$)/_\2/g' \
           -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
+          -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
           -e "s/-([Ee]rror[Aa]ction|[Ee][Aa])[[:space:]]+[A-Za-z]+//g" \
-          -e "s/-([Ee]xclude|[Ii]nclude|[Ff]ilter)[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*/-_/g" \
+          -e "s/-[Ee]xclude[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*//g" \
+          -e "s/-([Ii]nclude|[Ff]ilter)[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*/-_/g" \
           -e "s/>+[[:space:]]*$PV/ /g" \
-          -e "s/[[:space:]]#[^\"']*\$//" -e 's/}/;/g' -e 's/,/ /g')"
+          -e 's/}/;/g' -e 's/,/ /g')"
         seg "$SP" "$RMK"
+        # Có lọc tên (-Include, -Filter) thì không phải xoá cả cây.
+        SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|])[^;&|]* -_[^;&|]*/\1/g')"
         if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSW}|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
           hits=1
           reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
@@ -1521,36 +1525,39 @@ fi
 # Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`, `.\deploy.ps1`, `powershell -File deploy.ps1`).
 # So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
 if [ -z "$hits" ]; then
-  dpl="${joined:-$raw}"
-  dx1='?'
+  dps=""
   case "$tool:$raw" in
     PowerShell:*\\[dD]eploy*)
       # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`.
-      dx1=""
-      dpl="$(printf '%s\n' "$dpl" | LC_ALL=C tr '\\' / | LC_ALL=C sed "s/&[[:space:]]*'/\& \"/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
+      dps="$(printf '%s\n' "${joined:-$raw}" | LC_ALL=C tr '\\' / | LC_ALL=C sed "s/&[[:space:]]*'/\& \"/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
       ;;
   esac
-  case "$raw$dpl" in
-    *[pP][wWoO]*[dD]eploy*.ps1*)
-      seg "$dpl" 'deploy'
-      if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}"; then
-        hits=1
-        reason="chạy script deploy"
-      fi
-      ;;
-  esac
-  case "$dpl" in
-    */[dD]eploy*)
-      # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
-      lt='<'
-      case "$raw" in *"$lt$lt"*) dx1="" ;; esac
-      seg "$dpl" '/deploy'
-      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
-        hits=1
-        reason="chạy script deploy"
-      fi
-      ;;
-  esac
+  for dpl in "${joined:-$raw}" "$dps"; do
+    dx1='?'
+    [ "$dpl" != "$dps" ] || dx1=""
+    [ -n "$dpl" ] && [ -z "$hits" ] || continue
+    case "$dpl" in
+      *[pP][wWoO]*[dD]eploy*.ps1*)
+        seg "$dpl" 'deploy'
+        if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}"; then
+          hits=1
+          reason="chạy script deploy"
+        fi
+        ;;
+    esac
+    case "$dpl" in
+      */[dD]eploy*)
+        # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
+        lt='<'
+        case "$raw" in *"$lt$lt"*) dx1="" ;; esac
+        seg "$dpl" '/deploy'
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
+          hits=1
+          reason="chạy script deploy"
+        fi
+        ;;
+    esac
+  done
 fi
 # gh api graphql: mutation thường viết nhiều dòng, xét cả lệnh.
 if [ -z "$hits" ]; then

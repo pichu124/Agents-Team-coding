@@ -3090,6 +3090,9 @@ if (Test-Path x) { Remove-Item -Recurse -Force C:\vnstock } else { echo no }
 pwsh .\deploy.ps1
 powershell -ExecutionPolicy Bypass .\deploy.ps1
 & '.\deploy.ps1'
+cat .\deploy.md; ./deploy prod
+gci -r -force | ri
+Remove-Item C:\vnstock -Recurse -Exclude *.md
 .\deploy.ps1
 & .\deploy.ps1 -Env prod
 & "$PSScriptRoot\deploy.ps1"
@@ -3150,7 +3153,11 @@ git commit -m "feat: chan powershell -File deploy.ps1"
 rg "powershell -File deploy.ps1" docs
 gh pr create --title x --body "chay powershell -File deploy.ps1"
 echo "powershell -File deploy.ps1"
+Remove-Item C:\proj\* -Recurse -Include *.log
+Remove-Item -Path C:\proj -Recurse -Filter *.pyc
+Remove-Item -Recurse -Force (Join-Path (Join-Path $PWD 'app') 'dist')
 EOF
+TOOL=PowerShell expect_guard ask $'ls\n  # a | b |\nRemove-Item -Recurse .git' "$tmp/dec feat"
 TOOL=PowerShell expect_guard ask $'Get-ChildItem |\n  Remove-Item -Recurse -Force' "$tmp/dec feat"
 TOOL=PowerShell expect_guard allow $'git add a.txt,\n.\\deploy.ps1' "$tmp/dec feat"
 TOOL=PowerShell expect_guard allow $'$files = @(\n  ".\\deploy.ps1"\n  "a")' "$tmp/dec feat"
