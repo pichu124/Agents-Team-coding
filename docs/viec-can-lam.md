@@ -12,6 +12,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
    - lệnh có chữ push mà tên lệnh đầu là biến: `$EDITOR f && git push`.
 
    Bớt hỏi là nới lỏng: phải ở commit riêng `guard: NỚI LỎNG …`.
+2. **Có hỏi thêm khi `rm -rf "$X"/*` và `rm -rf $X/` không?** Biến trống thì lệnh thành `rm -rf /*`, nhưng cách viết này rất hay gặp nên sẽ hỏi thêm khá nhiều. Hiện guard cho qua hai dạng này, nhưng lại hỏi khi có ngoặc nhọn (`"${X}"/*`, kể cả `"${X:?}"/*` vốn an toàn vì biến trống thì lệnh dừng). Nên thống nhất: hoặc hỏi cả hai dạng, hoặc cho qua `${X:?}`.
 
 ## 2. Việc nên làm
 
@@ -30,7 +31,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 - **Push từ repo đang ở `main` qua một `cd` mà guard không đọc được:** tên lệnh là biến trong nháy kép hay sau phép gán (`X=cd; "$X" M && git push`, `A=1 $X M`, `command -- $X M`, trong nhánh `case`), chữ `cd` trong chuỗi đứng trước cd thật (`echo "cd q"; cd "a b"/../M; git push`), heredoc có dấu kết thúc viết kiểu `$'EOF'`.
 - **Push nhầm repo:** `GIT_DIR` đặt trong file được `source` hay qua tên biến ghép, lệnh tự tạo file `.git` rồi push.
-- **Chữ lệnh bị xé sâu:** `git pu{x,{y,s},z}h --force`, `git pu$( (true) )sh --force`, `git pu"$X"sh --force`, `rm -rf ${X:-~}`.
+- **Chữ lệnh bị xé sâu:** `git pu{x,{y,s},z}h --force`, `git pu$( (true) )sh --force`, `git pu"$X"sh --force`.
 - **Lệnh trong backtick của một chuỗi nháy đơn tới shell theo đường vòng:** `| bash` nằm ở dòng khác với chỗ mở nháy, ghi heredoc ra file rồi chạy file đó, `"bash" -c '…'`, `bash <(echo '…')`.
 - **Giá trị `-c` có nháy lồng nhau hay xuống dòng trước `push -f`:** `git -c x='a` ⏎ `b' push -f`, `git -c user.name=$'a b' pu``sh -f`. Dạng `git -c user.name="\"a b\"" "push" -f` bị bỏ sót khi cả lệnh dài hơn 65536 ký tự.
 
