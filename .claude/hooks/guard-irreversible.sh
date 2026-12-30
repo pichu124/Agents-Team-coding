@@ -556,6 +556,11 @@ RMT2="(\"?("'(\.\./)+(\.\./?)?\*?|(\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|\$CLAUDE_PROJ
 |(~|\\\$HOME|\\\$\\{HOME\\})\"?/$RMX+(/\\*?)?|/([^/t[:space:];&|\"'*<>]$RMX*|t|tm|t[^/m]$RMX*|tm[^/p]$RMX*|tmp$RMX+)(/\\*?)?\
 |/(home|users|root|etc|usr|opt|srv|mnt|media|boot|lib|bin|sbin|volumes|library)/$RMX+(/\\*?)?"')"?)'
 
+# Giá trị mặc định rộng: `${X:-/}`, `"${X:-$HOME}"/*`. Biến trống thì đích là gốc hay thư mục nhà. E nhận cả nháy đóng làm hết
+# từ, nên mẫu này có đuôi riêng: `"${X:-.}"/dist` là thư mục con, cho qua.
+RMD='"?\$\{[A-Za-z0-9_]+:?[-=]'"($RMT|$RMT2)"'\}"?(/\*?)?'
+RMDE="$RMD"'["'"'"']*([[:space:]()<>`]|[0-9]+[<>]|$)'
+
 rule "${G}push[^;&|]*${S}((-[46nquv]*[fd][46nqufdv]*|--force|--force-with-lease|--force-if-includes|--mirror|--delete|--prune)${E}|--force-with-lease=)" "force-push hoặc xoá nhánh remote"
 rule "${G}push[^;&|]*${S}(--all|--branches)${E}" "push mọi nhánh, có thể gồm nhánh chính"
 rule "${G}push[^;&|]*${S}\+[^[:space:]]" "force-push bằng refspec +"
@@ -1463,10 +1468,10 @@ if [ -z "$hits" ]; then
     *rm* | *find*)
       [ -n "$hits" ] || seg "$cmd0" 'rm[[:space:]].*(-[a-z]*r|--recursive)|find.*[[:space:]]-(delete|exec)'
       if [ -z "$hits" ] && [ -n "$SG" ]; then
-        if LC_ALL=C text_grep "$SG" -Eiq -- "${BX}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT2}${E}"; then
+        if LC_ALL=C text_grep "$SG" -Eiq -- "${BX}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}(${RMT2}${E}|${RMDE})"; then
           hits=1
           reason="rm -r trên thư mục rộng"
-        elif LC_ALL=C text_grep "$SG" -Eiq -- "${BX}find(${S}+-[HLP])*(${S}+(${RMT}|${RMT2}))*(${S}+(-depth|-xdev|-mount|-(type|mindepth|maxdepth)${S}+[^[:space:]]+))*${S}+(-delete${E}|-exec(dir)?${S}+([^[:space:]]*/)?rm${S}[^;&|]*-[a-z]*r)"; then
+        elif LC_ALL=C text_grep "$SG" -Eiq -- "${BX}find(${S}+-[HLP])*(${S}+(${RMT}|${RMT2}|${RMD}))*(${S}+(-depth|-xdev|-mount|-(type|mindepth|maxdepth)${S}+[^[:space:]]+))*${S}+(-delete${E}|-exec(dir)?${S}+([^[:space:]]*/)?rm${S}[^;&|]*-[a-z]*r)"; then
           hits=1
           reason="find xoá cả cây thư mục rộng"
         fi

@@ -2995,6 +2995,60 @@ for c in "cat > t.md << 'E'${nl}git push --force${nl}E${nl}bash t.md" "cat > t.s
   "PATH=.:\$PATH; cat > t.md <<'E'${nl}git push --force${nl}E"; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
+# rm -r mà giá trị mặc định của biến là thư mục rộng: biến trống là xoá gốc hay thư mục nhà.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+rm -rf ${X:-/}
+rm -rf "${BUILD_DIR:-/}"
+rm -rf "${BUILD_DIR:-/}"/*
+rm -rf ${X-~}
+rm -rf ${X:-~/}
+rm -rf ${DIR:-$HOME}
+rm -rf "${DIR:-${HOME}}"
+rm -rf "${DIR:="$HOME"}"
+rm -rf ${1:-.}
+rm -rf "${X:-..}/"
+rm -rf "${X:-$PWD}"/*
+sudo rm -r --force "${X:-*}"
+cd a && rm -rf dist ${X:-/} && ls
+rm -rf "${X:-$(pwd)}"
+rm -rf "${X:-../..}"
+rm -rf "${X:-.git}"
+rm -rf ${X:-/usr}
+rm -rf ${X:-/usr/local}
+rm -rf "${OUT:-/data}"/
+rm -rf ${X:-$HOME/projects}
+rm -rf "${X:-/}"2>/dev/null
+rm -rf "${X:-/}">/dev/null
+bash -c 'rm -rf "${X:-/}"'
+bash -c "rm -rf ${X:-/}"
+(rm -rf "${X:-~}")
+find "${X:-.}" -delete
+find "${X:-/}" -type f -exec rm -rf {} +
+EOF
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+rm -rf "${BUILD_DIR:-dist}"
+rm -rf "${BUILD_DIR:-./dist}"
+rm -rf "${X:-.}/dist"
+rm -rf "${PREFIX:-$HOME}/app/dist"
+rm -rf "${TMPDIR:-/tmp}/kit-test"
+rm -rf "${D:?}/dist"
+rm -f "${X:-.}/a.txt"
+rm -rf dist; ls "${X:-/}"
+echo "${X:-/}"; rm -rf dist
+rm -rf "${ROOT:-.}"/dist
+rm -rf "${1:-.}"/node_modules
+rm -rf "${PREFIX:-$HOME}"/app/dist
+rm -rf "${ROOT:-.}"/{dist,build}
+rm -rf "${ROOT:-.}"/*.egg-info
+rm -rf "${ROOT:-.}/"*.log
+rm -rf "${ROOT:-/}"opt/app/dist
+rm -rf "${PREFIX:-/usr/local}"/lib/app
+rm -rf ${PREFIX:-/usr/local}/lib/app
+rm -rf "${TMPDIR:-/tmp}"/kit-test
+rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/pip"
+cd app && rm -rf "${OUT:-.}"/build && npm run build
+find "${X:-.}"/dist -delete
+EOF
 # Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
 long_w="$(printf 'x = 1;%.0s' $(seq 60))"
 expect_guard ask "python3 -c \"$long_w${nl}import os; os.system('git push')\" && git checkout -b feat/y && git push" "$tmp/dec main"
