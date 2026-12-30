@@ -1474,18 +1474,29 @@ if [ -z "$hits" ]; then
       PSW="(([a-z]:[\\\\/]+|${PSY}[\\\\/]+|${PSH}[\\\\/]+)$PSN+|$PSR)([\\\\/]+\\*?)?"
       PSW="($PSW|[\"']${PSW}[\"']|[\"'](([a-z]:[\\\\/]+|${PSY}[\\\\/]+|${PSH}[\\\\/]+)[^\\\\/\"'*;&|]+)([\\\\/]+\\*?)?[\"'])"
       if [ -z "$hits" ]; then
-        seg "$cmd0" "$RMK"
-        SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/[A-Za-z]:[\\/]+[tT]([eE][mM])?[mM]?[pP]([^A-Za-z0-9_.-]|$)/_\2/g')"
+        # Chữ không phải đích: thư mục tạm, giá trị của -Exclude/-Filter/-ErrorAction, đích của `>`, chú thích. `(Join-Path a b)`
+        # thành a\b, dấu phẩy thành dấu cách, `}` đóng khối thành `;`, dòng kết thúc bằng ống nối với dòng sau.
+        PV="(\"[^\"]*\"|'[^']*'|[^[:space:],;&|\"'{}()]+)"
+        SP="$(printf '%s\n' "$cmd0" | LC_ALL=C awk '{ printf "%s%s", $0, ($0 ~ /\|[ \t\r]*$/ ? " " : "\n") }' | LC_ALL=C sed -E \
+          -e 's/\$\{([A-Za-z_:]+)\}/$\1/g' \
+          -e 's/[A-Za-z]:[\\/]+[tT]([eE][mM])?[mM]?[pP]([^A-Za-z0-9_.-]|$)/_\2/g' \
+          -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
+          -e "s/-([Ee]rror[Aa]ction|[Ee][Aa])[[:space:]]+[A-Za-z]+//g" \
+          -e "s/-([Ee]xclude|[Ii]nclude|[Ff]ilter)[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*/-_/g" \
+          -e "s/>+[[:space:]]*$PV/ /g" \
+          -e "s/[[:space:]]#[^\"']*\$//" -e 's/}/;/g' -e 's/,/ /g')"
+        seg "$SP" "$RMK"
         if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSW}|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
           hits=1
           reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
         fi
       fi
-      # `gci | ri`: liệt kê cả thư mục rộng, không lọc tên, rồi xoá hết. Lấy trước các dòng có ống vào lệnh xoá: mẫu dài chậm
+      # `gci | ri`: liệt kê cả thư mục rộng, không lọc tên, rồi xoá hết, có -Recurse ở một trong hai lệnh. Lấy trước các dòng có ống vào lệnh xoá: mẫu dài chậm
       # trên grep của BSD.
       SG=""
-      [ -n "$hits" ] || SG="$(LC_ALL=C text_grep "$cmd0" -Ei "\\|${S}*((%|foreach(-object)?)${S}*\\{${S}*)?(rm|ri|del|erase|rd|rmdir|remove-item)(${S}|[;&|)}\"']|\$)")"
-      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|({\"'])${S}*(gci|get-childitem|dir|ls)(${S}+(-(force|recurse|file|directory|hidden|path|literalpath|fo|r)(:\\\$true)?|${PST}|${PSW}))*${S}*\\|${S}*((%|foreach(-object)?)${S}*\\{${S}*)?(rm|ri|del|erase|rd|rmdir|remove-item)(${S}|[;&|)}\"']|\$)"; then
+      [ -n "$hits" ] || SG="$(LC_ALL=C text_grep "$SP" -Ei "\\|${S}*((%|foreach(-object)?)${S}*\\{${S}*)?(rm|ri|del|erase|rd|rmdir|remove-item)(${S}|[;&|)}\"']|\$)")"
+      [ -z "$SG" ] || SG="$(LC_ALL=C text_grep "$SG" -Eio -- "(^|[;&|({\"'])${S}*(gci|get-childitem|dir|ls)(${S}+(-(force|recurse|file|directory|hidden|path|literalpath|fo|r)(:\\\$true)?|${PST}|${PSW}))*${S}*\\|${S}*((%|foreach(-object)?)${S}*\\{${S}*)?(rm|ri|del|erase|rd|rmdir|remove-item)(${S}[^;&|]*|[;&|)}\"']|\$)")"
+      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${S}-r(e[a-z]*)?(:\\\$true)?${PSE}"; then
         hits=1
         reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
       fi
@@ -1507,17 +1518,22 @@ if [ -z "$hits" ]; then
   esac
   shopt -u nocasematch
 fi
-# Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`, `.\deploy.ps1`, `powershell -File deploy.ps1`). So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của
-# `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
+# Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`, `.\deploy.ps1`, `powershell -File deploy.ps1`).
+# So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
 if [ -z "$hits" ]; then
   dpl="${joined:-$raw}"
+  dx1='?'
   case "$tool:$raw" in
-    PowerShell:*\\[dD]eploy*) dpl="$(printf '%s\n' "$dpl" | LC_ALL=C tr '\\' /)" ;;
+    PowerShell:*\\[dD]eploy*)
+      # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`.
+      dx1=""
+      dpl="$(printf '%s\n' "$dpl" | LC_ALL=C tr '\\' / | LC_ALL=C sed "s/&[[:space:]]*'/\& \"/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
+      ;;
   esac
   case "$raw$dpl" in
-    *[-]*[fF]*[dD]eploy*.ps1*)
+    *[pP][wWoO]*[dD]eploy*.ps1*)
       seg "$dpl" 'deploy'
-      if LC_ALL=C text_grep "$SG" -Eiq -- "(powershell|pwsh)(\.exe)?${S}([^;&|]*${S})?-f(ile)?${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}"; then
+      if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}"; then
         hits=1
         reason="chạy script deploy"
       fi
@@ -1526,7 +1542,6 @@ if [ -z "$hits" ]; then
   case "$dpl" in
     */[dD]eploy*)
       # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
-      dx1='?'
       lt='<'
       case "$raw" in *"$lt$lt"*) dx1="" ;; esac
       seg "$dpl" '/deploy'

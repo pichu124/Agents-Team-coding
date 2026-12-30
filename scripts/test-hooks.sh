@@ -3079,7 +3079,17 @@ Get-ChildItem -Force | Remove-Item -Recurse -Force
 Get-ChildItem -Path . -Recurse | Remove-Item -Force -Recurse
 gci C:\ | ri -Recurse
 gci -Directory | % { ri $_.FullName -Recurse }
-cd x; dir | del
+cd x; dir | del -Recurse
+gci -Force -ErrorAction SilentlyContinue | ri -Recurse -Force
+Remove-Item -Recurse -Force .git, dist
+Remove-Item -Recurse -Force ${PWD}
+Remove-Item -Recurse -Force (Join-Path C:\Users me)
+Remove-Item -Recurse -Force (Join-Path $PWD '*')
+Remove-Item C:\vnstock -Recurse -Exclude .git
+if (Test-Path x) { Remove-Item -Recurse -Force C:\vnstock } else { echo no }
+pwsh .\deploy.ps1
+powershell -ExecutionPolicy Bypass .\deploy.ps1
+& '.\deploy.ps1'
 .\deploy.ps1
 & .\deploy.ps1 -Env prod
 & "$PSScriptRoot\deploy.ps1"
@@ -3120,7 +3130,31 @@ Get-Content .\deploy.ps1
 npm.cmd run build
 gh.exe pr view 1
 npm.cmd install
+Remove-Item -Recurse -Force (Join-Path $PWD 'dist')
+Remove-Item (Join-Path $pwd dist) -Recurse -Force
+Remove-Item -Recurse -Force (Join-Path $PWD.Path "node_modules")
+Remove-Item -Recurse -Force (Join-Path (Get-Location) dist)
+Remove-Item -Recurse -Force (Join-Path -Path $env:LOCALAPPDATA -ChildPath "npm-cache")
+Remove-Item dist\* -Recurse -Exclude .git
+Remove-Item -Path .\out\* -Recurse -Force -Exclude README.md, .git
+Remove-Item -Path .\out\* -Recurse -Force -Exclude "a.md", ".git"
+try { Remove-Item -Recurse -Force dist } catch { Set-Location C:\proj }
+if (Test-Path dist) { Remove-Item -Recurse -Force dist } else { New-Item C:\proj -Force }
+Remove-Item -Recurse -Force dist -ErrorAction Ignore > C:\log.txt
+Remove-Item -Recurse -Force dist # giữ .git
+Get-ChildItem -File | Remove-Item -Force
+Set-Location dist; Get-ChildItem -File | Remove-Item
+Get-ChildItem C:\temp | Remove-Item -Recurse
+Get-ChildItem C:\temp -File | Remove-Item
+git commit -m "feat: chan powershell -File deploy.ps1"
+rg "powershell -File deploy.ps1" docs
+gh pr create --title x --body "chay powershell -File deploy.ps1"
+echo "powershell -File deploy.ps1"
 EOF
+TOOL=PowerShell expect_guard ask $'Get-ChildItem |\n  Remove-Item -Recurse -Force' "$tmp/dec feat"
+TOOL=PowerShell expect_guard allow $'git add a.txt,\n.\\deploy.ps1' "$tmp/dec feat"
+TOOL=PowerShell expect_guard allow $'$files = @(\n  ".\\deploy.ps1"\n  "a")' "$tmp/dec feat"
+TOOL=PowerShell expect_guard allow $'@\'\nscripts\\deploy\n\'@ | Set-Content .gitignore' "$tmp/dec feat"
 
 # Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
 long_w="$(printf 'x = 1;%.0s' $(seq 60))"
