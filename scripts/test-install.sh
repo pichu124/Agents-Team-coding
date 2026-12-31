@@ -103,6 +103,7 @@ if [ "$part" != rest ]; then
   (cd "$a" && ./scripts/test-hooks.sh > "$tmp/a-hooks.log" 2>&1)
   rc=$?
   assert "A: test hook trong repo đích phải xanh (sàn số ca đúng) → $(grep -E '✘' "$tmp/a-hooks.log" | head -n 5 | cut -c1-300)" [ "$rc" -eq 0 ]
+  grep '^• hooks: phần' "$tmp/a-hooks.log" # để log CI nói nửa nào đã chạy
 fi
 [ "$part" != hooks ] || finish
 (cd "$a" && ./scripts/validate-kit.sh >/dev/null 2>&1)
@@ -2186,10 +2187,12 @@ for v in "CI= KIT_HOOKS_PART=1/2" "CI=1 KIT_HOOKS_PART=1" "CI=1 KIT_HOOKS_PART=3
   rc=$?
   assert "P3: $v phải đỏ → $out" [ "$rc" -eq 2 ]
 done
-# Hai nửa của test-hooks: đủ cả hai ở job hooks lẫn install-hooks.
-for v in "hooks 1/2" "hooks 2/2" "install-hooks 1/2" "install-hooks 2/2"; do
-  got="$(grep -A 4 -E "^ +part: $v\$" "$kit/.github/workflows/check.yml" | grep -cE "^ +half: ${v#* }( |\$)")"
-  assert "P3: check.yml phải có job '$v' với half: ${v#* } (thấy $got)" [ "$got" -eq 1 ]
+# Hai nửa của test-hooks: đủ cả hai ở job hooks lẫn install-hooks, mỗi job chạy đúng bước.
+for v in "hooks 1/2|only: hooks half: 1/2 " "hooks 2/2|only: hooks half: 2/2 " \
+  "install-hooks 1/2|only: project install: hooks half: 1/2 " "install-hooks 2/2|only: project install: hooks half: 2/2 "; do
+  got="$(awk -v p="${v%%|*}" '{ sub(/\r$/, ""); sub(/^ +/, "") } /^- os:/ { on = 0 } on && /^(only|skip|install|half):/ { printf "%s ", $0 }
+    $0 == "part: " p { on = 1 }' "$kit/.github/workflows/check.yml")"
+  assert "P3: job '${v%%|*}' của check.yml phải có '${v#*|}', thấy '$got'" [ "$got" = "${v#*|}" ]
 done
 for v in hooks rest; do
   assert "P3: check.yml phải có job chạy phần install $v" grep -qE "^ +install: $v( |\$)" "$kit/.github/workflows/check.yml"
