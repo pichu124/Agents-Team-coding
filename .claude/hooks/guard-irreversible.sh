@@ -1550,7 +1550,7 @@ if [ -z "$hits" ]; then
     [ "$dpl" != "$dps" ] || dx1=""
     [ -n "$dpl" ] && [ -z "$hits" ] || continue
     case "$dpl" in
-      *[pP][wWoO]*[dD]eploy*.ps1* | *[cC][mM][dD]*[dD]eploy*.[cCbB]*)
+      *[dD]eploy*.ps1* | *[dD]eploy*.[cCbB]*)
         seg "$dpl" 'deploy'
         if LC_ALL=C text_grep "$SG" -Eiq -e "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}" -e "${BN}cmd(\.exe)?(${S}+/[a-z])+${S}+[\"']?([^[:space:]\"']*[/\\\\])?deploy([_-][^[:space:]\"'/]*)?\.(cmd|bat)${E}"; then
           hits=1

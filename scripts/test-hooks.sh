@@ -3885,6 +3885,22 @@ for f in long-xassign long-xassignf long-blob; do
     *) bad "T-h: guard phải hỏi trước timeout khi grep quét cd chậm ($f) → [$out] $(cat "$tmp/tb.err")" ;;
   esac
 done
+# Mẫu lọc nhanh của script deploy từng là `*[pP][wWoO]*[dD]eploy*.ps1*`: bash 3.2 (macOS) dò bậc ba, 11 giây với file JS 120 KB
+# toàn `export … port`, quá 40 giây với 50 KB `cmd deploy` (reviewer PR #202). Quá timeout thì DROP TABLE phía sau chạy không hỏi.
+long_deploy_glob() { # <đầu lệnh> <dòng> <số dòng>
+  printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s\\n' "$work" "$1"
+  awk -v l="$2" -v n="$3" 'BEGIN { for (i = 0; i < n; i++) printf "%s%d\\n", l, i }'
+  printf 'EOF\\npsql mydb <<\047SQL\047\\nDROP TABLE users;\\nSQL","description":"test"}}\n'
+}
+long_deploy_glob "cat > a.js <<'EOF'" 'export const port = import(1); //' 3600 > "$tmp/long-globjs.json"
+long_deploy_glob "cat > a.bat <<'EOF'" 'cmd deploy ' 3400 > "$tmp/long-globcmd.json"
+for f in long-globjs long-globcmd; do
+  out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
+  case "$out" in
+    '{"hookSpecificOutput":{'*'"permissionDecision":"ask"'*'}}') ok ;;
+    *) bad "guard phải hỏi trước timeout khi heredoc dài có nhiều chữ po, cmd, deploy ($f) → [$out]" ;;
+  esac
+done
 # Chuỗi gán dài mà grep thật xong kịp vẫn đọc như thường: 250 phép gán liền nhau rồi push ở nhánh feature cho qua.
 xs="$(printf 'x= %.0s' $(seq 250))"
 out="$(bash_input "${xs}git push origin feat/x" "$work" | KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh")"
