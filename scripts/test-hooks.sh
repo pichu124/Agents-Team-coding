@@ -3091,6 +3091,9 @@ pwsh .\deploy.ps1
 powershell -ExecutionPolicy Bypass .\deploy.ps1
 & '.\deploy.ps1'
 cat .\deploy.md; ./deploy prod
+if (Get-ChildItem -Filter *.sln) { Remove-Item -Recurse -Force .git }
+foreach ($d in Get-ChildItem -Filter tmp*) { Remove-Item -Recurse -Force C:\Users\me }
+gci -Recurse -Include * | ri -Force
 gci -r -force | ri
 Remove-Item C:\vnstock -Recurse -Exclude *.md
 .\deploy.ps1

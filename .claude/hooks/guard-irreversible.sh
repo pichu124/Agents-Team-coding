@@ -1484,12 +1484,13 @@ if [ -z "$hits" ]; then
           -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
           -e "s/-([Ee]rror[Aa]ction|[Ee][Aa])[[:space:]]+[A-Za-z]+//g" \
           -e "s/-[Ee]xclude[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*//g" \
+          -e "s/-([Ii]nclude|[Ff]ilter)[[:space:]]+[\"']?\*(\.\*)?[\"']?([[:space:]]|\$)/ /g" \
           -e "s/-([Ii]nclude|[Ff]ilter)[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*/-_/g" \
           -e "s/>+[[:space:]]*$PV/ /g" \
           -e 's/}/;/g' -e 's/,/ /g')"
         seg "$SP" "$RMK"
         # Có lọc tên (-Include, -Filter) thì không phải xoá cả cây.
-        SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|])[^;&|]* -_[^;&|]*/\1/g')"
+        SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|{])[^;&|{]* -_[^;&|{]*/\1/g')"
         if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSW}|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
           hits=1
           reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
