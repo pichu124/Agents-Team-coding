@@ -3135,6 +3135,24 @@ npm.cmd publish
 npm.cmd run deploy
 gh.exe pr merge 1
 kubectl.exe delete ns x
+npx.cmd wrangler deploy
+firebase.cmd deploy
+gh.exe repo delete x
+aws.exe s3 rm s3://x --recursive
+gcloud.cmd run deploy
+twine.exe upload dist\*
+.\.venv\Scripts\twine.exe upload dist/*
+& 'C:\Program Files\nodejs\npm.cmd' publish
+dropdb.exe x
+redis-cli.exe FLUSHALL
+make.exe deploy
+.\.venv\Scripts\python.exe deploy.py
+.\deploy.cmd
+.\deploy.bat prod
+cmd /c deploy.cmd
+cmd /c .\deploy.bat
+. .\deploy.ps1
+$r = .\deploy.ps1
 EOF
 while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
 Remove-Item -Recurse -Force C:\temp\build
@@ -3164,6 +3182,16 @@ Get-Content .\deploy.ps1
 .\deploy\build.ps1
 npm.cmd run build
 gh.exe pr view 1
+npx.cmd wrangler dev
+aws.exe s3 ls
+& 'C:\Program Files\nodejs\npm.cmd' run build
+.\.venv\Scripts\python.exe -m pytest tests\test_deploy.py
+git add .\deploy.cmd run.bat
+Get-Content deploy.bat
+cmd /c "type deploy.cmd"
+$f = ".\deploy.ps1"
+$deploy = Get-Content .\deploy.ps1
+cmd /c copy deploy.cmd C:\temp\
 npm.cmd install
 Remove-Item -Recurse -Force (Join-Path $PWD 'dist')
 Remove-Item (Join-Path $pwd dist) -Recurse -Force

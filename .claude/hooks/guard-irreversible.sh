@@ -1372,6 +1372,14 @@ esac
 budget
 cmd_all="$cmd"
 [ -z "$bt" ] || { cmd="$cmd$nl$bt"; cmd0="$cmd0$nl$bt"; }
+# Windows: `firebase.cmd`, `.\x\twine.exe`, `'C:\Program Files\nodejs\npm.cmd'` thành tên trần, để các luật dưới khỏi kể từng đuôi.
+case "$cmd" in
+  *.[eE][xX][eE]* | *.[cC][mM][dD]* | *.[bB][aA][tT]*)
+    cmd="$(printf '%s\n' "$cmd" | LC_ALL=C sed -E \
+      -e "s/[\"'][^\"']*[\\\\/]([A-Za-z0-9_-]+)\.([eE][xX][eE]|[cC][mM][dD]|[bB][aA][tT])[\"']/\\1/g" \
+      -e "s/(^|[[:space:];&|(\"'])([^[:space:];&|(\"']*[\\\\/])?([A-Za-z0-9_-]+)\.([eE][xX][eE]|[cC][mM][dD]|[bB][aA][tT])([[:space:];&|)\"']|\$)/\\1\\3\\5/g")"
+    ;;
+esac
 # Các công cụ deploy, publish, cơ sở dữ liệu, API khác. Chỉ thêm luật khi lệnh có một chữ khoá của chúng.
 shopt -s nocasematch
 case "$cmd" in
@@ -1529,8 +1537,11 @@ if [ -z "$hits" ]; then
   dps=""
   case "$tool:$raw" in
     PowerShell:*\\[dD]eploy*)
-      # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`.
-      dps="$(printf '%s\n' "${joined:-$raw}" | LC_ALL=C tr '\\' / | LC_ALL=C sed "s/&[[:space:]]*'/\& \"/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
+      # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`,
+      # `. .\x.ps1` và `$r = .\x.ps1` thành `.\x.ps1`.
+      dps="$(printf '%s\n' "${joined:-$raw}" | LC_ALL=C tr '\\' / | LC_ALL=C sed -E -e "s/&[[:space:]]*'/\& \"/g" \
+        -e 's/(^|[;&|{(])[[:space:]]*[.][[:space:]]+/\1 /g' \
+        -e "s/(^|[;&|{(])[[:space:]]*[$][A-Za-z_]+[[:space:]]*=[[:space:]]*([^\"'[:space:]])/\\1 \\2/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
       ;;
   esac
   for dpl in "${joined:-$raw}" "$dps"; do
@@ -1538,9 +1549,9 @@ if [ -z "$hits" ]; then
     [ "$dpl" != "$dps" ] || dx1=""
     [ -n "$dpl" ] && [ -z "$hits" ] || continue
     case "$dpl" in
-      *[pP][wWoO]*[dD]eploy*.ps1*)
+      *[pP][wWoO]*[dD]eploy*.ps1* | *[cC][mM][dD]*[dD]eploy*.[cCbB]*)
         seg "$dpl" 'deploy'
-        if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}"; then
+        if LC_ALL=C text_grep "$SG" -Eiq -e "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}" -e "${BN}cmd(\.exe)?(${S}+/[a-z])+${S}+[\"']?([^[:space:]\"']*[/\\\\])?deploy([_-][^[:space:]\"'/]*)?\.(cmd|bat)${E}"; then
           hits=1
           reason="chạy script deploy"
         fi
@@ -1552,7 +1563,7 @@ if [ -z "$hits" ]; then
         lt='<'
         case "$raw" in *"$lt$lt"*) dx1="" ;; esac
         seg "$dpl" '/deploy'
-        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1|cmd|bat))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
           hits=1
           reason="chạy script deploy"
         fi
