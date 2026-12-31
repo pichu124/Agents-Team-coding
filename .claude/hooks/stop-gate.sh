@@ -77,11 +77,11 @@ if ! text_grep "$changed" -Eqv '^$|\.(md|mdx|txt|rst)$' \
   settle
 fi
 
-# KIT_CHECK_ONLY / KIT_CHECK_SKIP (chạy một phần, chỉ cho job CI tách đôi) không được tới đây: gate luôn chạy đủ.
+# KIT_CHECK_ONLY, KIT_CHECK_SKIP, KIT_INSTALL_PART, KIT_HOOKS_PART (chạy một phần, chỉ cho job CI tách đôi) không được tới đây: gate luôn chạy đủ.
 # Mất bit chạy thì chạy qua bash, không bỏ qua im lặng.
 run=(./scripts/check.sh)
 [ -x scripts/check.sh ] || run=(bash ./scripts/check.sh)
-out="$(unset KIT_CHECK_ONLY KIT_CHECK_SKIP; "${run[@]}" 2>&1)"
+out="$(unset KIT_CHECK_ONLY KIT_CHECK_SKIP KIT_INSTALL_PART KIT_HOOKS_PART; "${run[@]}" 2>&1)"
 status=$?
 [ "$status" -eq 0 ] && settle
 

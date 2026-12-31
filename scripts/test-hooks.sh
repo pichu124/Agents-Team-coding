@@ -1,8 +1,25 @@
 #!/usr/bin/env bash
 # Test hành vi của các hook trong .claude/hooks bằng input JSON giống như Claude Code gửi.
 # Guard được test với từng cách đọc JSON: auto (jq), python, sed (KIT_JSON_TOOL).
+# Chỉ trên CI (tách job Windows): KIT_HOOKS_PART=1/2 hay 2/2 chạy một nửa số ca của my_half (expect_guard, lệnh dài), xen kẽ theo thứ tự gọi. Hai nửa
+# cộng lại đủ mọi ca; các ca khác và sàn số ca "phải hỏi" có ở cả hai nửa.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+hooks_part="${KIT_HOOKS_PART:-}"
+unset KIT_HOOKS_PART
+case "$hooks_part" in
+  "") ;;
+  1/2 | 2/2)
+    if [ -z "${CI:-}" ]; then
+      printf '✘ hooks: KIT_HOOKS_PART chỉ dùng trên CI; ở máy thường test chạy đủ\n' >&2
+      exit 2
+    fi
+    ;;
+  *)
+    printf '✘ hooks: KIT_HOOKS_PART phải là 1/2 hoặc 2/2, không phải %s\n' "$hooks_part" >&2
+    exit 2
+    ;;
+esac
 root="$PWD"
 hooks="$root/.claude/hooks"
 # shellcheck source=SCRIPTDIR/../.claude/hooks/lib.sh
@@ -89,6 +106,8 @@ modes="auto sed"
 [ -n "$py" ] && modes="auto python sed"
 mode=auto
 ask_count=0
+guard_no=0
+guard_skip=0
 nl=$'\n'
 # bash 3.2 (macOS) tới 4.2 giữ dấu nháy của chuỗi thay trong "${x//a/"b"}" (ra "b" kèm nháy). BASH_COMPAT=42
 # bắt bash 4.3+ làm y như vậy, để máy Linux/Windows cũng bắt được lỗi chỉ lộ ra trên macOS.
@@ -107,11 +126,21 @@ guard_trace() {
 gt_count() {
   grep -cE -- "$1" "$tmp/gtrace.txt"
 }
+# my_half: ca này có thuộc nửa đang chạy không (KIT_HOOKS_PART; không đặt thì mọi ca). 1/2 lấy ca lẻ, 2/2 lấy ca chẵn. Gọi đúng
+# một lần cho mỗi ca, ở cả hai nửa: đặt sau một điều kiện phụ thuộc tốc độ máy thì hai nửa lệch nhau và sót ca.
+my_half() {
+  guard_no=$((guard_no + 1))
+  [ -z "$hooks_part" ] || [ $((guard_no % 2)) -eq $((${hooks_part%/2} % 2)) ] || {
+    guard_skip=$((guard_skip + 1))
+    return 1
+  }
+}
 # RUN=<hàm>: chạy guard qua hàm đó (nofile, nofile50: xem khối "không tạo được file tạm").
 expect_guard() {
   local want="$1" cmd="$2" dir="${3:-$work}" inp
-  inp="$(bash_input "$cmd" "$dir")"
   [ "$want" = ask ] && [ "$mode" = auto ] && ask_count=$((ask_count + 1))
+  my_half || return 0
+  inp="$(bash_input "$cmd" "$dir")"
   check_guard "$want" "$cmd" "$inp" ""
   # Lệnh có dấu nối dòng: guard nối dòng bằng ${x//a/b}, chạy thêm như bash 3.2-4.2.
   case "$mode:$bash42:$cmd" in auto:42:*"\\$nl"* | auto:42:*"\`$nl"*) check_guard "$want" "$cmd" "$inp" 42 ;; esac
@@ -3106,6 +3135,29 @@ npm.cmd publish
 npm.cmd run deploy
 gh.exe pr merge 1
 kubectl.exe delete ns x
+npx.cmd wrangler deploy
+firebase.cmd deploy
+gh.exe repo delete x
+ssh host "rm -rf / ; ./a/b.exe"
+wsl bash -c "rm -rf ~ && ./dist/app.exe"
+bash -c "wrangler deploy && ./dist/app.exe"
+gh api -X PUT repos/o/r/contents/setup.bat -f message=x
+gh api -X PUT "repos/o/r/contents/setup.bat" -f message=x
+aws.exe s3 rm s3://x --recursive
+gcloud.cmd run deploy
+twine.exe upload dist\*
+.\.venv\Scripts\twine.exe upload dist/*
+& 'C:\Program Files\nodejs\npm.cmd' publish
+dropdb.exe x
+redis-cli.exe FLUSHALL
+make.exe deploy
+.\.venv\Scripts\python.exe deploy.py
+.\deploy.cmd
+.\deploy.bat prod
+cmd /c deploy.cmd
+cmd /c .\deploy.bat
+. .\deploy.ps1
+$r = .\deploy.ps1
 EOF
 while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
 Remove-Item -Recurse -Force C:\temp\build
@@ -3135,6 +3187,16 @@ Get-Content .\deploy.ps1
 .\deploy\build.ps1
 npm.cmd run build
 gh.exe pr view 1
+npx.cmd wrangler dev
+aws.exe s3 ls
+& 'C:\Program Files\nodejs\npm.cmd' run build
+.\.venv\Scripts\python.exe -m pytest tests\test_deploy.py
+git add .\deploy.cmd run.bat
+Get-Content deploy.bat
+cmd /c "type deploy.cmd"
+$f = ".\deploy.ps1"
+$deploy = Get-Content .\deploy.ps1
+cmd /c copy deploy.cmd C:\temp\
 npm.cmd install
 Remove-Item -Recurse -Force (Join-Path $PWD 'dist')
 Remove-Item (Join-Path $pwd dist) -Recurse -Force
@@ -3541,6 +3603,7 @@ for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp 
 done
 for mode in $modes; do
   for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-qword490 long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-btbrace long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
+    my_half || continue
     # Locale UTF-8 (mặc định trên macOS và đa số Linux): phép cắt chuỗi của bash chậm hơn ở locale C nhiều lần.
     out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
     case "$out" in
@@ -3822,6 +3885,22 @@ for f in long-xassign long-xassignf long-blob; do
     *) bad "T-h: guard phải hỏi trước timeout khi grep quét cd chậm ($f) → [$out] $(cat "$tmp/tb.err")" ;;
   esac
 done
+# Mẫu lọc nhanh của script deploy từng là `*[pP][wWoO]*[dD]eploy*.ps1*`: bash 3.2 (macOS) dò bậc ba, 11 giây với file JS 120 KB
+# toàn `export … port`, quá 40 giây với 50 KB `cmd deploy` (reviewer PR #202). Quá timeout thì DROP TABLE phía sau chạy không hỏi.
+long_deploy_glob() { # <đầu lệnh> <dòng> <số dòng>
+  printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":"%s\\n' "$work" "$1"
+  awk -v l="$2" -v n="$3" 'BEGIN { for (i = 0; i < n; i++) printf "%s%d\\n", l, i }'
+  printf 'EOF\\npsql mydb <<\047SQL\047\\nDROP TABLE users;\\nSQL","description":"test"}}\n'
+}
+long_deploy_glob "cat > a.js <<'EOF'" 'export const port = import(1); //' 3600 > "$tmp/long-globjs.json"
+long_deploy_glob "cat > a.bat <<'EOF'" 'cmd deploy ' 3400 > "$tmp/long-globcmd.json"
+for f in long-globjs long-globcmd; do
+  out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
+  case "$out" in
+    '{"hookSpecificOutput":{'*'"permissionDecision":"ask"'*'}}') ok ;;
+    *) bad "guard phải hỏi trước timeout khi heredoc dài có nhiều chữ po, cmd, deploy ($f) → [$out]" ;;
+  esac
+done
 # Chuỗi gán dài mà grep thật xong kịp vẫn đọc như thường: 250 phép gán liền nhau rồi push ở nhánh feature cho qua.
 xs="$(printf 'x= %.0s' $(seq 250))"
 out="$(bash_input "${xs}git push origin feat/x" "$work" | KIT_JSON_TOOL=auto "$hooks/guard-irreversible.sh")"
@@ -3958,16 +4037,16 @@ EOF
 out="$(printf '{"session_id":"rec-%s","cwd":"%s"}' "$$" "$rec" | AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
 assert "stop-gate: check.sh gọi lại stop gate thì chỉ chạy check 1 lần → $(cat "$rec/.count")" [ "$(cat "$rec/.count")" = 1 ]
 assert "stop-gate: lần ngoài vẫn phải chặn (exit $code)" blocked
-# Biến chạy một phần của check.sh (KIT_CHECK_ONLY / KIT_CHECK_SKIP, chỉ cho job CI tách đôi) có trong môi trường của
+# Biến chạy một phần của check.sh (KIT_CHECK_ONLY, KIT_CHECK_SKIP, KIT_INSTALL_PART, KIT_HOOKS_PART, chỉ cho job CI tách đôi) có trong môi trường của
 # Claude Code (Claude chạy trong GitHub Action có CI=true) không được tới check.sh của Stop gate: gate luôn chạy đủ.
 envr="$tmp/env repo"
 make_repo "$envr"
 # shellcheck disable=SC2016
-printf '#!/usr/bin/env bash\n[ -z "${KIT_CHECK_ONLY:-}${KIT_CHECK_SKIP:-}" ]\n' > "$envr/scripts/check.sh"
-out="$(stop_input "$envr" | CI=1 KIT_CHECK_SKIP=hooks KIT_CHECK_ONLY=kit AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"
+printf '#!/usr/bin/env bash\n[ -z "${KIT_CHECK_ONLY:-}${KIT_CHECK_SKIP:-}${KIT_INSTALL_PART:-}${KIT_HOOKS_PART:-}" ]\n' > "$envr/scripts/check.sh"
+out="$(stop_input "$envr" | CI=1 KIT_CHECK_SKIP=hooks KIT_CHECK_ONLY=kit KIT_INSTALL_PART=hooks KIT_HOOKS_PART=1/2 AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"
 code=$?
-assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới check.sh (exit $code) → $out" [ "$code" -eq 0 ]
-assert "stop-gate: KIT_CHECK_ONLY/SKIP từ môi trường không được tới check.sh → $out" [ -z "$out" ]
+assert "stop-gate: KIT_CHECK_ONLY/SKIP, KIT_INSTALL_PART, KIT_HOOKS_PART từ môi trường không được tới check.sh (exit $code) → $out" [ "$code" -eq 0 ]
+assert "stop-gate: KIT_CHECK_ONLY/SKIP, KIT_INSTALL_PART, KIT_HOOKS_PART từ môi trường không được tới check.sh → $out" [ -z "$out" ]
 
 new_session
 out="$(stop_input "$repo" | KIT_JSON_TOOL=sed AGENT_STOP_GATE_MAX=9 "$hooks/stop-gate.sh" 2>/dev/null)"; code=$?
@@ -4359,4 +4438,5 @@ if [ "$fails" -gt 0 ]; then
   printf '✘ hooks: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
 fi
+[ -z "$hooks_part" ] || printf '• hooks: phần %s, bỏ qua %s/%s ca chia đôi của phần kia\n' "$hooks_part" "$guard_skip" "$guard_no"
 printf '✔ hooks: %s test xanh\n' "$pass"
