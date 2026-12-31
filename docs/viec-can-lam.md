@@ -17,11 +17,10 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard, phần còn lại.** Ngày 28/12 đã gộp mã trùng (bớt 81 dòng). Còn khoảng 88 dòng gộp được ở bộ đếm của vòng cd, ở cách giết grep và git quá giờ, và ở cách đếm byte: rủi ro cao hơn, lợi ít. Không thay các bước đọc dạng lạ bằng "không đọc được thì hỏi": dấu hiệu của chúng (`$X`, `${`, `$(`, `{a,b}`) có trong lệnh hằng ngày nên sẽ hỏi thừa, còn bỏ hẳn thì lệnh đang hỏi lọt qua (đã thử tắt 22 bước).
-- **Ngưỡng thời gian tuyệt đối trong `scripts/test-audit.sh`** (2.4). Ca nào đỏ oan trên máy chậm thì đổi sang so tỉ lệ.
+- **Tách tiếp hai job `hooks` và `install-hooks` trên Windows CI.** Mỗi job mất 104–149 phút (26–30/12) và quyết định thời gian chờ CI. 30/12 nới trần từ 150 lên 240 phút vì hai lần liền bị huỷ. Chia `scripts/test-hooks.sh` làm hai nửa chạy song song thì chờ còn khoảng một nửa. Phải giữ: các nửa cộng lại đủ mọi ca, sàn `scripts/guard-ask-floor` vẫn kiểm trên tổng.
 
 ## 3. Chưa kiểm chứng được
 
-- Awk BWK bản 20231127: lệnh gán biến 190 KB từng làm guard chạy quá 400 giây (4.10). macOS trên CI đang dùng bản cũ hơn và không bị. macOS đổi awk thì đo lại.
 - Chạy cả kit trong một phiên Claude Code thật trên macOS.
 - Luật `Read(**/.env)` có chặn `apps/web/.env` trong một phiên Claude Code thật không (viết theo tài liệu permissions, chưa thử tay).
 
@@ -30,6 +29,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 Đều là cách viết hiếm, chưa có kế hoạch vá. Guard cho qua:
 
 - **Push từ repo đang ở `main` qua một `cd` mà guard không đọc được:** tên lệnh là biến trong nháy kép hay sau phép gán (`X=cd; "$X" M && git push`, `A=1 $X M`, `command -- $X M`, trong nhánh `case`), chữ `cd` trong chuỗi đứng trước cd thật (`echo "cd q"; cd "a b"/../M; git push`), heredoc có dấu kết thúc viết kiểu `$'EOF'`.
+- **Lệnh cỡ 190 KB lặp `(Join-Path …)` hàng nghìn lần:** với awk BWK và bash 3.2, guard chạy quá 40 giây, tức quá timeout của hook nên lệnh chạy không hỏi (đo 30/12, có từ trước).
 - **Push nhầm repo:** `GIT_DIR` đặt trong file được `source` hay qua tên biến ghép, lệnh tự tạo file `.git` rồi push.
 - **Chữ lệnh bị xé sâu:** `git pu{x,{y,s},z}h --force`, `git pu$( (true) )sh --force`, `git pu"$X"sh --force`.
 - **Lệnh trong backtick của một chuỗi nháy đơn tới shell theo đường vòng:** `| bash` nằm ở dòng khác với chỗ mở nháy, ghi heredoc ra file rồi chạy file đó, `"bash" -c '…'`, `bash <(echo '…')`.

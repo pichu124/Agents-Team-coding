@@ -3049,6 +3049,123 @@ rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/pip"
 cd app && rm -rf "${OUT:-.}"/build && npm run build
 find "${X:-.}"/dist -delete
 EOF
+# PowerShell ngang với Bash: thư mục rộng viết kiểu Windows, gci không lọc đưa cho Remove-Item, script deploy, npm.cmd, gh.exe.
+while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+Remove-Item -Recurse -Force C:\Users
+Remove-Item -Recurse -Force C:\Users\me
+Remove-Item -Recurse -Force "C:\Users\Le Binh"
+Remove-Item -Recurse -Force "C:\Program Files"
+Remove-Item 'C:\Windows\System32\' -Recurse
+Remove-Item -Recurse -Force C:\vnstock
+Remove-Item -Recurse -Force D:/work/*
+Remove-Item -Path "$env:USERPROFILE\Documents" -Recurse
+Remove-Item -Recurse -Force $HOME\Desktop
+ri ~\Documents -r -fo
+Remove-Item -Recurse -Force $env:LOCALAPPDATA
+Remove-Item -Recurse -Force ..\..
+Remove-Item -Recurse -Force .git
+Remove-Item -Recurse -Force .\.git
+Remove-Item -Recurse -Force $PWD
+Remove-Item -Recurse -Force "$PWD\*"
+Remove-Item -Recurse -Force (Get-Location)
+Remove-Item (Get-Location).Path -Recurse
+rm -r -fo .git
+rd /s /q C:\Users
+cmd /c "rd /s /q C:\Users\me"
+cmd /c rd /s /q "%USERPROFILE%\Documents"
+if ($?) { Remove-Item -Recurse -Force .git }
+Get-ChildItem | Remove-Item -Recurse -Force
+Get-ChildItem -Force | Remove-Item -Recurse -Force
+Get-ChildItem -Path . -Recurse | Remove-Item -Force -Recurse
+gci C:\ | ri -Recurse
+gci -Directory | % { ri $_.FullName -Recurse }
+cd x; dir | del -Recurse
+gci -Force -ErrorAction SilentlyContinue | ri -Recurse -Force
+Remove-Item -Recurse -Force .git, dist
+Remove-Item -Recurse -Force ${PWD}
+Remove-Item -Recurse -Force (Join-Path C:\Users me)
+Remove-Item -Recurse -Force (Join-Path $PWD '*')
+Remove-Item C:\vnstock -Recurse -Exclude .git
+if (Test-Path x) { Remove-Item -Recurse -Force C:\vnstock } else { echo no }
+pwsh .\deploy.ps1
+powershell -ExecutionPolicy Bypass .\deploy.ps1
+& '.\deploy.ps1'
+cat .\deploy.md; ./deploy prod
+if (Get-ChildItem -Filter *.sln) { Remove-Item -Recurse -Force .git }
+foreach ($d in Get-ChildItem -Filter tmp*) { Remove-Item -Recurse -Force C:\Users\me }
+gci -Recurse -Include * | ri -Force
+gci -r -force | ri
+Remove-Item C:\vnstock -Recurse -Exclude *.md
+.\deploy.ps1
+& .\deploy.ps1 -Env prod
+& "$PSScriptRoot\deploy.ps1"
+.\scripts\deploy-prod.ps1
+powershell -File deploy.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+npm.cmd publish
+npm.cmd run deploy
+gh.exe pr merge 1
+kubectl.exe delete ns x
+EOF
+while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+Remove-Item -Recurse -Force C:\temp\build
+Remove-Item -Recurse -Force C:\tmp
+Remove-Item -Recurse -Force "C:\Temp"
+Remove-Item -Recurse -Force C:\vnstock\dist
+Remove-Item -Recurse -Force "C:\Users\Le Binh\app\dist"
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\npm-cache"
+Remove-Item -Recurse -Force $HOME\app\dist
+Remove-Item -Recurse -Force $PWD\dist
+Remove-Item -Recurse -Force "$PSScriptRoot\..\dist"
+Remove-Item -Recurse -Force ..\old
+Remove-Item -Recurse -Force "$out\x"
+Remove-Item -Recurse -Force .gitcache
+Remove-Item C:\vnstock\a.txt
+Remove-Item .git\index.lock
+Remove-Item -Force $HOME\a.txt
+Get-ChildItem -Recurse -Filter *.pyc | Remove-Item -Force
+Get-ChildItem -Recurse -Include *.log | Remove-Item
+Get-ChildItem .\dist | Remove-Item -Recurse -Force
+gci -Recurse -Directory -Filter __pycache__ | ri -Recurse -Force
+Get-ChildItem | Where-Object { $_.Name -like 'tmp*' } | Remove-Item -Recurse
+Get-ChildItem C:\Users | Select-Object Name
+Get-ChildItem C:\vnstock; Remove-Item -Recurse dist
+git add .\scripts\deploy.ps1
+Get-Content .\deploy.ps1
+.\deploy\build.ps1
+npm.cmd run build
+gh.exe pr view 1
+npm.cmd install
+Remove-Item -Recurse -Force (Join-Path $PWD 'dist')
+Remove-Item (Join-Path $pwd dist) -Recurse -Force
+Remove-Item -Recurse -Force (Join-Path $PWD.Path "node_modules")
+Remove-Item -Recurse -Force (Join-Path (Get-Location) dist)
+Remove-Item -Recurse -Force (Join-Path -Path $env:LOCALAPPDATA -ChildPath "npm-cache")
+Remove-Item dist\* -Recurse -Exclude .git
+Remove-Item -Path .\out\* -Recurse -Force -Exclude README.md, .git
+Remove-Item -Path .\out\* -Recurse -Force -Exclude "a.md", ".git"
+try { Remove-Item -Recurse -Force dist } catch { Set-Location C:\proj }
+if (Test-Path dist) { Remove-Item -Recurse -Force dist } else { New-Item C:\proj -Force }
+Remove-Item -Recurse -Force dist -ErrorAction Ignore > C:\log.txt
+Remove-Item -Recurse -Force dist # giữ .git
+Get-ChildItem -File | Remove-Item -Force
+Set-Location dist; Get-ChildItem -File | Remove-Item
+Get-ChildItem C:\temp | Remove-Item -Recurse
+Get-ChildItem C:\temp -File | Remove-Item
+git commit -m "feat: chan powershell -File deploy.ps1"
+rg "powershell -File deploy.ps1" docs
+gh pr create --title x --body "chay powershell -File deploy.ps1"
+echo "powershell -File deploy.ps1"
+Remove-Item C:\proj\* -Recurse -Include *.log
+Remove-Item -Path C:\proj -Recurse -Filter *.pyc
+Remove-Item -Recurse -Force (Join-Path (Join-Path $PWD 'app') 'dist')
+EOF
+TOOL=PowerShell expect_guard ask $'ls\n  # a | b |\nRemove-Item -Recurse .git' "$tmp/dec feat"
+TOOL=PowerShell expect_guard ask $'Get-ChildItem |\n  Remove-Item -Recurse -Force' "$tmp/dec feat"
+TOOL=PowerShell expect_guard allow $'git add a.txt,\n.\\deploy.ps1' "$tmp/dec feat"
+TOOL=PowerShell expect_guard allow $'$files = @(\n  ".\\deploy.ps1"\n  "a")' "$tmp/dec feat"
+TOOL=PowerShell expect_guard allow $'@\'\nscripts\\deploy\n\'@ | Set-Content .gitignore' "$tmp/dec feat"
+
 # Từ dài quá 256 ký tự bị cắt khi đọc: không tìm chữ git trong phần còn lại được, coi như không biết.
 long_w="$(printf 'x = 1;%.0s' $(seq 60))"
 expect_guard ask "python3 -c \"$long_w${nl}import os; os.system('git push')\" && git checkout -b feat/y && git push" "$tmp/dec main"

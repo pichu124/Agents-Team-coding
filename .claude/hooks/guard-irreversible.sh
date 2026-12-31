@@ -156,7 +156,8 @@ DQE='"([^"\\]|\\.)*"'
 QW='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"'\\]|\\.)'
 OA='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'][^[:space:]]*|([^-[:space:]"'"'"'\\]|\\.)([^[:space:]\\]|\\.)*\\?)'
 OQ='("[^"]*"|'"$DQE"'|'"'"'[^'"'"']*'"'"'|[^-[:space:]"'"'"'\\]|\\.)'"$QW"'*\\?'
-O='([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:space:]]+('"$OA|$OQ"'))?)*'
+# Đầu O: đuôi của lệnh trên Windows (`npm.cmd`, `gh.exe`).
+O='(\.(exe|cmd|bat))?([[:space:]]+-([^[:space:]"'"'"']|"[^"]*"|'"'"'[^'"'"']*'"'"'|["'"'"'])+([[:space:]]+('"$OA|$OQ"'))?)*'
 # Vị trí bắt đầu một lệnh (để `git rm` không bị coi là `rm`). B dùng cho các luật quét cả lệnh nên phải rẻ: grep của BSD tốn
 # thời gian theo độ dài dòng nhân số trạng thái của mẫu, và một lần grep quá timeout của hook thì Claude Code cho lệnh chạy.
 B='(^|[;&|(`"'"'"'{]|\$\(|(^|[[:space:]])(then|do|else|time|xargs|exec|nohup|env)[[:space:]])[[:space:]]*((sudo|doas|wsl)[[:space:]]+)?'
@@ -584,7 +585,7 @@ rule "${B}dropdb${S}|prisma(@[^[:space:];&|]*)?${O}${S}+migrate${S}+reset|db:(dr
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
 rule "twine${S}+upload|docker${O}${S}+push" "đẩy artifact lên registry"
 rule "terraform${O}${S}+(apply|destroy)|kubectl${O}${S}+(apply|delete|replace|rollout|scale|drain)|helm${O}${S}+(install|upgrade|uninstall|delete|rollback)" "thay đổi hạ tầng"
-rule "(vercel|netlify)[^;&|]*--prod|fly(ctl)?${O}${S}+deploy|${B}((npm|pnpm|yarn|bun)${S}+(run${S}+)?deploy|make${S}+deploy)${E}" "deploy"
+rule "(vercel|netlify)[^;&|]*--prod|fly(ctl)?${O}${S}+deploy|${B}((npm|pnpm|yarn|bun)(\.cmd)?${S}+(run${S}+)?deploy|make${S}+deploy)${E}" "deploy"
 rule "gh${O}${S}+pr${S}+merge|gh${O}${S}+release${S}+create" "merge PR hoặc tạo release (quyết định của người)"
 # Lệnh push quá dài thì hỏi ngay, khỏi gom thư mục: mọi bước đã tuyến tính (PR #68–#71) nhưng lệnh ~490 KB vẫn mất
 # ~14 giây với bash 3.2 ở UTF-8 (reviewer PR #71), quá timeout thì push chạy không hỏi. Lệnh push thật không dài
@@ -1455,12 +1456,54 @@ if [ -z "$hits" ]; then
   RMK='(rm|ri|del|erase|rd|rmdir|remove-item)[[:space:]].*(-[a-z]*r|/s)'
   shopt -s nocasematch
   case "$cmd" in
-    *rm* | *ri\ * | *del* | *erase* | *rd* | *remove-item*)
+    *rm* | *ri\ * | *ri | *del* | *erase* | *rd* | *remove-item*)
       seg "$cmd" "$RMK"
       if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -e "${BX}rm${S}+[^;&|]*(-[a-z]*r[a-z]*|--recursive)[^;&|]*${S}${RMT}${E}" \
         -e "${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
         hits=1
         reason="rm -r trên thư mục rộng"
+      fi
+      # Đích rộng viết kiểu Windows, ngang RMT2 của Bash: một cấp dưới ổ đĩa (trừ C:\temp, C:\tmp) hay dưới thư mục nhà, hai
+      # cấp dưới thư mục hệ thống, .git, thư mục đang đứng, nhiều tầng .. . Trong nháy thì tên có dấu cách. Chỉ so trên cmd0:
+      # ở dạng đã bỏ biến thì `"$out\x"` thành `\x`.
+      PSN='[^][:space:];&|"'"'"'*<>){(}\\/]'
+      PSH='(~|\$home|\$\{?env:(userprofile|home)\}?|%userprofile%)'
+      PSY='[a-z]:[\\/]+(users|windows|program files( \(x86\))?|programdata)'
+      PSR="\\\$\\{?env:(appdata|localappdata|programfiles|programdata|windir|systemroot|onedrive)\\}?|%(appdata|localappdata|programfiles|programdata|windir|systemroot)%\
+|\\\$pwd(\\.path)?|\\((get-location|gl|pwd)\\)(\\.path)?|(\\.\\.[\\\\/])+\\.\\.|(\\.[\\\\/])?\\.git"
+      PSW="(([a-z]:[\\\\/]+|${PSY}[\\\\/]+|${PSH}[\\\\/]+)$PSN+|$PSR)([\\\\/]+\\*?)?"
+      PSW="($PSW|[\"']${PSW}[\"']|[\"'](([a-z]:[\\\\/]+|${PSY}[\\\\/]+|${PSH}[\\\\/]+)[^\\\\/\"'*;&|]+)([\\\\/]+\\*?)?[\"'])"
+      if [ -z "$hits" ]; then
+        # Chữ không phải đích: thư mục tạm, giá trị của -Exclude/-Filter/-ErrorAction, đích của `>`, chú thích. `(Join-Path a b)`
+        # thành a\b (hai lượt cho dạng lồng), dấu phẩy thành dấu cách, `}` đóng khối thành `;`, dòng kết thúc bằng ống nối với dòng sau.
+        PV="(\"[^\"]*\"|'[^']*'|[^[:space:],;&|\"'{}()]+)"
+        SP="$(printf '%s\n' "$cmd0" | LC_ALL=C sed -E "s/(^|[[:space:]])#[^\"']*\$//" | LC_ALL=C awk '{ printf "%s%s", $0, ($0 ~ /\|[ \t\r]*$/ ? " " : "\n") }' | LC_ALL=C sed -E \
+          -e 's/\$\{([A-Za-z_:]+)\}/$\1/g' \
+          -e 's/[A-Za-z]:[\\/]+[tT]([eE][mM])?[mM]?[pP]([^A-Za-z0-9_.-]|$)/_\2/g' \
+          -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
+          -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
+          -e "s/-([Ee]rror[Aa]ction|[Ee][Aa])[[:space:]]+[A-Za-z]+//g" \
+          -e "s/-[Ee]xclude[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*//g" \
+          -e "s/-([Ii]nclude|[Ff]ilter)[[:space:]]+[\"']?\*(\.\*)?[\"']?([[:space:]]|\$)/ /g" \
+          -e "s/-([Ii]nclude|[Ff]ilter)[[:space:]]+$PV([[:space:]]*,[[:space:]]*$PV)*/-_/g" \
+          -e "s/>+[[:space:]]*$PV/ /g" \
+          -e 's/}/;/g' -e 's/,/ /g')"
+        seg "$SP" "$RMK"
+        # Có lọc tên (-Include, -Filter) thì không phải xoá cả cây.
+        SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|{])[^;&|{]* -_[^;&|{]*/\1/g')"
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSW}|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
+          hits=1
+          reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
+        fi
+      fi
+      # `gci | ri`: liệt kê cả thư mục rộng, không lọc tên, rồi xoá hết, có -Recurse ở một trong hai lệnh. Lấy trước các dòng có ống vào lệnh xoá: mẫu dài chậm
+      # trên grep của BSD.
+      SG=""
+      [ -n "$hits" ] || SG="$(LC_ALL=C text_grep "$SP" -Ei "\\|${S}*((%|foreach(-object)?)${S}*\\{${S}*)?(rm|ri|del|erase|rd|rmdir|remove-item)(${S}|[;&|)}\"']|\$)")"
+      [ -z "$SG" ] || SG="$(LC_ALL=C text_grep "$SG" -Eio -- "(^|[;&|({\"'])${S}*(gci|get-childitem|dir|ls)(${S}+(-(force|recurse|file|directory|hidden|path|literalpath|fo|r)(:\\\$true)?|${PST}|${PSW}))*${S}*\\|${S}*((%|foreach(-object)?)${S}*\\{${S}*)?(rm|ri|del|erase|rd|rmdir|remove-item)(${S}[^;&|]*|[;&|)}\"']|\$)")"
+      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${S}-r(e[a-z]*)?(:\\\$true)?${PSE}"; then
+        hits=1
+        reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
       fi
       ;;
   esac
@@ -1480,22 +1523,42 @@ if [ -z "$hits" ]; then
   esac
   shopt -u nocasematch
 fi
-# Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`). So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của
-# `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
+# Chạy thẳng script deploy của dự án (`./deploy.sh`, `bin/deploy prod`, `.\deploy.ps1`, `powershell -File deploy.ps1`).
+# So trên lệnh đã nối dòng: ở dạng giữ dòng, tham số của `git add \` ⏎ `scripts/deploy.sh` đứng đầu dòng như một lệnh.
 if [ -z "$hits" ]; then
-  case "$raw" in
-    */deploy*)
-      # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
-      dx1='?'
-      lt='<'
-      case "$raw" in *"$lt$lt"*) dx1="" ;; esac
-      seg "${joined:-$raw}" '/deploy'
-      if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
-        hits=1
-        reason="chạy script deploy"
-      fi
+  dps=""
+  case "$tool:$raw" in
+    PowerShell:*\\[dD]eploy*)
+      # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`.
+      dps="$(printf '%s\n' "${joined:-$raw}" | LC_ALL=C tr '\\' / | LC_ALL=C sed "s/&[[:space:]]*'/\& \"/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
       ;;
   esac
+  for dpl in "${joined:-$raw}" "$dps"; do
+    dx1='?'
+    [ "$dpl" != "$dps" ] || dx1=""
+    [ -n "$dpl" ] && [ -z "$hits" ] || continue
+    case "$dpl" in
+      *[pP][wWoO]*[dD]eploy*.ps1*)
+        seg "$dpl" 'deploy'
+        if LC_ALL=C text_grep "$SG" -Eiq -- "${BN}(powershell|pwsh)(\.exe)?(${S}+-[a-z]+(${S}+[^-[:space:];&|\"'][^[:space:];&|\"']*)?)*${S}+[\"']?([^[:space:]\"']*/)?deploy([_-][^[:space:]\"'/]*)?\.ps1${E}"; then
+          hits=1
+          reason="chạy script deploy"
+        fi
+        ;;
+    esac
+    case "$dpl" in
+      */[dD]eploy*)
+        # Có heredoc thì đòi đuôi .sh…: dòng `build/deploy` khi tạo .gitignore không phải lệnh.
+        lt='<'
+        case "$raw" in *"$lt$lt"*) dx1="" ;; esac
+        seg "$dpl" '/deploy'
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(^|[;&|(\`{]|${BQ})[[:space:]]*((${BA}|${BP})([[:space:]]+-[^[:space:];&|]*)*[[:space:]]+)*\"?(\\\$\\(dirname \"?\\\$[^)]*\\))?[^[:space:];&|\"'=()]*/deploy([_-][^./[:space:];&|\"']*)?(\\.(sh|bash|ps1))${dx1}[\"']?([[:space:];&|)<>]|\$)"; then
+          hits=1
+          reason="chạy script deploy"
+        fi
+        ;;
+    esac
+  done
 fi
 # gh api graphql: mutation thường viết nhiều dòng, xét cả lệnh.
 if [ -z "$hits" ]; then
