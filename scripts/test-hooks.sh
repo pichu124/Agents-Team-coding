@@ -1,8 +1,25 @@
 #!/usr/bin/env bash
 # Test hành vi của các hook trong .claude/hooks bằng input JSON giống như Claude Code gửi.
 # Guard được test với từng cách đọc JSON: auto (jq), python, sed (KIT_JSON_TOOL).
+# Chỉ trên CI (tách job Windows): KIT_HOOKS_PART=1/2 hay 2/2 chạy một nửa số ca của my_half (expect_guard, lệnh dài), xen kẽ theo thứ tự gọi. Hai nửa
+# cộng lại đủ mọi ca; các ca khác và sàn số ca "phải hỏi" có ở cả hai nửa.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+hooks_part="${KIT_HOOKS_PART:-}"
+unset KIT_HOOKS_PART
+case "$hooks_part" in
+  "") ;;
+  1/2 | 2/2)
+    if [ -z "${CI:-}" ]; then
+      printf '✘ hooks: KIT_HOOKS_PART chỉ dùng trên CI; ở máy thường test chạy đủ\n' >&2
+      exit 2
+    fi
+    ;;
+  *)
+    printf '✘ hooks: KIT_HOOKS_PART phải là 1/2 hoặc 2/2, không phải %s\n' "$hooks_part" >&2
+    exit 2
+    ;;
+esac
 root="$PWD"
 hooks="$root/.claude/hooks"
 # shellcheck source=SCRIPTDIR/../.claude/hooks/lib.sh
@@ -89,6 +106,8 @@ modes="auto sed"
 [ -n "$py" ] && modes="auto python sed"
 mode=auto
 ask_count=0
+guard_no=0
+guard_skip=0
 nl=$'\n'
 # bash 3.2 (macOS) tới 4.2 giữ dấu nháy của chuỗi thay trong "${x//a/"b"}" (ra "b" kèm nháy). BASH_COMPAT=42
 # bắt bash 4.3+ làm y như vậy, để máy Linux/Windows cũng bắt được lỗi chỉ lộ ra trên macOS.
@@ -107,11 +126,21 @@ guard_trace() {
 gt_count() {
   grep -cE -- "$1" "$tmp/gtrace.txt"
 }
+# my_half: ca này có thuộc nửa đang chạy không (KIT_HOOKS_PART; không đặt thì mọi ca). 1/2 lấy ca lẻ, 2/2 lấy ca chẵn. Gọi đúng
+# một lần cho mỗi ca, ở cả hai nửa: đặt sau một điều kiện phụ thuộc tốc độ máy thì hai nửa lệch nhau và sót ca.
+my_half() {
+  guard_no=$((guard_no + 1))
+  [ -z "$hooks_part" ] || [ $((guard_no % 2)) -eq $((${hooks_part%/2} % 2)) ] || {
+    guard_skip=$((guard_skip + 1))
+    return 1
+  }
+}
 # RUN=<hàm>: chạy guard qua hàm đó (nofile, nofile50: xem khối "không tạo được file tạm").
 expect_guard() {
   local want="$1" cmd="$2" dir="${3:-$work}" inp
-  inp="$(bash_input "$cmd" "$dir")"
   [ "$want" = ask ] && [ "$mode" = auto ] && ask_count=$((ask_count + 1))
+  my_half || return 0
+  inp="$(bash_input "$cmd" "$dir")"
   check_guard "$want" "$cmd" "$inp" ""
   # Lệnh có dấu nối dòng: guard nối dòng bằng ${x//a/b}, chạy thêm như bash 3.2-4.2.
   case "$mode:$bash42:$cmd" in auto:42:*"\\$nl"* | auto:42:*"\`$nl"*) check_guard "$want" "$cmd" "$inp" 42 ;; esac
@@ -3541,6 +3570,7 @@ for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp 
 done
 for mode in $modes; do
   for f in long-deploy long-push long-cont long-qcd long-qecho long-shc long-shcp long-qcdw long-pushw long-colon long-uni long-ghm long-pushc long-pppp long-gitx long-manycd long-manydot long-manycd6k long-manycdalt long-manygitc long-gitcq long-gitcexp long-gitcuq long-cduq long-manydotdot long-dotparts long-dotchain long-bscd long-qword long-qword490 long-basho long-bashou long-xassign long-xassignu long-xassigni long-xassigns long-xassigniq long-cdui long-cdus long-cdup long-uquote long-uquoteq long-xassignq long-uquoteqe long-cddq long-qwordu long-assign long-btbrace long-ansi long-ansiesc long-brace long-csv long-braceprod long-bracewords long-bracejson long-bracelines long-bracelinesm long-bracepre long-umix long-cdredir long-cdredira long-cdredirb long-cdredirc long-cdredird long-cdredire long-cdredirf long-cdredirg long-cdhtml long-cdattdup; do
+    my_half || continue
     # Locale UTF-8 (mặc định trên macOS và đa số Linux): phép cắt chuỗi của bash chậm hơn ở locale C nhiều lần.
     out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL="$mode" hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
     case "$out" in
@@ -4359,4 +4389,5 @@ if [ "$fails" -gt 0 ]; then
   printf '✘ hooks: %s/%s test đỏ\n' "$fails" "$((fails + pass))" >&2
   exit 1
 fi
+[ -z "$hooks_part" ] || printf '• hooks: phần %s, bỏ qua %s/%s ca chia đôi của phần kia\n' "$hooks_part" "$guard_skip" "$guard_no"
 printf '✔ hooks: %s test xanh\n' "$pass"

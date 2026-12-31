@@ -2180,6 +2180,17 @@ for v in "CI= KIT_INSTALL_PART=hooks" "CI= KIT_INSTALL_PART=rest" "CI=1 KIT_INST
   rc=$?
   assert "P3: $v phải đỏ → $out" [ "$rc" -eq 2 ]
 done
+for v in "CI= KIT_HOOKS_PART=1/2" "CI=1 KIT_HOOKS_PART=1" "CI=1 KIT_HOOKS_PART=3/2" "CI=1 KIT_HOOKS_PART=0/2"; do
+  # shellcheck disable=SC2086
+  out="$(env $v "$kit/scripts/test-hooks.sh" 2>&1)"
+  rc=$?
+  assert "P3: $v phải đỏ → $out" [ "$rc" -eq 2 ]
+done
+# Hai nửa của test-hooks: đủ cả hai ở job hooks lẫn install-hooks.
+for v in "hooks 1/2" "hooks 2/2" "install-hooks 1/2" "install-hooks 2/2"; do
+  got="$(grep -A 4 -E "^ +part: $v\$" "$kit/.github/workflows/check.yml" | grep -cE "^ +half: ${v#* }( |\$)")"
+  assert "P3: check.yml phải có job '$v' với half: ${v#* } (thấy $got)" [ "$got" -eq 1 ]
+done
 for v in hooks rest; do
   assert "P3: check.yml phải có job chạy phần install $v" grep -qE "^ +install: $v( |\$)" "$kit/.github/workflows/check.yml"
 done

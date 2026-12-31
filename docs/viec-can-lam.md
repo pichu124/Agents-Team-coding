@@ -17,7 +17,7 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard, phần còn lại.** Ngày 28/12 đã gộp mã trùng (bớt 81 dòng). Còn khoảng 88 dòng gộp được ở bộ đếm của vòng cd, ở cách giết grep và git quá giờ, và ở cách đếm byte: rủi ro cao hơn, lợi ít. Không thay các bước đọc dạng lạ bằng "không đọc được thì hỏi": dấu hiệu của chúng (`$X`, `${`, `$(`, `{a,b}`) có trong lệnh hằng ngày nên sẽ hỏi thừa, còn bỏ hẳn thì lệnh đang hỏi lọt qua (đã thử tắt 22 bước).
-- **Tách tiếp hai job `hooks` và `install-hooks` trên Windows CI.** Mỗi job mất 104–149 phút (26–30/12) và quyết định thời gian chờ CI. 30/12 nới trần từ 150 lên 240 phút vì hai lần liền bị huỷ. Chia `scripts/test-hooks.sh` làm hai nửa chạy song song thì chờ còn khoảng một nửa. Phải giữ: các nửa cộng lại đủ mọi ca, sàn `scripts/guard-ask-floor` vẫn kiểm trên tổng.
+- **Hạ lại trần 240 phút của job `portable`** khi đã có vài lần đo của các job chia đôi trên Windows (chia ngày 31/12, trước đó mỗi job 104–149 phút).
 
 ## 3. Chưa kiểm chứng được
 
