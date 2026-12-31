@@ -31,9 +31,31 @@ jobs:
       - name: Chạy đúng lệnh mà agent và Stop hook dùng
         run: ./scripts/check.sh
 
+  # Push lên main: cây file giống hệt bản đã xanh ở PR thì portable bỏ qua (scripts/ci-tree-tested.sh). Job check (Linux) và
+  # windows-powershell vẫn chạy.
+  tested:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      skip: ${{ steps.tree.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "skip=$(./scripts/ci-tree-tested.sh)" >> "$GITHUB_OUTPUT"
+
   # Máy của người dùng kit: macOS chỉ có /bin/bash 3.2, BSD grep và awk của hệ thống (PATH chỉ gồm thư
   # mục hệ thống, không lấy bash/grep của Homebrew), Windows chạy hook bằng Git Bash (gawk, core.autocrlf=true).
   portable:
+    needs: tested
+    # PR thì tested bị bỏ qua, tested lỗi thì skip rỗng: cả hai vẫn chạy đủ.
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:

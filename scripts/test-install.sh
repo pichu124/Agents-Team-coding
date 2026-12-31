@@ -2198,4 +2198,51 @@ for v in hooks rest; do
   assert "P3: check.yml phải có job chạy phần install $v" grep -qE "^ +install: $v( |\$)" "$kit/.github/workflows/check.yml"
 done
 
+# CI trên main: portable chỉ bỏ qua khi cây file của commit giống hệt đầu PR đã merge và đã xanh. Mọi trường hợp khác chạy đủ.
+ct="$tmp/ci-tree"
+mkdir -p "$ct"
+c40() { printf "%040d" "$1"; }
+cat > "$ct/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$2" in
+  */pulls) [ "$PULLS" != loi ] || exit 1; printf '%s\n' "$PULLS" ;;
+  *check.yml/runs\?head_sha=*event=pull_request*status=success*) [ "$GREEN" != loi ] || exit 1; echo "$GREEN" ;;
+  */compare/*...*) [ "$BEHIND" != loi ] || { echo '{"message":"Not Found"}'; exit 1; }; echo "$BEHIND" ;;
+  */commits/"$GITHUB_SHA") case "$4" in *parents*) printf '%040d\n' 9; exit ;; esac
+    [ "$TREE" != loi ] || { echo '{"message":"Not Found"}'; exit 1; }; echo "$TREE" ;;
+  */commits/*) echo "$HEAD_TREE" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$ct/gh"
+while IFS='|' read -r want tree pulls htree green behind name; do
+  got="$(PATH="$ct:$PATH" GITHUB_REPOSITORY=o/r GITHUB_SHA="$(c40 1)" TREE="$tree" PULLS="$pulls" HEAD_TREE="$htree" GREEN="$green" BEHIND="$behind" \
+    "$kit/scripts/ci-tree-tested.sh" 2>/dev/null)"
+  assert "ci-tree-tested ($name): chờ $want, thấy '$got'" [ "$got" = "$want" ]
+done <<EOF
+true|$(c40 7)|$(c40 2)|$(c40 7)|1|0|cây giống, PR đã xanh
+false|$(c40 7)|$(c40 2)|$(c40 7)|1|2|nhánh PR thiếu commit của main: CI của PR test cây trộn khác
+false|$(c40 7)|$(c40 2)|$(c40 7)|1|loi|không so được với main
+false|$(c40 7)|$(c40 2)|$(c40 8)|1|0|cây khác
+false|$(c40 7)|$(c40 2)|$(c40 7)|0|0|PR chưa xanh
+false|$(c40 7)||$(c40 7)|1|0|push thẳng, không qua PR
+false|loi|$(c40 2)|loi|1|0|không đọc được cây
+false|$(c40 7)|loi|$(c40 7)|1|0|không đọc được PR
+false|$(c40 7)|$(c40 2)|$(c40 7)|loi|0|không đọc được lượt CI
+false||$(c40 2)||1|0|cây rỗng ở cả hai
+EOF
+got="$(GITHUB_SHA='' "$kit/scripts/ci-tree-tested.sh" 2>/dev/null)"
+assert "ci-tree-tested (không có GITHUB_SHA): chờ false, thấy '$got'" [ "$got" = false ]
+# Phần nối trong check.yml: bỏ một dòng thì portable bị bỏ qua nhầm, hoặc luôn chạy mà không ai biết.
+while IFS= read -r l; do
+  assert "check.yml phải có dòng: $l" grep -qF -- "$l" "$kit/.github/workflows/check.yml"
+done <<'EOF'
+    if: ${{ github.event_name == 'push' }}
+      skip: ${{ steps.tree.outputs.skip }}
+      - id: tree
+        run: echo "skip=$(./scripts/ci-tree-tested.sh)" >> "$GITHUB_OUTPUT"
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
+EOF
+
 finish
