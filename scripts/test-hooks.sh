@@ -3138,6 +3138,11 @@ kubectl.exe delete ns x
 npx.cmd wrangler deploy
 firebase.cmd deploy
 gh.exe repo delete x
+ssh host "rm -rf / ; ./a/b.exe"
+wsl bash -c "rm -rf ~ && ./dist/app.exe"
+bash -c "wrangler deploy && ./dist/app.exe"
+gh api -X PUT repos/o/r/contents/setup.bat -f message=x
+gh api -X PUT "repos/o/r/contents/setup.bat" -f message=x
 aws.exe s3 rm s3://x --recursive
 gcloud.cmd run deploy
 twine.exe upload dist\*

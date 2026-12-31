@@ -1373,9 +1373,10 @@ budget
 cmd_all="$cmd"
 [ -z "$bt" ] || { cmd="$cmd$nl$bt"; cmd0="$cmd0$nl$bt"; }
 # Windows: `firebase.cmd`, `.\x\twine.exe`, `'C:\Program Files\nodejs\npm.cmd'` thành tên trần, để các luật dưới khỏi kể từng đuôi.
+# Thêm dạng này chứ không thay: đường dẫn trong nháy có thể là cả một lệnh (`ssh host "rm -rf / ; ./a/b.exe"`).
 case "$cmd" in
   *.[eE][xX][eE]* | *.[cC][mM][dD]* | *.[bB][aA][tT]*)
-    cmd="$(printf '%s\n' "$cmd" | LC_ALL=C sed -E \
+    cmd="$cmd$nl$(printf '%s\n' "$cmd" | LC_ALL=C sed -E \
       -e "s/[\"'][^\"']*[\\\\/]([A-Za-z0-9_-]+)\.([eE][xX][eE]|[cC][mM][dD]|[bB][aA][tT])[\"']/\\1/g" \
       -e "s/(^|[[:space:];&|(\"'])([^[:space:];&|(\"']*[\\\\/])?([A-Za-z0-9_-]+)\.([eE][xX][eE]|[cC][mM][dD]|[bB][aA][tT])([[:space:];&|)\"']|\$)/\\1\\3\\5/g")"
     ;;
