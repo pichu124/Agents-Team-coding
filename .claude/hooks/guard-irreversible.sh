@@ -1505,9 +1505,12 @@ if [ -z "$hits" ]; then
           -e "s/>+[[:space:]]*$PV/ /g" \
           -e 's/}/;/g' -e 's/,/ /g')"
         seg "$SP" "$RMK"
+        # Ở SP dấu phẩy là dấu cách: `dist,$HOME` lộ ra thư mục nhà. Chỉ với PowerShell, vì `{.,.}./x` của Bash cũng lộ ra `.`.
+        PSD="$PSW"
+        [ "$tool" != PowerShell ] || PSD="($PSW|$PST)"
         # Có lọc tên (-Include, -Filter) thì không phải xoá cả cây.
         SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|{])[^;&|{]* -_[^;&|{]*/\1/g')"
-        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?(${PSW}|${PST})|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSD}|${PSD}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
           hits=1
           reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
         fi

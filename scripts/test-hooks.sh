@@ -3151,6 +3151,7 @@ sudo mkfs.ext4 /dev/sdb1
 dd if=/dev/zero of=/dev/sda bs=1M
 [IO.Directory]::Delete("C:\Users\me", $true)
 [System.IO.Directory]::Delete('C:\src', 1)
+Remove-Item -Recurse dist,$HOME
 if (Test-Path x) { [IO.Directory]::Delete("$HOME", $true) }
 ssh host "rm -rf / ; ./a/b.exe"
 wsl bash -c "rm -rf ~ && ./dist/app.exe"
