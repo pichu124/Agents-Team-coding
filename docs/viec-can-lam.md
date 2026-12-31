@@ -17,7 +17,6 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 ## 2. Việc nên làm
 
 - **Rút gọn guard, phần còn lại.** Ngày 28/12 đã gộp mã trùng (bớt 81 dòng). Còn khoảng 88 dòng gộp được ở bộ đếm của vòng cd, ở cách giết grep và git quá giờ, và ở cách đếm byte: rủi ro cao hơn, lợi ít. Không thay các bước đọc dạng lạ bằng "không đọc được thì hỏi": dấu hiệu của chúng (`$X`, `${`, `$(`, `{a,b}`) có trong lệnh hằng ngày nên sẽ hỏi thừa, còn bỏ hẳn thì lệnh đang hỏi lọt qua (đã thử tắt 22 bước).
-- **Hạ lại trần 240 phút của job `portable`** khi đã có vài lần đo của các job chia đôi trên Windows (chia ngày 31/12, trước đó mỗi job 104–149 phút).
 
 ## 3. Chưa kiểm chứng được
 
@@ -29,7 +28,6 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 Đều là cách viết hiếm, chưa có kế hoạch vá. Guard cho qua:
 
 - **Push từ repo đang ở `main` qua một `cd` mà guard không đọc được:** tên lệnh là biến trong nháy kép hay sau phép gán (`X=cd; "$X" M && git push`, `A=1 $X M`, `command -- $X M`, trong nhánh `case`), chữ `cd` trong chuỗi đứng trước cd thật (`echo "cd q"; cd "a b"/../M; git push`), heredoc có dấu kết thúc viết kiểu `$'EOF'`.
-- **Lệnh cỡ 190 KB lặp `(Join-Path …)` hàng nghìn lần:** với awk BWK và bash 3.2, guard chạy quá 40 giây, tức quá timeout của hook nên lệnh chạy không hỏi (đo 30/12, có từ trước).
 - **Push nhầm repo:** `GIT_DIR` đặt trong file được `source` hay qua tên biến ghép, lệnh tự tạo file `.git` rồi push.
 - **Chữ lệnh bị xé sâu:** `git pu{x,{y,s},z}h --force`, `git pu$( (true) )sh --force`, `git pu"$X"sh --force`.
 - **Lệnh trong backtick của một chuỗi nháy đơn tới shell theo đường vòng:** `| bash` nằm ở dòng khác với chỗ mở nháy, ghi heredoc ra file rồi chạy file đó, `"bash" -c '…'`, `bash <(echo '…')`.

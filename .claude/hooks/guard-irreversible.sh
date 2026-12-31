@@ -580,6 +580,7 @@ PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(
 PSF='(-r[a-z]*(:\$true)?|/s)'
 PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
 rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
+rule "(${BN}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+[\"']?)(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?${S}+[a-z]:|diskpart(\.exe)?${S}+/s|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|mkfs(\.[a-z0-9]+)?${S}[^;&|]*/dev/|dd${S}[^;&|]*of=[\"']?/dev/([hsv]d|nvme|r?disk|mmcblk|mapper))" "xoá hoặc định dạng ổ đĩa"
 rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})|(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse(-client)?)${S}[^|&]*delete${S}+from${S}" "lệnh SQL xoá dữ liệu"
 rule "${B}dropdb${S}|prisma(@[^[:space:];&|]*)?${O}${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
@@ -1134,13 +1135,18 @@ cj_awk='{ k = length($0); while (k > 0 && substr($0, k, 1) == "\\") k--
   if ((length($0) - k) % 2) { b = b substr($0, 1, length($0) - 1); next }
   print b $0; b = "" }
 END { if (b != "") print b }'
-# ar_awk: che `((` (cả trong `$((`) thành __ khi nó mở số học thật (hai `)` khớp nằm liền nhau trên cùng dòng). In từng
-# đoạn, không nối chuỗi dài.
-ar_awk='{ n = length($0); q = 0; split("", cl)
-  for (i = 1; i <= n; i++) { c = substr($0, i, 1); if (c == "(") ps[++q] = i; else if (c == ")" && q) cl[ps[q--]] = i }
-  k = 1
-  for (i = 1; i < n; i++) if ((i in cl) && ((i + 1) in cl) && cl[i] == cl[i + 1] + 1) { printf "%s__", substr($0, k, i - k); k = i + 2; i++ }
-  print substr($0, k) }'
+# ar_awk: che `((` (cả trong `$((`) thành __ khi nó mở số học thật (hai `)` khớp nằm liền nhau trên cùng dòng). Đọc và in
+# theo khối 256 ký tự: substr trên cả dòng từng ký tự là bậc hai với awk BWK (40 KB `(Join-Path a b)` mất 3 giây mỗi lượt).
+ar_awk='function ch(i) { if (i <= lo || i > lo + 256) { lo = i - 1 - (i - 1) % 256; blk = substr($0, lo + 1, 256) }
+    return substr(blk, i - lo, 1) }
+  !/[(][(]/ || !/[)][)]/ { print; next }
+  { n = length($0); q = 0; split("", cl); lo = -256
+  for (i = 1; i <= n; i++) { c = ch(i); if (c == "(") ps[++q] = i; else if (c == ")" && q) cl[ps[q--]] = i }
+  o = ""; w = 0
+  for (i = 1; i <= n; i++) {
+    if ((i in cl) && ((i + 1) in cl) && cl[i] == cl[i + 1] + 1) { o = o "__"; i++ } else o = o ch(i)
+    if (++w == 256) { printf "%s", o; o = ""; w = 0 } }
+  print o }'
 # CWA: vị trí lệnh (đầu dòng, sau ; & | (, sau từ khoá hay lệnh đứng trước lệnh khác); CWW: từ có $ hay backtick ở đó.
 CWK='(then|do|else|elif|if|while|until|time|!|exec|eval|command|builtin|nohup|sudo|xargs|[{])'
 CWA="(^|[;&|(]|(^|[[:space:]])${CWK}[[:space:]])[[:space:]]*"
@@ -1488,6 +1494,7 @@ if [ -z "$hits" ]; then
         PV="(\"[^\"]*\"|'[^']*'|[^[:space:],;&|\"'{}()]+)"
         SP="$(printf '%s\n' "$cmd0" | LC_ALL=C sed -E "s/(^|[[:space:]])#[^\"']*\$//" | LC_ALL=C awk '{ printf "%s%s", $0, ($0 ~ /\|[ \t\r]*$/ ? " " : "\n") }' | LC_ALL=C sed -E \
           -e 's/\$\{([A-Za-z_:]+)\}/$\1/g' \
+          -e 's/\[([Ss]ystem\.)?[Ii][Oo]\.[Dd]irectory\]::[Dd]elete\(([^(),]*),[[:space:]]*(\$[Tt]rue|1)[[:space:]]*\)/;remove-item -recurse \2;/g' \
           -e 's/[A-Za-z]:[\\/]+[tT]([eE][mM])?[mM]?[pP]([^A-Za-z0-9_.-]|$)/_\2/g' \
           -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
           -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
@@ -1500,7 +1507,7 @@ if [ -z "$hits" ]; then
         seg "$SP" "$RMK"
         # Có lọc tên (-Include, -Filter) thì không phải xoá cả cây.
         SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|{])[^;&|{]* -_[^;&|{]*/\1/g')"
-        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSW}|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?(${PSW}|${PST})|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
           hits=1
           reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
         fi

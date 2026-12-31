@@ -3138,6 +3138,20 @@ kubectl.exe delete ns x
 npx.cmd wrangler deploy
 firebase.cmd deploy
 gh.exe repo delete x
+Format-Volume -DriveLetter D
+Get-Disk 1 | Clear-Disk -RemoveData -Confirm:$false
+Remove-Partition -DiskNumber 1 -PartitionNumber 2
+Initialize-Disk -Number 1
+format D: /q
+cmd /c "format.com D: /y"
+diskpart /s wipe.txt
+vssadmin delete shadows /all
+wsl --unregister Ubuntu
+sudo mkfs.ext4 /dev/sdb1
+dd if=/dev/zero of=/dev/sda bs=1M
+[IO.Directory]::Delete("C:\Users\me", $true)
+[System.IO.Directory]::Delete('C:\src', 1)
+if (Test-Path x) { [IO.Directory]::Delete("$HOME", $true) }
 ssh host "rm -rf / ; ./a/b.exe"
 wsl bash -c "rm -rf ~ && ./dist/app.exe"
 bash -c "wrangler deploy && ./dist/app.exe"
@@ -3188,6 +3202,17 @@ Get-Content .\deploy.ps1
 npm.cmd run build
 gh.exe pr view 1
 npx.cmd wrangler dev
+npm run format
+Get-Date -Format D:
+Get-Volume | Format-Table
+Get-Disk; Get-Partition -DiskNumber 1
+git commit -m "them format D: va Clear-Disk vao luat"
+wsl --list
+mkfs.ext4 disk.img
+dd if=/dev/sda of=backup.img
+dd if=/dev/zero of=/dev/null count=1
+[IO.Directory]::Delete("C:\src\app\dist", $true)
+[IO.Directory]::Delete("C:\src")
 aws.exe s3 ls
 & 'C:\Program Files\nodejs\npm.cmd' run build
 .\.venv\Scripts\python.exe -m pytest tests\test_deploy.py
@@ -3894,7 +3919,10 @@ long_deploy_glob() { # <đầu lệnh> <dòng> <số dòng>
 }
 long_deploy_glob "cat > a.js <<'EOF'" 'export const port = import(1); //' 3600 > "$tmp/long-globjs.json"
 long_deploy_glob "cat > a.bat <<'EOF'" 'cmd deploy ' 3400 > "$tmp/long-globcmd.json"
-for f in long-globjs long-globcmd; do
+# Bước che `((` từng gọi substr trên cả dòng cho từng ký tự: awk BWK (macOS) mất 3 giây mỗi lượt với 40 KB, quá 40 giây với 190 KB.
+printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"PowerShell","tool_input":{"command":"%s ri -r $a; git push --force"}}\n' \
+  "$work" "$(printf '$a = (Join-Path $PWD x);%.0s' $(seq 7000))" > "$tmp/long-joinpath.json"
+for f in long-globjs long-globcmd long-joinpath; do
   out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
   case "$out" in
     '{"hookSpecificOutput":{'*'"permissionDecision":"ask"'*'}}') ok ;;
