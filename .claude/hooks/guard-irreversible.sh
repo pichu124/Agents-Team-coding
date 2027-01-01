@@ -580,6 +580,9 @@ PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(
 PSF='(-r[a-z]*(:\$true)?|/s)'
 PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
 rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
+# Ổ đĩa: DK là thiết bị khối. Các lệnh xoá ổ đĩa khác ở dưới (so trên đoạn).
+DK="[\"']?/dev/([hsv]d|xvd|nvme|md[0-9]|r?disk|mmcblk|mapper)"
+rule "(^|[^|])[|]${S}+diskpart(\.exe)?${S}*(\$|[|>;&})]|[0-9]>)|>${S}*${DK}" "xoá hoặc định dạng ổ đĩa"
 rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})|(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse(-client)?)${S}[^|&]*delete${S}+from${S}" "lệnh SQL xoá dữ liệu"
 rule "${B}dropdb${S}|prisma(@[^[:space:];&|]*)?${O}${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
@@ -1134,13 +1137,18 @@ cj_awk='{ k = length($0); while (k > 0 && substr($0, k, 1) == "\\") k--
   if ((length($0) - k) % 2) { b = b substr($0, 1, length($0) - 1); next }
   print b $0; b = "" }
 END { if (b != "") print b }'
-# ar_awk: che `((` (cả trong `$((`) thành __ khi nó mở số học thật (hai `)` khớp nằm liền nhau trên cùng dòng). In từng
-# đoạn, không nối chuỗi dài.
-ar_awk='{ n = length($0); q = 0; split("", cl)
-  for (i = 1; i <= n; i++) { c = substr($0, i, 1); if (c == "(") ps[++q] = i; else if (c == ")" && q) cl[ps[q--]] = i }
-  k = 1
-  for (i = 1; i < n; i++) if ((i in cl) && ((i + 1) in cl) && cl[i] == cl[i + 1] + 1) { printf "%s__", substr($0, k, i - k); k = i + 2; i++ }
-  print substr($0, k) }'
+# ar_awk: che `((` (cả trong `$((`) thành __ khi nó mở số học thật (hai `)` khớp nằm liền nhau trên cùng dòng). Đọc và in
+# theo khối 256 ký tự: substr trên cả dòng từng ký tự là bậc hai với awk BWK (40 KB `(Join-Path a b)` mất 3 giây mỗi lượt).
+ar_awk='function ch(i) { if (i <= lo || i > lo + 256) { lo = i - 1 - (i - 1) % 256; blk = substr($0, lo + 1, 256) }
+    return substr(blk, i - lo, 1) }
+  !/[(][(]/ || !/[)][)]/ { print; next }
+  { n = length($0); q = 0; split("", cl); lo = -256
+  for (i = 1; i <= n; i++) { c = ch(i); if (c == "(") ps[++q] = i; else if (c == ")" && q) cl[ps[q--]] = i }
+  o = ""; w = 0
+  for (i = 1; i <= n; i++) {
+    if ((i in cl) && ((i + 1) in cl) && cl[i] == cl[i + 1] + 1) { o = o "__"; i++ } else o = o ch(i)
+    if (++w == 256) { printf "%s", o; o = ""; w = 0 } }
+  print o }'
 # CWA: vị trí lệnh (đầu dòng, sau ; & | (, sau từ khoá hay lệnh đứng trước lệnh khác); CWW: từ có $ hay backtick ở đó.
 CWK='(then|do|else|elif|if|while|until|time|!|exec|eval|command|builtin|nohup|sudo|xargs|[{])'
 CWA="(^|[;&|(]|(^|[[:space:]])${CWK}[[:space:]])[[:space:]]*"
@@ -1425,6 +1433,24 @@ if [ -n "$more" ]; then
 fi
 hits="$(LC_ALL=C dead_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
 grep_rc "$?"
+# Xoá hay định dạng ổ đĩa. DN là mọi thứ trong /dev trừ null. `format a: b` (YAML, văn xuôi) không phải lệnh format.
+if [ -z "$hits" ]; then
+  shopt -s nocasematch
+  case "$cmd" in
+    *format-volume* | *clear-disk* | *remove-partition* | *initialize-disk* | *format[[:space:]]* | *format.com* | *diskpart* | *vssadmin* | *wsl* | *mkfs* | *mkswap* | \
+      *wipefs* | *shred* | *blkdiscard* | *sgdisk* | *tee[[:space:]]* | *diskutil* | *of=/dev/* | *of=[\"\']/dev/*) dk=1 ;;
+    *) dk="" ;;
+  esac
+  shopt -u nocasematch
+  if [ -n "$dk" ]; then
+    DN='/dev/([^n]|n[^u])'
+    DC="(${BN}|(cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]|(powershell|pwsh)(\.exe)?${S}([^;&|]*${S})?-c[a-z]*)${S}+[\"']?)"
+    seg "$cmd" 'format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?[[:space:]]+(/|[a-z]:)|diskpart|vssadmin.*delete|wsl.*--unregister|(mkfs|mkswap|wipefs|shred|blkdiscard|sgdisk|dd|tee)[.[:space:]].*/dev/|diskutil.*(erase|partition)'
+    if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${DC}(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?(${S}+/[^[:space:];&|]+)*${S}+[a-z]:(${S}*([\"';&|)}<>]|[0-9]>|\$|/(fs:|[qyvp]([^a-z0-9_.-]|\$)))|${S}+/)|diskpart(\.exe)?(${S}+/s|${S}*<)|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|(mkfs(\.[a-z0-9]+)?|mkswap|shred|blkdiscard|wipefs${S}([^;&|]*${S})?(-[a-z]*[ao][^[:space:];&|]*|--all|--offset)|sgdisk${S}([^;&|]*${S})?(-[a-z]*[zogdnlrmt][^[:space:];&|]*|--(zap|clear|delete|new|load|replicate|mbrtogpt)))([^a-z0-9][^;&|]*)?${DN}|wipefs${S}+${DN}[^;&|]*${S}(-[a-z]*[ao]|--all|--offset)|sgdisk${S}+${DN}[^;&|]*${S}(-[a-z]*[zogdnlrmt][^[:space:];&|]*|--(zap|clear|delete|new|load|replicate|mbrtogpt))|tee${S}[^;&|]*${DK}|diskutil${S}+(erase|partition)|dd${S}[^;&|]*of=${DK})"; then
+      ask_exit "xoá hoặc định dạng ổ đĩa"
+    fi
+  fi
+fi
 if [ -z "$hits" ] && [ -n "$more" ]; then
   seg "$cmd" 'deploy|publish|release|gcloud|wrangler|firebase|supabase|convex|amplify|serverless|pulumi|tofu|terragrunt|railway|netlify|vercel|turbo|docker|podman|nerdctl|prisma|artisan|manage\.py|db:|redis-cli|gsutil|dropdb|checkout|switch|stash|(^|[^a-z0-9_])(eb|kamal|sst|cdk|sls|sam|copilot|gh|glab|aws|gem)[[:space:]@]'
   if [ -n "$SG" ]; then
@@ -1488,6 +1514,7 @@ if [ -z "$hits" ]; then
         PV="(\"[^\"]*\"|'[^']*'|[^[:space:],;&|\"'{}()]+)"
         SP="$(printf '%s\n' "$cmd0" | LC_ALL=C sed -E "s/(^|[[:space:]])#[^\"']*\$//" | LC_ALL=C awk '{ printf "%s%s", $0, ($0 ~ /\|[ \t\r]*$/ ? " " : "\n") }' | LC_ALL=C sed -E \
           -e 's/\$\{([A-Za-z_:]+)\}/$\1/g' \
+          -e 's/\[([Ss]ystem\.)?[Ii][Oo]\.[Dd]irectory\]::[Dd]elete\(([^(),]*),[[:space:]]*(\$[Tt]rue|1)[[:space:]]*\)/;remove-item -recurse \2;/g' \
           -e 's/[A-Za-z]:[\\/]+[tT]([eE][mM])?[mM]?[pP]([^A-Za-z0-9_.-]|$)/_\2/g' \
           -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
           -e "s/\\([Jj]oin-[Pp]ath[[:space:]]+(-[Pp]ath[[:space:]]+)?[\"']?(\\([^()]*\\)[^[:space:]()\"']*|[^[:space:]()\"']+)[\"']?[[:space:]]+(-[Cc]hild[Pp]ath[[:space:]]+)?[\"']?([^()\"']+)[\"']?\\)/\\2\\\\\\4/g" \
@@ -1498,9 +1525,12 @@ if [ -z "$hits" ]; then
           -e "s/>+[[:space:]]*$PV/ /g" \
           -e 's/}/;/g' -e 's/,/ /g')"
         seg "$SP" "$RMK"
+        # Ở SP dấu phẩy là dấu cách: `dist,$HOME` lộ ra thư mục nhà. Chỉ với PowerShell, vì `{.,.}./x` của Bash cũng lộ ra `.`.
+        PSD="$PSW"
+        [ "$tool" != PowerShell ] || PSD="($PSW|$PST)"
         # Có lọc tên (-Include, -Filter) thì không phải xoá cả cây.
         SG="$(printf '%s\n' "$SG" | LC_ALL=C sed -E 's/(^|[;&|{])[^;&|{]* -_[^;&|{]*/\1/g')"
-        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSW}|${PSW}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
+        if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "(${BX}(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?|${PSC})(${PSF}${S}+([^;&|]*${S})?${PSD}|${PSD}${S}+([^;&|]*${S})?${PSF})${PSE}"; then
           hits=1
           reason="xoá đệ quy thư mục rộng (PowerShell/cmd)"
         fi
