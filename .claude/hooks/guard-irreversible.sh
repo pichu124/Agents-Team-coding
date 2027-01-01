@@ -1420,6 +1420,15 @@ case "$cmd" in
       -e "s/(^|[[:space:];&|(\"'])([^[:space:];&|(\"']*[\\\\/])?([A-Za-z0-9_-]+)\.([eE][xX][eE]|[cC][mM][dD]|[bB][aA][tT])([[:space:];&|)\"']|\$)/\\1\\3\\5/g")"
     ;;
 esac
+# `Start-Process git -ArgumentList 'push','--force'`: thêm dòng `;git push --force` để các luật dưới đọc như lệnh thường.
+case "$cmd" in
+  *[sS][tT][aA][rR][tT]-[pP][rR][oO][cC][eE][sS][sS]* | *[sS][aA][pP][sS][[:space:]]*)
+    SPN='([sS][tT][aA][rR][tT]-[pP][rR][oO][cC][eE][sS][sS]|[sS][aA][pP][sS])[[:space:]]+'
+    cmd="$cmd$nl$(printf '%s\n' "$cmd" | LC_ALL=C sed -E -e "/$SPN/!d" -e "s/(^|[^A-Za-z0-9_-])$SPN/\\1;/g" \
+      -e "s/[][@(),\"']/ /g" -e 's/-([wW][iI][nN][dD][oO][wW][sS][tT][yY][lL][eE]|[vV][eE][rR][bB])[[:space:]:]+[A-Za-z]+//g' \
+      -e 's/-([fF][iI][lL][eE][pP][aA][tT][hH]|[aA][rR][gG][sS]|[aA][rR][gG][uU][mM][eE][nN][tT][lL][iI][sS][tT]|[wW][aA][iI][tT]|[nN][oO][nN][eE][wW][wW][iI][nN][dD][oO][wW]|[pP][aA][sS][sS][tT][hH][rR][uU])([[:space:]:]|$)/ /g')"
+    ;;
+esac
 # Các công cụ deploy, publish, cơ sở dữ liệu, API khác. Chỉ thêm luật khi lệnh có một chữ khoá của chúng.
 shopt -s nocasematch
 case "$cmd" in
@@ -1464,21 +1473,26 @@ if [ -n "$more" ]; then
 fi
 hits="$(LC_ALL=C dead_grep "$cmd" -Ei -m 1 "${rule_e[@]}")"
 grep_rc "$?"
-# Xoá hay định dạng ổ đĩa. DN là mọi thứ trong /dev trừ null. `format a: b` (YAML, văn xuôi) không phải lệnh format.
+# Xoá hay định dạng ổ đĩa, và lệnh xoá hẳn dữ liệu của hệ thống. DN là mọi thứ trong /dev trừ null. `format a: b` (YAML, văn xuôi) không phải lệnh format.
 if [ -z "$hits" ]; then
   shopt -s nocasematch
   case "$cmd" in
     *format-volume* | *clear-disk* | *remove-partition* | *initialize-disk* | *format[[:space:]]* | *format.com* | *diskpart* | *vssadmin* | *wsl* | *mkfs* | *mkswap* | \
-      *wipefs* | *shred* | *blkdiscard* | *sgdisk* | *tee[[:space:]]* | *diskutil* | *of=/dev/* | *of=[\"\']/dev/*) dk=1 ;;
+      *wipefs* | *shred* | *blkdiscard* | *sgdisk* | *tee[[:space:]]* | *diskutil* | *of=/dev/* | *of=[\"\']/dev/* | \
+      *robocopy* | *clear-recyclebin* | *crontab* | *reg[[:space:]]* | *reg.exe* | *[[:space:]\"\']/dev/*) dk=1 ;;
     *) dk="" ;;
   esac
   shopt -u nocasematch
   if [ -n "$dk" ]; then
     DN='/dev/([^n]|n[^u])'
     DC="(${BN}|(cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]|(powershell|pwsh)(\.exe)?${S}([^;&|]*${S})?-c[a-z]*)${S}+[\"']?)"
-    seg "$cmd" 'format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?[[:space:]]+(/|[a-z]:)|diskpart|vssadmin.*delete|wsl.*--unregister|(mkfs|mkswap|wipefs|shred|blkdiscard|sgdisk|dd|tee)[.[:space:]].*/dev/|diskutil.*(erase|partition)'
+    seg "$cmd" 'format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?[[:space:]]+(/|[a-z]:)|diskpart|vssadmin.*delete|wsl.*--unregister|(mkfs|mkswap|wipefs|shred|blkdiscard|sgdisk|dd|tee|cp|mv)[.[:space:]].*/dev/|diskutil.*(erase|partition)|robocopy.*/(mir|purge)|clear-recyclebin|crontab.*-|reg(\.exe)?[[:space:]]+delete'
     if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${DC}(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?(${S}+/[^[:space:];&|]+)*${S}+[a-z]:(${S}*([\"';&|)}<>]|[0-9]>|\$|/(fs:|[qyvp]([^a-z0-9_.-]|\$)))|${S}+/)|diskpart(\.exe)?(${S}+/s|${S}*<)|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|(mkfs(\.[a-z0-9]+)?|mkswap|shred|blkdiscard|wipefs${S}([^;&|]*${S})?(-[a-z]*[ao][^[:space:];&|]*|--all|--offset)|sgdisk${S}([^;&|]*${S})?(-[a-z]*[zogdnlrmt][^[:space:];&|]*|--(zap|clear|delete|new|load|replicate|mbrtogpt)))([^a-z0-9][^;&|]*)?${DN}|wipefs${S}+${DN}[^;&|]*${S}(-[a-z]*[ao]|--all|--offset)|sgdisk${S}+${DN}[^;&|]*${S}(-[a-z]*[zogdnlrmt][^[:space:];&|]*|--(zap|clear|delete|new|load|replicate|mbrtogpt))|tee${S}[^;&|]*${DK}|diskutil${S}+(erase|partition)|dd${S}[^;&|]*of=${DK})"; then
       ask_exit "xoá hoặc định dạng ổ đĩa"
+    fi
+    # cp, mv: chỉ khi ổ đĩa là đích (từ cuối), `cp /dev/sda x.img` là sao lưu.
+    if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${DC}((cp|mv)${S}([^;&|]*${S})?${DK}[^[:space:];&|<>]*[[:space:]]*([;&|<>)]|[0-9]>|\$)|robocopy(\.exe)?${S}[^;&|]*${S}[\"']?/+(mir|purge)${E}|clear-recyclebin${E}|crontab${S}([^;&|]*${S})?-[a-z]*r[a-z]*${E}|reg(\.exe)?${S}+delete${E})"; then
+      ask_exit "ghi đè ổ đĩa hoặc xoá hẳn dữ liệu (robocopy /MIR, registry, thùng rác, crontab)"
     fi
   fi
 fi
