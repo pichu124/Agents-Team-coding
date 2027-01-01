@@ -582,7 +582,7 @@ PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|re
 rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
 # Ổ đĩa: DK là thiết bị khối. Các lệnh xoá ổ đĩa khác ở dưới (so trên đoạn).
 DK="[\"']?/dev/([hsv]d|xvd|nvme|md[0-9]|r?disk|mmcblk|mapper)"
-rule "(^|[^|])[|]${S}+diskpart(\.exe)?${S}*(\$|[|>])|>${S}*${DK}" "xoá hoặc định dạng ổ đĩa"
+rule "(^|[^|])[|]${S}+diskpart(\.exe)?${S}*(\$|[|>;&})]|[0-9]>)|>${S}*${DK}" "xoá hoặc định dạng ổ đĩa"
 rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})|(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse(-client)?)${S}[^|&]*delete${S}+from${S}" "lệnh SQL xoá dữ liệu"
 rule "${B}dropdb${S}|prisma(@[^[:space:];&|]*)?${O}${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
@@ -1446,7 +1446,7 @@ if [ -z "$hits" ]; then
     DN='/dev/([^n]|n[^u])'
     DC="(${BN}|(cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]|(powershell|pwsh)(\.exe)?${S}([^;&|]*${S})?-c[a-z]*)${S}+[\"']?)"
     seg "$cmd" 'format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?[[:space:]]+(/|[a-z]:)|diskpart|vssadmin.*delete|wsl.*--unregister|(mkfs|mkswap|wipefs|shred|blkdiscard|sgdisk|dd|tee)[.[:space:]].*/dev/|diskutil.*(erase|partition)'
-    if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${DC}(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?(${S}+/[^[:space:];&|]+)*${S}+[a-z]:(${S}*([\"';&|)}<>]|[0-9]>|\$|/[qyvp]([[:space:]:;&|)\"']|\$))|${S}+/)|diskpart(\.exe)?(${S}+/s|${S}*<)|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|(mkfs(\.[a-z0-9]+)?|mkswap|shred|blkdiscard|wipefs${S}([^;&|]*${S})?(-[a-z]*[ao][a-z]*|--all|--offset)|sgdisk${S}([^;&|]*${S})?(-[zogdn]|--(zap|clear|delete|new)))([^a-z0-9][^;&|]*)?${DN}|wipefs${S}+${DN}[^;&|]*${S}(-[a-z]*[ao]|--all|--offset)|sgdisk${S}+${DN}[^;&|]*${S}(-[zogdn]|--(zap|clear|delete|new))|tee${S}[^;&|]*${DK}|diskutil${S}+(erase|partition)|dd${S}[^;&|]*of=${DK})"; then
+    if [ -n "$SG" ] && LC_ALL=C text_grep "$SG" -Eiq -- "${DC}(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?(${S}+/[^[:space:];&|]+)*${S}+[a-z]:(${S}*([\"';&|)}<>]|[0-9]>|\$|/(fs:|[qyvp]([^a-z0-9_.-]|\$)))|${S}+/)|diskpart(\.exe)?(${S}+/s|${S}*<)|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|(mkfs(\.[a-z0-9]+)?|mkswap|shred|blkdiscard|wipefs${S}([^;&|]*${S})?(-[a-z]*[ao][^[:space:];&|]*|--all|--offset)|sgdisk${S}([^;&|]*${S})?(-[a-z]*[zogdnlrmt][^[:space:];&|]*|--(zap|clear|delete|new|load|replicate|mbrtogpt)))([^a-z0-9][^;&|]*)?${DN}|wipefs${S}+${DN}[^;&|]*${S}(-[a-z]*[ao]|--all|--offset)|sgdisk${S}+${DN}[^;&|]*${S}(-[a-z]*[zogdnlrmt][^[:space:];&|]*|--(zap|clear|delete|new|load|replicate|mbrtogpt))|tee${S}[^;&|]*${DK}|diskutil${S}+(erase|partition)|dd${S}[^;&|]*of=${DK})"; then
       ask_exit "xoá hoặc định dạng ổ đĩa"
     fi
   fi

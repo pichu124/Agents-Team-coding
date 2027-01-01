@@ -3152,6 +3152,13 @@ diskpart < wipe.txt
 sudo wipefs -a /dev/sdb
 sudo wipefs -af /dev/sdb
 sudo sgdisk /dev/sda -Z
+sudo sgdisk -og /dev/sda
+sudo sgdisk -d1 /dev/sda
+sudo sgdisk -n1:1M:+512M -t1:EF00 /dev/sda
+sudo sgdisk --load-backup=t.bin /dev/sda
+wipefs -o0x1fe /dev/sdb
+format D:/q/y
+echo "clean" | diskpart; exit
 sudo shred -n 1 /dev/sda
 sudo sgdisk --zap-all /dev/sda
 sudo blkdiscard /dev/nvme0n1
@@ -3231,6 +3238,7 @@ shred -u secret.txt 2>/dev/null
 format a: b
 sudo wipefs -n /dev/sdb
 sudo sgdisk -p /dev/sda
+sudo sgdisk --backup=t.bin /dev/sda
 diskutil list
 cat a > /dev/stdout
 Get-Date -Format D:
