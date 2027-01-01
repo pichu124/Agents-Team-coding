@@ -3140,9 +3140,18 @@ firebase.cmd deploy
 gh.exe repo delete x
 Format-Volume -DriveLetter D
 format /q D:
+echo Y| format D: > nul
+cmd /c "format D: > nul"
+format D:/q
+if ($ok) { format D: }
+format D: 2>nul
+cat x | sudo tee /dev/sda
+echo "clean" | diskpart.exe > log.txt
 powershell -Command Format-Volume -DriveLetter D
 diskpart < wipe.txt
 sudo wipefs -a /dev/sdb
+sudo wipefs -af /dev/sdb
+sudo sgdisk /dev/sda -Z
 sudo shred -n 1 /dev/sda
 sudo sgdisk --zap-all /dev/sda
 sudo blkdiscard /dev/nvme0n1
@@ -3220,6 +3229,8 @@ mkfs.ext4 -F disk.img > /dev/null
 ./format D:\x\y.txt
 shred -u secret.txt 2>/dev/null
 format a: b
+sudo wipefs -n /dev/sdb
+sudo sgdisk -p /dev/sda
 diskutil list
 cat a > /dev/stdout
 Get-Date -Format D:
