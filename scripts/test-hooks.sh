@@ -3023,17 +3023,33 @@ for c in "if true; then${nl}echo \"git push --force\"${nl}fi | sh" "while true; 
   "gh pr create --body \"\$(cat <<EOF${nl}\$(npm publish)${nl}EOF${nl})\"" "gh pr create --body \"\$(cat <<'EOF'${nl}x${nl}EOF${nl}git push --force)\""; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
-# Đường vòng đọc lại chữ đã in (reviewer PR #205; bốn ca đầu từng lọt cả với grep).
+# Đường vòng đọc lại chữ đã in (reviewer PR #205; vài ca từng lọt cả với grep). Chặn từng cách
+# thì luôn sót biến thể, nên mọi lệnh đi kèm echo và gh pr create phải thuộc danh sách known() của PLAIN.
 for c in "coproc {${nl}echo \"git push --force\"${nl}}${nl}read x <&\$COPROC; \$x" \
   "shopt -s expand_aliases${nl}declare 'BASH_ALIASES[echo]=eval'${nl}echo \"npm publish\"" \
   "shopt -s expand_aliases${nl}declare 'BASH_ALIASES[grep]=eval'${nl}grep \"npm publish\"" \
   'echo "x npm publish y"; set -- $BASH_EXECUTION_STRING; $3 $4' \
   "set -o history -o histexpand${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" "set -o history; set -H${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" \
   'echo "npm publish"; read x < /dev/stdout; $x' 'echo "npm publish"; read x < /proc/self/fd/1; $x' 'echo "npm publish"; read x < /dev/fd/1; $x' \
+  "set -o history; builtin set -H${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" "set -o history${nl}echo \"x npm publish y\"${nl}history -w h.txt${nl}while read a b c d; do \$b \$c; done < h.txt" \
+  'echo "npm publish"; read x < //dev/stdout; $x' 'P=/dev/stdout; echo "npm publish"; read x < $P; $x' 'echo "npm publish"; read x < /d*/stdout; $x' \
+  'cd /dev; echo "npm publish"; read x < stdout; $x' 'echo "npm publish"; rbash /dev/stdout' 'echo "x:;npm publish"; make -f /dev/stdout' \
+  'echo "npm publish"; python3 //dev/./stdout' 'echo "npm publish"; cp /dev/stdout x.sh; ./x.sh' 'gh pr create -t x --body "npm publish"; VISUAL=sh gh pr view' \
+  "declare 'BASH_CMDS[grep]=/bin/rbash'; grep -c \"npm publish\"" \
   'gh pr create -t x --body "npm publish"; GH_FORCE_TTY=1 GH_PAGER=sh gh pr view' 'gh config set pager sh; gh pr create -t x --body "npm publish"; gh pr view'; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
-expect_guard allow 'echo "npm publish"; GIT_PAGER=cat git log -1; cat < a.md' "$tmp/dec feat"
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+npm run build && npm test && echo "xong, chưa npm publish"
+./scripts/check.sh 2>&1 | tail -5; echo "exit $?; đừng git push --force"
+git fetch origin && git status && echo "chưa git push origin main"
+mkdir -p a && cp x a/ && ls a && echo "chưa terraform destroy"
+gh pr create --draft --title "x" --body "npm publish" && gh pr view 3
+set +H; git commit -m "fix: git push --force"
+git commit -m "fix: git push --force" && GIT_EDITOR=true git rebase --continue
+gh config get git_protocol; grep -rn "npm publish" docs
+grep -rn "coproc" docs; git commit -m "fix: BASH_EXECUTION_STRING va git push --force"
+EOF
 # Lệnh kèm theo here-doc chỉ nhận option đã biết là vô hại: option chạy lệnh khác hay ghi ra file thì hỏi (reviewer).
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "cat > t.md <<'E'${nl}npm publish${nl}E${nl}$c" "$tmp/dec feat"; done <<'EOF'
 rg --pre=sh x t.md
