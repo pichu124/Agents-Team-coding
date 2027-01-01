@@ -801,7 +801,7 @@ EOF
   expect_guard ask "bash -e\"\$(:)\" \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
   expect_guard ask "bash -o err\$()exit \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
   expect_guard ask "bash -O ext\${X}glob \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
-  expect_guard ask "gh pr create --title \"fix zsh\" --body \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
+  expect_guard allow "gh pr create --title \"fix zsh\" --body \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
   # Reviewer PR #63 lần 3: cờ xé bởi cả nháy lẫn $(…), ${…}, \ nối dòng, $'…', {a,}: luật đọc dzq đã bỏ nháy như dq.
   expect_guard ask "bash -\"e\"\$() \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
   expect_guard ask "bash '-o'\$() errexit \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
@@ -828,7 +828,7 @@ EOF
   expect_guard ask "y=\$[ \$(echo \${x:+(}1) << 2 ]${nl}echo '\`'; c\`:\`d '$on_main' && git push"
   # Tên shell nằm trong chuỗi có nháy (tiêu đề PR, commit message) rồi tới cờ "$(…)": hỏi thừa có chủ ý, vì luật tên shell
   # đọc dx/dz (bỏ hết nháy) để không lọt các ca ở trên (docs/viec-can-lam.md 4.10).
-  expect_guard ask "git push -u origin feat/x && gh pr create --title \"fix(guard): support zsh\" --body \"\$(cat <<'EOF'${nl}## Summary${nl}- x${nl}EOF${nl})\""
+  expect_guard allow "git push -u origin feat/x && gh pr create --title \"fix(guard): support zsh\" --body \"\$(cat <<'EOF'${nl}## Summary${nl}- x${nl}EOF${nl})\""
   # (nội dung git commit -m thì không xét nữa: nới lỏng có chủ ý, 25/12)
   expect_guard allow "git commit -m \"fix: support fish\" -m \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
   expect_guard ask "echo \"using zsh\" \"\$(git rev-parse HEAD)\" && git push origin feat/x"
@@ -2926,7 +2926,6 @@ git commit -m "git push --force"; $_
 git commit -m "git push --force" && "${_}"
 git commit -m x -m "npm publish"; env ${_#x}
 bash -c 'grep x a; npm publish'
-echo "npm publish"
 git grep -O"npm publish" x
 EOF
 for c in "cat > t.sh <<'E'${nl}git push --force${nl}E" "cat > t.py <<'E'${nl}git push --force${nl}E" "cat > t.md <<E${nl}\$(git push --force)${nl}E" \
@@ -2942,6 +2941,86 @@ for c in "cat > t.sh <<'E'${nl}git push --force${nl}E" "cat > t.py <<'E'${nl}git
   "cat > \"\$F.md\" <<'E'${nl}git push --force${nl}E" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}make" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}git -c alias.x='!sh t.md' x" \
   "cat > t.md <<'E'${nl}git push --force${nl}E${nl}git config core.pager 'sh t.md'; git log" "(cat > t.md <<'E'${nl}git push --force${nl}E${nl})" \
   "cat > t.md <<'E'${nl}git push --force" "echo <<'E' > t.md${nl}git push --force${nl}E" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}ln -sf t.md x; ./x"; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# NỚI LỎNG 1/1/2027 (quyết định của người dùng): chữ trong nháy của echo; tiêu đề và nội dung của gh pr create.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+echo "npm publish"
+echo 'git push --force' && ls
+echo -e "Bước tiếp: terraform destroy\n" "rm -rf /"
+echo "=== git push --force ===" && git status
+npm test && echo "sẵn sàng npm publish" || echo "hỏng, đừng git push --force"
+echo "wipefs -a /dev/sdb" >&2
+echo "kubectl delete ns $NS" | tail -1
+git push origin feat/z 2>&1 | tail -3; echo "không git push origin main"
+gh pr create --draft --title "docs: git push --force" --body "Sau merge: npm publish"
+gh pr create -d -t "x" -b 'git merge main; rm -rf /' -B main -H feat/z
+gh pr create --title="npm publish" --body="terraform destroy" --label docs
+git push -u origin feat/z && gh pr create --draft --title "x" --body "git reset --hard" 2>&1 | tail -1
+EOF
+expect_guard allow "git push -u origin feat/z && gh pr create --draft --title \"fix: x\" --body \"\$(cat <<'EOF'
+Trước đây git push --force không bị hỏi.
+
+- npm publish; rm -rf /
+EOF
+)\"" "$tmp/dec feat"
+# Vẫn phải hỏi: lệnh thật đứng cạnh, chữ đó tới được một shell hay một file, lệnh không phải echo và gh pr create.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+echo "x"; git push --force
+echo "x" && npm publish
+echo "git push --force" | bash
+echo "git push --force" | sh -s
+echo "git push --force" | tee x.sh; ./x.sh
+echo "npm publish" | xargs -I{} sh -c '{}'
+echo "git push --force" > x.sh; ./x.sh
+echo "git push --force" > x.sh && bash x.sh
+echo "git push --force" >> .husky/pre-commit; git commit -m x
+echo "git push --force" > t.md; ./t.md
+echo "git push --force" | cat > x.sh; ./x.sh
+echo "git push --force" >& x.sh; ./x.sh
+echo "git push --force" 3> x.sh >&3; ./x.sh
+exec 3> x.sh; echo "git push --force" >&3; ./x.sh
+exec > x.sh; echo "git push --force"; ./x.sh
+echo "x $(git push --force)"
+echo "x `git push --force`"
+echo "a\" ; git push --force ; echo \""; git push --force
+echo 'a\'; git push --force; echo 'b'
+echo $'a\'; git push --force; echo \'b'
+eval "$(echo "git push --force")"
+X=$(echo "git push --force"); $X
+bash <(echo "git push --force")
+bash <<< "$(echo "git push --force")"
+alias echo=eval; echo "git push --force"
+function echo { eval "$1"; }; echo "git push --force"
+echo() { eval "$1"; }; echo "git push --force"
+echo "git push --force"; $_
+echo "git push --force"; "${_}"
+echo "git push --force"; $BASH_COMMAND
+"echo" "git push --force"; $1
+if true; then echo "git push --force"; fi | sh
+env echo "x"; npm publish
+bash -c "echo x; git push --force"
+ssh host "echo x; rm -rf /"
+gh pr create --title "x" --body "y" && git push --force
+gh pr create --title "x" --body "y"; gh pr merge 3
+gh pr create --body "$(git push --force)"
+gh pr create --body "npm publish" && gh pr view --json body -q .body | sh
+gh pr create --body "npm publish" && gh pr view --json body -q .body > x.sh; ./x.sh
+gh pr create --body "git push --force" && bash -c "$(gh pr view -q .body)"
+EDITOR=sh gh pr create -e --body "npm publish"
+gh pr create --editor --body "npm publish"
+gh pr create --body-file <(npm publish)
+gh pr comment 3 --body "npm publish"
+gh issue create --body "npm publish"
+gh $X create --body "npm publish"
+gh pr create $X "npm publish"
+gh pr merge 3 --body "x"
+alias gh=eval; gh pr create --body "npm publish"
+function gh { eval "$4"; }; gh pr create --body "npm publish"
+EOF
+for c in "if true; then${nl}echo \"git push --force\"${nl}fi | sh" "while true; do${nl}echo \"git push --force\"${nl}done > x.sh; ./x.sh" \
+  "{${nl}echo \"git push --force\"${nl}} > x.sh; ./x.sh" "echo \"x${nl}\"; git push --force; echo \"${nl}y\"" \
+  "gh pr create --body \"\$(cat <<EOF${nl}\$(npm publish)${nl}EOF${nl})\"" "gh pr create --body \"\$(cat <<'EOF'${nl}x${nl}EOF${nl}git push --force)\""; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
 # Lệnh kèm theo here-doc chỉ nhận option đã biết là vô hại: option chạy lệnh khác hay ghi ra file thì hỏi (reviewer).
