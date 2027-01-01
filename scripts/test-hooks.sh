@@ -801,7 +801,7 @@ EOF
   expect_guard ask "bash -e\"\$(:)\" \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
   expect_guard ask "bash -o err\$()exit \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
   expect_guard ask "bash -O ext\${X}glob \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
-  expect_guard ask "gh pr create --title \"fix zsh\" --body \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
+  expect_guard allow "gh pr create --title \"fix zsh\" --body \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
   # Reviewer PR #63 lần 3: cờ xé bởi cả nháy lẫn $(…), ${…}, \ nối dòng, $'…', {a,}: luật đọc dzq đã bỏ nháy như dq.
   expect_guard ask "bash -\"e\"\$() \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
   expect_guard ask "bash '-o'\$() errexit \$(echo \$(echo -c)) 'cd '\\''$on_main'\\'' && git push'"
@@ -828,7 +828,7 @@ EOF
   expect_guard ask "y=\$[ \$(echo \${x:+(}1) << 2 ]${nl}echo '\`'; c\`:\`d '$on_main' && git push"
   # Tên shell nằm trong chuỗi có nháy (tiêu đề PR, commit message) rồi tới cờ "$(…)": hỏi thừa có chủ ý, vì luật tên shell
   # đọc dx/dz (bỏ hết nháy) để không lọt các ca ở trên (docs/viec-can-lam.md 4.10).
-  expect_guard ask "git push -u origin feat/x && gh pr create --title \"fix(guard): support zsh\" --body \"\$(cat <<'EOF'${nl}## Summary${nl}- x${nl}EOF${nl})\""
+  expect_guard allow "git push -u origin feat/x && gh pr create --title \"fix(guard): support zsh\" --body \"\$(cat <<'EOF'${nl}## Summary${nl}- x${nl}EOF${nl})\""
   # (nội dung git commit -m thì không xét nữa: nới lỏng có chủ ý, 25/12)
   expect_guard allow "git commit -m \"fix: support fish\" -m \"\$(cat <<'EOF'${nl}body${nl}EOF${nl})\" && git push origin feat/x"
   expect_guard ask "echo \"using zsh\" \"\$(git rev-parse HEAD)\" && git push origin feat/x"
@@ -2926,7 +2926,6 @@ git commit -m "git push --force"; $_
 git commit -m "git push --force" && "${_}"
 git commit -m x -m "npm publish"; env ${_#x}
 bash -c 'grep x a; npm publish'
-echo "npm publish"
 git grep -O"npm publish" x
 EOF
 for c in "cat > t.sh <<'E'${nl}git push --force${nl}E" "cat > t.py <<'E'${nl}git push --force${nl}E" "cat > t.md <<E${nl}\$(git push --force)${nl}E" \
@@ -2944,6 +2943,113 @@ for c in "cat > t.sh <<'E'${nl}git push --force${nl}E" "cat > t.py <<'E'${nl}git
   "cat > t.md <<'E'${nl}git push --force" "echo <<'E' > t.md${nl}git push --force${nl}E" "cat > t.md <<'E'${nl}git push --force${nl}E${nl}ln -sf t.md x; ./x"; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
+# NỚI LỎNG 1/1/2027 (quyết định của người dùng): chữ trong nháy của echo; tiêu đề và nội dung của gh pr create.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+echo "npm publish"
+echo 'git push --force' && ls
+echo -e "Bước tiếp: terraform destroy\n" "rm -rf /"
+echo "=== git push --force ===" && git status
+npm test && echo "sẵn sàng npm publish" || echo "hỏng, đừng git push --force"
+echo "wipefs -a /dev/sdb" >&2
+echo "kubectl delete ns $NS" | tail -1
+git push origin feat/z 2>&1 | tail -3; echo "không git push origin main"
+gh pr create --draft --title "docs: git push --force" --body "Sau merge: npm publish"
+gh pr create -d -t "x" -b 'git merge main; rm -rf /' -B main -H feat/z
+gh pr create --title="npm publish" --body="terraform destroy" --label docs
+git push -u origin feat/z && gh pr create --draft --title "x" --body "git reset --hard" 2>&1 | tail -1
+EOF
+expect_guard allow "git push -u origin feat/z && gh pr create --draft --title \"fix: x\" --body \"\$(cat <<'EOF'
+Trước đây git push --force không bị hỏi.
+
+- npm publish; rm -rf /
+EOF
+)\"" "$tmp/dec feat"
+# Vẫn phải hỏi: lệnh thật đứng cạnh, chữ đó tới được một shell hay một file, lệnh không phải echo và gh pr create.
+while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+echo "x"; git push --force
+echo "x" && npm publish
+echo "git push --force" | bash
+echo "git push --force" | sh -s
+echo "git push --force" | tee x.sh; ./x.sh
+echo "npm publish" | xargs -I{} sh -c '{}'
+echo "git push --force" > x.sh; ./x.sh
+echo "git push --force" > x.sh && bash x.sh
+echo "git push --force" >> .husky/pre-commit; git commit -m x
+echo "git push --force" > t.md; ./t.md
+echo "git push --force" | cat > x.sh; ./x.sh
+echo "git push --force" >& x.sh; ./x.sh
+echo "git push --force" 3> x.sh >&3; ./x.sh
+exec 3> x.sh; echo "git push --force" >&3; ./x.sh
+exec > x.sh; echo "git push --force"; ./x.sh
+echo "x $(git push --force)"
+echo "x `git push --force`"
+echo "a\" ; git push --force ; echo \""; git push --force
+echo 'a\'; git push --force; echo 'b'
+echo $'a\'; git push --force; echo \'b'
+eval "$(echo "git push --force")"
+X=$(echo "git push --force"); $X
+bash <(echo "git push --force")
+bash <<< "$(echo "git push --force")"
+alias echo=eval; echo "git push --force"
+function echo { eval "$1"; }; echo "git push --force"
+echo() { eval "$1"; }; echo "git push --force"
+echo "git push --force"; $_
+echo "git push --force"; "${_}"
+echo "git push --force"; $BASH_COMMAND
+"echo" "git push --force"; $1
+if true; then echo "git push --force"; fi | sh
+env echo "x"; npm publish
+bash -c "echo x; git push --force"
+ssh host "echo x; rm -rf /"
+gh pr create --title "x" --body "y" && git push --force
+gh pr create --title "x" --body "y"; gh pr merge 3
+gh pr create --body "$(git push --force)"
+gh pr create --body "npm publish" && gh pr view --json body -q .body | sh
+gh pr create --body "npm publish" && gh pr view --json body -q .body > x.sh; ./x.sh
+gh pr create --body "git push --force" && bash -c "$(gh pr view -q .body)"
+EDITOR=sh gh pr create -e --body "npm publish"
+gh pr create --editor --body "npm publish"
+gh pr create --body-file <(npm publish)
+gh pr comment 3 --body "npm publish"
+gh issue create --body "npm publish"
+gh $X create --body "npm publish"
+gh pr create $X "npm publish"
+gh pr merge 3 --body "x"
+alias gh=eval; gh pr create --body "npm publish"
+function gh { eval "$4"; }; gh pr create --body "npm publish"
+EOF
+for c in "if true; then${nl}echo \"git push --force\"${nl}fi | sh" "while true; do${nl}echo \"git push --force\"${nl}done > x.sh; ./x.sh" \
+  "{${nl}echo \"git push --force\"${nl}} > x.sh; ./x.sh" "echo \"x${nl}\"; git push --force; echo \"${nl}y\"" \
+  "gh pr create --body \"\$(cat <<EOF${nl}\$(npm publish)${nl}EOF${nl})\"" "gh pr create --body \"\$(cat <<'EOF'${nl}x${nl}EOF${nl}git push --force)\""; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+# Đường vòng đọc lại chữ đã in (reviewer PR #205; vài ca từng lọt cả với grep). Chặn từng cách
+# thì luôn sót biến thể, nên mọi lệnh đi kèm echo và gh pr create phải thuộc danh sách known() của PLAIN.
+for c in "coproc {${nl}echo \"git push --force\"${nl}}${nl}read x <&\$COPROC; \$x" \
+  "shopt -s expand_aliases${nl}declare 'BASH_ALIASES[echo]=eval'${nl}echo \"npm publish\"" \
+  "shopt -s expand_aliases${nl}declare 'BASH_ALIASES[grep]=eval'${nl}grep \"npm publish\"" \
+  'echo "x npm publish y"; set -- $BASH_EXECUTION_STRING; $3 $4' \
+  "set -o history -o histexpand${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" "set -o history; set -H${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" \
+  'echo "npm publish"; read x < /dev/stdout; $x' 'echo "npm publish"; read x < /proc/self/fd/1; $x' 'echo "npm publish"; read x < /dev/fd/1; $x' \
+  "set -o history; builtin set -H${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" "set -o history${nl}echo \"x npm publish y\"${nl}history -w h.txt${nl}while read a b c d; do \$b \$c; done < h.txt" \
+  'echo "npm publish"; read x < //dev/stdout; $x' 'P=/dev/stdout; echo "npm publish"; read x < $P; $x' 'echo "npm publish"; read x < /d*/stdout; $x' \
+  'cd /dev; echo "npm publish"; read x < stdout; $x' 'echo "npm publish"; rbash /dev/stdout' 'echo "x:;npm publish"; make -f /dev/stdout' \
+  'echo "npm publish"; python3 //dev/./stdout' 'echo "npm publish"; cp /dev/stdout x.sh; ./x.sh' 'gh pr create -t x --body "npm publish"; VISUAL=sh gh pr view' \
+  "declare 'BASH_CMDS[grep]=/bin/rbash'; grep -c \"npm publish\"" \
+  'gh pr create -t x --body "npm publish"; GH_FORCE_TTY=1 GH_PAGER=sh gh pr view' 'gh config set pager sh; gh pr create -t x --body "npm publish"; gh pr view'; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+while IFS= read -r c; do [ -n "$c" ] && expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+npm run build && npm test && echo "xong, chưa npm publish"
+./scripts/check.sh 2>&1 | tail -5; echo "exit $?; đừng git push --force"
+git fetch origin && git status && echo "chưa git push origin main"
+mkdir -p a && cp x a/ && ls a && echo "chưa terraform destroy"
+gh pr create --draft --title "x" --body "npm publish" && gh pr view 3
+set +H; git commit -m "fix: git push --force"
+git commit -m "fix: git push --force" && GIT_EDITOR=true git rebase --continue
+gh config get git_protocol; grep -rn "npm publish" docs
+grep -rn "coproc" docs; git commit -m "fix: BASH_EXECUTION_STRING va git push --force"
+EOF
 # Lệnh kèm theo here-doc chỉ nhận option đã biết là vô hại: option chạy lệnh khác hay ghi ra file thì hỏi (reviewer).
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "cat > t.md <<'E'${nl}npm publish${nl}E${nl}$c" "$tmp/dec feat"; done <<'EOF'
 rg --pre=sh x t.md
@@ -3960,7 +4066,10 @@ long_deploy_glob "cat > a.bat <<'EOF'" 'cmd deploy ' 3400 > "$tmp/long-globcmd.j
 # Bước che `((` từng gọi substr trên cả dòng cho từng ký tự: awk BWK (macOS) mất 3 giây mỗi lượt với 40 KB, quá 40 giây với 190 KB.
 printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"PowerShell","tool_input":{"command":"%s ri -r $a; git push --force"}}\n' \
   "$work" "$(printf '$a = (Join-Path $PWD x);%.0s' $(seq 7000))" > "$tmp/long-joinpath.json"
-for f in long-globjs long-globcmd long-joinpath; do
+# Mẫu lọc nhanh `*'git push '*-*n*` từng là bậc ba trên bash 3.2: 12 giây với 32 KB (reviewer PR #205).
+awk -v w="$work" 'BEGIN { printf "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"%s\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"", w
+  for (i = 0; i < 1650; i++) printf "git push --force x\\n"; printf "\"}}\n" }' > "$tmp/long-gitpush.json"
+for f in long-globjs long-globcmd long-joinpath long-gitpush; do
   out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
   case "$out" in
     '{"hookSpecificOutput":{'*'"permissionDecision":"ask"'*'}}') ok ;;

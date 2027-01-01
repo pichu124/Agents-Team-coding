@@ -6,8 +6,8 @@ Các số mục cũ (2.4, 2.5, 2.8, 4.3, 4.5, 4.10, 4.11…) mà comment trong c
 
 ## 1. Chờ bạn quyết định
 
-1. **Có bớt thêm câu hỏi thừa của guard không?** Đã bớt ngày 25/12 (nội dung `git commit -m`, `--dry-run`, nhánh mới từ `main`) và 29/12 (chữ trong nháy của `grep`, `rg`; `cat > x.md <<'EOF'`). Còn các nhóm:
-   - chữ nằm trong chuỗi của lệnh khác: `echo "npm publish"`, `gh pr create --body "…"`, `git log --grep="…"`;
+1. **Có bớt thêm câu hỏi thừa của guard không?** Đã bớt ngày 25/12 (nội dung `git commit -m`, `--dry-run`, nhánh mới từ `main`) và 29/12 (chữ trong nháy của `grep`, `rg`; `cat > x.md <<'EOF'`) và 1/1/2027 (chữ trong nháy của `echo`; tiêu đề, nội dung của `gh pr create`). Còn các nhóm:
+   - chữ nằm trong chuỗi của lệnh khác: `git log --grep="…"`, `gh pr comment --body "…"`, `printf "…"`, `echo "…"` ghi ra file;
    - heredoc ghi ra file có thể chạy (`cat > x.py <<'E'`), từng làm một phiên đứng 2,5 giờ chờ người duyệt; heredoc ra `.md` có lệnh khác ngoài danh sách đi kèm (`make`, `npm test`…);
    - lệnh có chữ push mà tên lệnh đầu là biến: `$EDITOR f && git push`.
 
