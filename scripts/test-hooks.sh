@@ -3139,6 +3139,18 @@ npx.cmd wrangler deploy
 firebase.cmd deploy
 gh.exe repo delete x
 Format-Volume -DriveLetter D
+format /q D:
+powershell -Command Format-Volume -DriveLetter D
+diskpart < wipe.txt
+sudo wipefs -a /dev/sdb
+sudo shred -n 1 /dev/sda
+sudo sgdisk --zap-all /dev/sda
+sudo blkdiscard /dev/nvme0n1
+sudo mkswap /dev/sdb2
+diskutil eraseDisk JHFS+ X /dev/disk2
+echo "select disk 1" | diskpart
+dd if=/dev/urandom of=/dev/xvda
+cat x.img > /dev/sdb
 Get-Disk 1 | Clear-Disk -RemoveData -Confirm:$false
 Remove-Partition -DiskNumber 1 -PartitionNumber 2
 Initialize-Disk -Number 1
@@ -3204,6 +3216,12 @@ npm.cmd run build
 gh.exe pr view 1
 npx.cmd wrangler dev
 npm run format
+mkfs.ext4 -F disk.img > /dev/null
+./format D:\x\y.txt
+shred -u secret.txt 2>/dev/null
+format a: b
+diskutil list
+cat a > /dev/stdout
 Get-Date -Format D:
 Get-Volume | Format-Table
 Get-Disk; Get-Partition -DiskNumber 1

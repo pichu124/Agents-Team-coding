@@ -580,7 +580,11 @@ PST="${Q}"'([a-z]:[\\/]?'"$W"'|[\\/]'"$W"'|~[\\/]?\*?|\$home[\\/]?\*?|\$\{?env:(
 PSF='(-r[a-z]*(:\$true)?|/s)'
 PSC="(${B}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+)(rm|ri|del|erase|rd|rmdir|remove-item)${S}+([^;&|]*${S})?"
 rule "${PSC}(${PSF}${S}+([^;&|]*${S})?${PST}|${PST}${S}+([^;&|]*${S})?${PSF})${PSE}" "xoá đệ quy thư mục rộng (PowerShell/cmd)"
-rule "(${BN}|cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]${S}+[\"']?)(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?${S}+[a-z]:|diskpart(\.exe)?${S}+/s|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|mkfs(\.[a-z0-9]+)?${S}[^;&|]*/dev/|dd${S}[^;&|]*of=[\"']?/dev/([hsv]d|nvme|r?disk|mmcblk|mapper))" "xoá hoặc định dạng ổ đĩa"
+# Ổ đĩa: DK là thiết bị khối; DN là mọi thứ trong /dev trừ null. `format a: b` (YAML, văn xuôi) không phải lệnh format.
+DK="[\"']?/dev/([hsv]d|xvd|nvme|md[0-9]|r?disk|mmcblk|mapper)"
+DN='/dev/([^n]|n[^u])'
+DC="(${BN}|(cmd(\.exe)?(${S}+/[a-z])*${S}+/[ck]|(powershell|pwsh)(\.exe)?${S}([^;&|]*${S})?-c[a-z]*)${S}+[\"']?)"
+rule "${DC}(format-volume|clear-disk|remove-partition|initialize-disk|format(\.com)?(${S}+/[^[:space:];&|]+)*${S}+[a-z]:(${S}*([\"';&|)]|\$)|${S}+/)|diskpart(\.exe)?(${S}+/s|${S}*<)|vssadmin(\.exe)?${S}+delete|wsl(\.exe)?${S}+--unregister|(mkfs(\.[a-z0-9]+)?|mkswap|wipefs|shred|blkdiscard|sgdisk)${S}[^;&|]*${DN}|diskutil${S}+(erase|partition)|dd${S}[^;&|]*of=${DK})|(^|[^|])[|]${S}+diskpart(\.exe)?${S}*\$|>${S}*${DK}" "xoá hoặc định dạng ổ đĩa"
 rule "(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse)[^|&]*(drop${S}+(table|database|schema)|truncate${S})|(psql|mysql|mariadb|sqlite3|sqlcmd|duckdb|clickhouse(-client)?)${S}[^|&]*delete${S}+from${S}" "lệnh SQL xoá dữ liệu"
 rule "${B}dropdb${S}|prisma(@[^[:space:];&|]*)?${O}${S}+migrate${S}+reset|db:(drop|reset)${E}" "xoá hoặc reset database"
 rule "(npm|pnpm|yarn|bun|cargo)${O}${S}+publish" "publish package"
