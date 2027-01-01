@@ -194,6 +194,7 @@ PLAIN='
   function endw() {
     if (!inw) return
     if (rd) {
+      if (rd == 1 && w ~ /^\/(dev\/(std|fd)|proc\/)/) nomask = 1 # đọc lại chữ vừa in ra
       if (x || tolower(w) ~ /git/) ok = 0 # ghi vào .git/HEAD hay đích chưa biết: có thể đổi nhánh
       if (rd == 2 && !(rfd && w ~ /^([0-9]|-)$/) && (x || w != "/dev/null")) { # ghi ra file
         if (!x && w ~ /\.md$/) md++
@@ -292,7 +293,11 @@ PLAIN='
     for (j = 1; j < k && W[j] ~ /^(command|builtin|time|!|\{|if|then|elif|else|while|until|do|-p|--|[A-Za-z_][A-Za-z0-9_]*\+?=.*)$/; j++);
     if (W[j] ~ /^(source|\.|eval|function|alias|hash|trap|enable|exec|chmod|fc)$/ || W[j] ~ /^(declare|typeset)$/ && W[j + 1] ~ /^[-+$]/ && W[j + 1] !~ /^-[aAirx]+$/) nomask = 1
     for (j = 1; j <= k; j++) if (W[j] ~ /^(.*\/)?((ba|z|da|k|a|fi)?sh|eval|source|xargs)$/) nomask = 1
+      # Chữ đã in đọc lại được qua ống của coproc, mảng alias, lịch sử lệnh, hay chương trình xem trang (`GH_PAGER=sh gh pr view`).
+      else if (W[j] == "coproc" || W[j] ~ /BASH_ALIASES|^histexpand$/ || c == "set" && W[j] ~ /^[-+][A-Za-z]*H/ ||
+        W[j] ~ /^[A-Z_]*(PAGER|EDITOR|BROWSER)\+?=/ && W[j] !~ /=(cat)?$/) nomask = 1
       else if (W[j] ~ /^(PATH|BASH_ENV|LD_[A-Z_]+|DYLD_[A-Z_]+)\+?=/) out = 1 # grep có thể là file khác
+    if (c == "gh" && W[2] ~ /^(config|alias|extension)$/) nomask = 1
     if (risky(c)) out = other = 1
     # Mẫu của grep, rg chỉ là chữ để tìm.
     if (c ~ /^([ef]?grep|rg)$/ && !Q[1]) for (j = 2; j <= k; j++) if (Q[j]) mask(A[j], Z[j], "_", 2)
@@ -472,8 +477,8 @@ PLAIN='
     endc("")
     if (bad) exit
     if (hd != "" || hdoc && (nomask || out || other)) exit
-    # $_ là từ cuối của lệnh trước, $BASH_COMMAND là chữ của lệnh đang chạy.
-    if (t ~ /[$][{]?[!#]?_([^A-Za-z0-9_]|$)/ || t ~ /BASH_COMMAND/) { if (hdoc) exit; nomask = 1 }
+    # $_ là từ cuối của lệnh trước, $BASH_COMMAND là chữ của lệnh đang chạy, $BASH_EXECUTION_STRING là cả lệnh.
+    if (t ~ /[$][{]?[!#]?_([^A-Za-z0-9_]|$)/ || t ~ /BASH_(COMMAND|EXECUTION_STRING)/) { if (hdoc) exit; nomask = 1 }
     if (out || mdall && !hdoc) noout = 1
     print (sw && !dead && !orop && last > sw ? name : "-")
     for (i = 1; i <= n; i++) {
@@ -486,7 +491,8 @@ nl=$'\n'
 if [ "$tool" = Bash ] && [ "${#raw}" -le 32768 ]; then
   plain=""
   case "$raw" in
-    *dry-run* | *git*[cC]ommit* | *'git push '*-*n* | *'git clean '*-*n*) plain=1 ;;
+    # `*'git push '*-*n*` từng là bậc ba trên bash 3.2, 32 KB `git push --force x` mất 12 giây.
+    *dry-run* | *git*[cC]ommit* | *'git push '* | *'git clean '*) plain=1 ;;
     *grep* | *'rg '* | *cat*.md* | *echo* | *'pr create'*) plain=1 ;;
     *'git checkout '* | *'git switch '*) case "$raw" in *push* | *merge*) plain=1 ;; esac ;;
   esac

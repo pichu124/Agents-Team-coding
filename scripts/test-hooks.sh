@@ -3023,6 +3023,17 @@ for c in "if true; then${nl}echo \"git push --force\"${nl}fi | sh" "while true; 
   "gh pr create --body \"\$(cat <<EOF${nl}\$(npm publish)${nl}EOF${nl})\"" "gh pr create --body \"\$(cat <<'EOF'${nl}x${nl}EOF${nl}git push --force)\""; do
   expect_guard ask "$c" "$tmp/dec feat"
 done
+# Đường vòng đọc lại chữ đã in (reviewer PR #205; bốn ca đầu từng lọt cả với grep).
+for c in "coproc {${nl}echo \"git push --force\"${nl}}${nl}read x <&\$COPROC; \$x" \
+  "shopt -s expand_aliases${nl}declare 'BASH_ALIASES[echo]=eval'${nl}echo \"npm publish\"" \
+  "shopt -s expand_aliases${nl}declare 'BASH_ALIASES[grep]=eval'${nl}grep \"npm publish\"" \
+  'echo "x npm publish y"; set -- $BASH_EXECUTION_STRING; $3 $4' \
+  "set -o history -o histexpand${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" "set -o history; set -H${nl}echo \"npm publish\"${nl}!!:s/echo/eval/" \
+  'echo "npm publish"; read x < /dev/stdout; $x' 'echo "npm publish"; read x < /proc/self/fd/1; $x' 'echo "npm publish"; read x < /dev/fd/1; $x' \
+  'gh pr create -t x --body "npm publish"; GH_FORCE_TTY=1 GH_PAGER=sh gh pr view' 'gh config set pager sh; gh pr create -t x --body "npm publish"; gh pr view'; do
+  expect_guard ask "$c" "$tmp/dec feat"
+done
+expect_guard allow 'echo "npm publish"; GIT_PAGER=cat git log -1; cat < a.md' "$tmp/dec feat"
 # Lệnh kèm theo here-doc chỉ nhận option đã biết là vô hại: option chạy lệnh khác hay ghi ra file thì hỏi (reviewer).
 while IFS= read -r c; do [ -n "$c" ] && expect_guard ask "cat > t.md <<'E'${nl}npm publish${nl}E${nl}$c" "$tmp/dec feat"; done <<'EOF'
 rg --pre=sh x t.md
@@ -4039,7 +4050,10 @@ long_deploy_glob "cat > a.bat <<'EOF'" 'cmd deploy ' 3400 > "$tmp/long-globcmd.j
 # Bước che `((` từng gọi substr trên cả dòng cho từng ký tự: awk BWK (macOS) mất 3 giây mỗi lượt với 40 KB, quá 40 giây với 190 KB.
 printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"PowerShell","tool_input":{"command":"%s ri -r $a; git push --force"}}\n' \
   "$work" "$(printf '$a = (Join-Path $PWD x);%.0s' $(seq 7000))" > "$tmp/long-joinpath.json"
-for f in long-globjs long-globcmd long-joinpath; do
+# Mẫu lọc nhanh `*'git push '*-*n*` từng là bậc ba trên bash 3.2: 12 giây với 32 KB (reviewer PR #205).
+awk -v w="$work" 'BEGIN { printf "{\"hook_event_name\":\"PreToolUse\",\"cwd\":\"%s\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"", w
+  for (i = 0; i < 1650; i++) printf "git push --force x\\n"; printf "\"}}\n" }' > "$tmp/long-gitpush.json"
+for f in long-globjs long-globcmd long-joinpath long-gitpush; do
   out="$(LC_ALL=C.UTF-8 KIT_JSON_TOOL=auto hook_limit "$hooks/guard-irreversible.sh" < "$tmp/$f.json" 2>/dev/null)"
   case "$out" in
     '{"hookSpecificOutput":{'*'"permissionDecision":"ask"'*'}}') ok ;;
