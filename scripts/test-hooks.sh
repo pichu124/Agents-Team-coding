@@ -3253,6 +3253,126 @@ EOF
 for c in "Start-Process git -ArgumentList @(${nl}  'push',${nl}  '--force'${nl})" "Start-Process git -ArgumentList 'push',${nl}  '--force'"; do
   TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"
 done
+# Lệnh gán kết quả vào biến, sau return, trong chuỗi của Invoke-Expression vẫn là lệnh (dò ngày 1/1/2027).
+while IFS= read -r c; do TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+$r = firebase deploy
+$r=firebase deploy
+[string]$script:r = firebase deploy
+$a, $b = firebase deploy
+$h.x += firebase deploy
+$r = firebase deploy 2>&1 | Out-String
+if ($ok) { $null = firebase deploy }
+return firebase deploy
+$r = Remove-Item -Recurse -Force C:\Users
+$r=Remove-Item -Recurse -Force C:\Users
+[string]$script:r = Remove-Item -Recurse -Force C:\Users
+$a, $b = Remove-Item -Recurse -Force C:\Users
+$h.x += Remove-Item -Recurse -Force C:\Users
+$r = Remove-Item -Recurse -Force C:\Users 2>&1 | Out-String
+if ($ok) { $null = Remove-Item -Recurse -Force C:\Users }
+return Remove-Item -Recurse -Force C:\Users
+$r = rm -r -fo ~
+$r=rm -r -fo ~
+[string]$script:r = rm -r -fo ~
+$a, $b = rm -r -fo ~
+$h.x += rm -r -fo ~
+$r = rm -r -fo ~ 2>&1 | Out-String
+if ($ok) { $null = rm -r -fo ~ }
+return rm -r -fo ~
+$r = npm run deploy
+$r=npm run deploy
+[string]$script:r = npm run deploy
+$a, $b = npm run deploy
+$h.x += npm run deploy
+$r = npm run deploy 2>&1 | Out-String
+if ($ok) { $null = npm run deploy }
+return npm run deploy
+$r = git stash clear
+$r=git stash clear
+[string]$script:r = git stash clear
+$a, $b = git stash clear
+$h.x += git stash clear
+$r = git stash clear 2>&1 | Out-String
+if ($ok) { $null = git stash clear }
+return git stash clear
+$r = git checkout .
+$r=git checkout .
+[string]$script:r = git checkout .
+$a, $b = git checkout .
+$h.x += git checkout .
+$r = git checkout . 2>&1 | Out-String
+if ($ok) { $null = git checkout . }
+return git checkout .
+$r = .\deploy.ps1
+$r=.\deploy.ps1
+[string]$script:r = .\deploy.ps1
+$a, $b = .\deploy.ps1
+$h.x += .\deploy.ps1
+$r = .\deploy.ps1 2>&1 | Out-String
+if ($ok) { $null = .\deploy.ps1 }
+return .\deploy.ps1
+$r = dropdb x
+$r=dropdb x
+[string]$script:r = dropdb x
+$a, $b = dropdb x
+$h.x += dropdb x
+$r = dropdb x 2>&1 | Out-String
+if ($ok) { $null = dropdb x }
+return dropdb x
+$r = ./scripts/deploy.ps1
+$null = ./deploy.ps1 -Env prod
+return ./deploy.sh
+iex './deploy.ps1'
+$h["a b"] = firebase deploy
+$r ??= firebase deploy
+iex "return firebase deploy"
+iex -Command:"firebase deploy"
+iex '$r = firebase deploy'
+return iex "firebase deploy"
+npm ci && iex "firebase deploy"
+npm ci && return firebase deploy
+if ($ok) { npm ci } iex "firebase deploy"
+if ($a) { 1 } $r = firebase deploy
+$r = $s = firebase deploy
+[string[]]$r = firebase deploy
+Invoke-Expression "firebase deploy"
+$r = iex 'npm run deploy'
+Invoke-Expression -Command "git stash clear"
+$r = & 'C:\Program Files\nodejs\firebase.cmd' deploy
+$null = Remove-Item C:\vnstock -Recurse -Force
+EOF
+while IFS= read -r c; do TOOL=PowerShell expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+$r = npm run build
+$msg = "firebase deploy"
+$x = "a"; Write-Host "xong, chua firebase deploy"
+$r = Remove-Item -Recurse -Force .\dist
+$r = Get-ChildItem C:\Users
+$deploy = Get-Content .\deploy.ps1
+$env:NODE_ENV = "production"; npm run build
+$r = git status; if ($r -eq "") { return }
+$log = git log --oneline -5 --grep=deploy
+$files = git diff --name-only | Select-String deploy
+function f { return Get-Date }
+# $r = firebase deploy
+# vi du: $r = npm run deploy
+git commit -m 'fix: guard doc $r = firebase deploy'
+git commit -m "docs: iex 'firebase deploy' cung hoi"
+Select-String -Path *.ps1 -Pattern '$r = firebase deploy'
+Select-String -Path *.ps1 -Pattern 'iex "firebase deploy"'
+gh pr create --title "guard" --body '$r = firebase deploy'
+Write-Host "$r = firebase deploy"
+$out = git merge feat/x
+$title = 'git stash clear'
+$ok = $true; return $ok
+git commit -m "fix: return firebase deploy"
+iex "npm run build"
+$r = git checkout -b feat/deploy
+$dist = Join-Path $PWD dist; Remove-Item -Recurse -Force $dist
+EOF
+for c in '$out = git merge feat/x 2>&1' '$o = 1; git merge feat/x' 'return git merge feat/x' "iex 'git merge feat/x'" "\$a = Foo(${nl}  1)${nl}return .\\deploy.ps1"; do
+  TOOL=PowerShell expect_guard ask "$c" "$tmp/dec main"
+done
+TOOL=PowerShell expect_guard allow '$out = git merge --ff-only origin/main' "$tmp/dec main"
 # PowerShell ngang với Bash: thư mục rộng viết kiểu Windows, gci không lọc đưa cho Remove-Item, script deploy, npm.cmd, gh.exe.
 while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
 Remove-Item -Recurse -Force C:\Users
