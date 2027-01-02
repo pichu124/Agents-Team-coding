@@ -3184,6 +3184,75 @@ rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/pip"
 cd app && rm -rf "${OUT:-.}"/build && npm run build
 find "${X:-.}"/dist -delete
 EOF
+# Lệnh viết thẳng xoá hẳn dữ liệu của hệ thống, và lệnh chạy qua Start-Process (dò ngày 1/1/2027, trước đó guard cho qua).
+for t in Bash PowerShell; do
+  while IFS= read -r c; do TOOL=$t expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+robocopy a b /MIR
+robocopy.exe "C:\a b" D:\x /E /PURGE /R:1
+C:\Windows\System32\robocopy.exe a b /mir
+cmd /c "robocopy a b /MIR"
+reg delete HKCU\Software\X /f
+reg.exe delete "HKLM\Software\X" /v y /f
+sudo cp x.img /dev/sdb
+cp -v x.img "/dev/nvme0n1" && sync
+sudo mv x.img /dev/mmcblk0 2>&1
+crontab -r
+sudo crontab -u root -r
+crontab -ir
+sudo cp x.img /dev/sdb # flash
+mv x.img /dev/sdb # x
+$null = reg delete HKCU\x /f
+$r = robocopy a b /MIR
+$null = Format-Volume -DriveLetter D
+Clear-RecycleBin -Force
+if ($ok) { Clear-RecycleBin }
+EOF
+  while IFS= read -r c; do TOOL=$t expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+robocopy a b /E
+robocopy mirror b /XD purge
+reg query HKCU\Software\X
+reg add HKCU\Software\X /v y /d 1 /f
+cp /dev/sda backup.img
+cp /dev/sda backup.img # sao luu
+cp a.txt /dev/null # x
+$r = robocopy a b /E
+cp a.txt /dev/shm/a.txt
+cp a.txt /dev/null
+cp a dev/sdb.txt
+crontab -l
+crontab -u r jobs.txt
+crontab jobs.txt
+git commit -m "them reg delete, robocopy /MIR, Clear-RecycleBin vao guard"
+grep -rn "crontab -r" docs
+EOF
+done
+while IFS= read -r c; do TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
+Start-Process git -ArgumentList 'push','--force'
+Start-Process -FilePath "git" -ArgumentList "push --force origin feat" -Wait -NoNewWindow
+Start-Process -Wait git.exe -ArgumentList @('push', '-f')
+start-process git 'push','origin','main'
+saps git -Args 'push','--force'
+cd x; Start-Process git -ArgumentList 'reset','--hard'
+Start-Process robocopy -ArgumentList 'a','b','/MIR' -Verb RunAs
+Start-Process reg.exe -ArgumentList 'delete','HKCU\x','/f'
+Start-Process gh -ArgumentList 'pr','merge','1'
+Start-Process reg -WorkingDirectory "C:\a b" -ArgumentList 'delete','HKCU\x','/f'
+Start-Process reg -RedirectStandardOutput o.txt -Wait:$true -ArgumentList 'delete','HKCU\x','/f'
+Start-Process -WorkingDirectory C:\x -FilePath robocopy -ArgumentList 'a b /MIR'
+EOF
+while IFS= read -r c; do TOOL=PowerShell expect_guard allow "$c" "$tmp/dec feat"; done <<'EOF'
+Start-Process git -ArgumentList 'push','origin','feat/z'
+Start-Process git -ArgumentList 'status'
+Start-Process notepad README.md
+Start-Process npm -ArgumentList 'run','build' -Wait
+Start-Process "https://github.com"
+Remove-Item -Recurse -Force "C:\Users\me\app (copy)\*"; Start-Process notepad
+Start-Process notepad; Remove-Item -Recurse -Force "C:\Temp\x (1)\"
+git push -o "merge_request.title=x (main)" origin feat; Start-Process notepad
+EOF
+for c in "Start-Process git -ArgumentList @(${nl}  'push',${nl}  '--force'${nl})" "Start-Process git -ArgumentList 'push',${nl}  '--force'"; do
+  TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"
+done
 # PowerShell ngang với Bash: thư mục rộng viết kiểu Windows, gci không lọc đưa cho Remove-Item, script deploy, npm.cmd, gh.exe.
 while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
 Remove-Item -Recurse -Force C:\Users
