@@ -3329,6 +3329,12 @@ iex "return firebase deploy"
 iex -Command:"firebase deploy"
 iex '$r = firebase deploy'
 return iex "firebase deploy"
+npm ci && iex "firebase deploy"
+npm ci && return firebase deploy
+if ($ok) { npm ci } iex "firebase deploy"
+if ($a) { 1 } $r = firebase deploy
+$r = $s = firebase deploy
+[string[]]$r = firebase deploy
 Invoke-Expression "firebase deploy"
 $r = iex 'npm run deploy'
 Invoke-Expression -Command "git stash clear"

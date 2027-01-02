@@ -1420,8 +1420,8 @@ ps_run() {
     *=* | *[rR][eE][tT][uU][rR][nN]* | *[iI][eE][xX]* | *-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN]*) ;;
     *) return 0 ;;
   esac
-  local h='(^|[;{(])[[:space:]]*' r='[rR][eE][tT][uU][rR][nN][[:space:]]+' v c='([A-Za-z.&\\])'
-  v='(\[[^]]*\][[:space:]]*)*[$][{]?[A-Za-z_][A-Za-z0-9_:.{}]*(\[[^]]*\][A-Za-z0-9_.]*)*[[:space:]]*'
+  local h='(^|[;{}(&|=])[[:space:]]*' r='[rR][eE][tT][uU][rR][nN][[:space:]]+' v c='([A-Za-z.&\\])'
+  v='(\[[^]]*\]?\][[:space:]]*)*[$][{]?[A-Za-z_][A-Za-z0-9_:.{}]*(\[[^]]*\][A-Za-z0-9_.]*)*[[:space:]]*'
   v="(${v},[[:space:]]*)*${v}[+?]*=[[:space:]]*"
   printf '%s\n' "$1" | LC_ALL=C sed -E \
     -e "s/${h}($r|$v)?([iI][eE][xX]|[iI][nN][vV][oO][kK][eE]-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN])[[:space:]]+(-[cC][oO][mM][mM][aA][nN][dD][[:space:]:]+)?[(]?[\"']/\\1;/g" \
