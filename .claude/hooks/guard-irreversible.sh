@@ -1412,18 +1412,20 @@ budget
 cmd_all="$cmd"
 [ -z "$bt" ] || { cmd="$cmd$nl$bt"; cmd0="$cmd0$nl$bt"; }
 # PowerShell: lệnh sau `$r =`, `return` và trong chuỗi của Invoke-Expression cũng chạy. ps_run <chuỗi> in các dòng có chúng, với
-# `;` trước lệnh để các luật dưới coi là đầu lệnh. Sau `=` là nháy, `$`, số thì chỉ là giá trị.
+# `;` trước lệnh để các luật dưới coi là đầu lệnh. Cả ba phải đứng ở đầu câu lệnh: trong commit message hay chú thích thì chỉ là
+# chữ. Sau `=` là nháy, `$`, số thì chỉ là giá trị.
 ps_run() {
   [ "$tool" = PowerShell ] || return 0
   case "$1" in
     *=* | *[rR][eE][tT][uU][rR][nN]* | *[iI][eE][xX]* | *-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN]*) ;;
     *) return 0 ;;
   esac
+  local h='(^|[;{(])[[:space:]]*' r='[rR][eE][tT][uU][rR][nN][[:space:]]+' v c='([A-Za-z.&\\])'
+  v='(\[[^]]*\][[:space:]]*)*[$][{]?[A-Za-z_][A-Za-z0-9_:.{}]*(\[[^]]*\][A-Za-z0-9_.]*)*[[:space:]]*'
+  v="(${v},[[:space:]]*)*${v}[+?]*=[[:space:]]*"
   printf '%s\n' "$1" | LC_ALL=C sed -E \
-    -e "s/[\$][A-Za-z_{][][A-Za-z0-9_:.{}\$\"'-]*[[:space:]]*[+]?=[[:space:]]*([A-Za-z.&\\\\])/;\\1/g" \
-    -e "s/(^|[;{(])[[:space:]]*[rR][eE][tT][uU][rR][nN][[:space:]]+([A-Za-z.&\\\\])/\\1;\\2/g" \
-    -e "s/(^|[^A-Za-z0-9_-])([iI][eE][xX]|[iI][nN][vV][oO][kK][eE]-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN])[[:space:]]+(-[cC][oO][mM][mM][aA][nN][dD][[:space:]]+)?[(]?[\"']/\\1;/g" \
-    -e t -e d
+    -e "s/${h}($r|$v)?([iI][eE][xX]|[iI][nN][vV][oO][kK][eE]-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN])[[:space:]]+(-[cC][oO][mM][mM][aA][nN][dD][[:space:]:]+)?[(]?[\"']/\\1;/g" \
+    -e "s/$h$v$c/\\1;\\7/g" -e "s/$h$r$c/\\1;\\2/g" -e t -e d
 }
 # Lấy từ lệnh gốc: các dạng đã bỏ nháy trong cmd, cmd0 làm `$msg = "firebase deploy"` thành lệnh.
 PSA="$(ps_run "${joined:-$raw}")"
@@ -1655,12 +1657,13 @@ if [ -z "$hits" ]; then
     PowerShell:*\\[dD]eploy*)
       # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`,
       # `. .\x.ps1` và `$r = .\x.ps1` thành `.\x.ps1`.
-      dps="$(printf '%s\n' "${joined:-$raw}" "$PSA" | LC_ALL=C tr '\\' / | LC_ALL=C sed -E -e "s/&[[:space:]]*'/\& \"/g" \
+      dps="$(printf '%s\n' "${joined:-$raw}" | LC_ALL=C tr '\\' / | LC_ALL=C sed -E -e "s/&[[:space:]]*'/\& \"/g" \
         -e 's/(^|[;&|{(])[[:space:]]*[.][[:space:]]+/\1 /g' \
         -e "s/(^|[;&|{(])[[:space:]]*[$][A-Za-z_]+[[:space:]]*=[[:space:]]*([^\"'[:space:]])/\\1 \\2/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
+      [ -z "$PSA" ] || dps="$dps$nl$(printf '%s\n' "$PSA" | LC_ALL=C tr '\\' /)"
       ;;
   esac
-  for dpl in "${joined:-$raw}" "$dps"; do
+  for dpl in "${joined:-$raw}${PSA:+$nl$PSA}" "$dps"; do
     dx1='?'
     [ "$dpl" != "$dps" ] || dx1=""
     [ -n "$dpl" ] && [ -z "$hits" ] || continue
@@ -2136,7 +2139,7 @@ if [ -z "$reason" ]; then
   else
     case "$cmd" in
       *[mM][eE][rR][gG][eE]*)
-        seg "$cmd" merge
+        seg "$cmd${PSA:+$nl$PSA}" merge
         printf '%s\n' "$SG" | LC_ALL=C grep -Eio -- "${BN}${G}merge(${S}[^;&|]*|\$)" |
           LC_ALL=C awk '{ # bỏ các lần merge chỉ tua nhanh hay huỷ; chữ trong nháy (-m "… --abort") hay comment không tính
               l = tolower($0); match(l, /merge/); l = substr(l, RSTART + 5); sub(/["\047].*|[ \t]#.*/, "", l)
@@ -2944,7 +2947,8 @@ if [ -n "$gate" ]; then
   if [ -n "$cdbare" ] && [ -z "$reason" ]; then
     if ! k_var HOME; then unknown=1; elif [ -n "${HOME:-}" ]; then dl+=("$HOME"); fi
   fi
-  [ -n "$unknown" ] && reason="push vào thư mục chưa biết trước (biến hoặc lệnh lồng)"
+  # Không đè lý do đã có: với merge, "thư mục chưa biết" bị bỏ ở cuối nên `$o = 1; git merge x` trên main từng được cho qua.
+  [ -n "$unknown" ] && [ -z "$reason" ] && reason="push vào thư mục chưa biết trước (biến hoặc lệnh lồng)"
   [ -n "$longw" ] && [ -z "$reason" ] && reason="push sau cd qua từ có nháy hay dấu thoát dài hơn 4096 ký tự: không đọc được thư mục"
   # Đã có lý do thì các bước dưới không đọc gd: khỏi bỏ trùng (một awk trên mọi đường đã gom, ~0,07 giây với chuỗi cd nối
   # dồn chạm BYTE_MAX, long-dotchain4).

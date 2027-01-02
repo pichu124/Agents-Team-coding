@@ -3319,6 +3319,16 @@ $h.x += dropdb x
 $r = dropdb x 2>&1 | Out-String
 if ($ok) { $null = dropdb x }
 return dropdb x
+$r = ./scripts/deploy.ps1
+$null = ./deploy.ps1 -Env prod
+return ./deploy.sh
+iex './deploy.ps1'
+$h["a b"] = firebase deploy
+$r ??= firebase deploy
+iex "return firebase deploy"
+iex -Command:"firebase deploy"
+iex '$r = firebase deploy'
+return iex "firebase deploy"
 Invoke-Expression "firebase deploy"
 $r = iex 'npm run deploy'
 Invoke-Expression -Command "git stash clear"
@@ -3337,6 +3347,15 @@ $r = git status; if ($r -eq "") { return }
 $log = git log --oneline -5 --grep=deploy
 $files = git diff --name-only | Select-String deploy
 function f { return Get-Date }
+# $r = firebase deploy
+# vi du: $r = npm run deploy
+git commit -m 'fix: guard doc $r = firebase deploy'
+git commit -m "docs: iex 'firebase deploy' cung hoi"
+Select-String -Path *.ps1 -Pattern '$r = firebase deploy'
+Select-String -Path *.ps1 -Pattern 'iex "firebase deploy"'
+gh pr create --title "guard" --body '$r = firebase deploy'
+Write-Host "$r = firebase deploy"
+$out = git merge feat/x
 $title = 'git stash clear'
 $ok = $true; return $ok
 git commit -m "fix: return firebase deploy"
@@ -3344,6 +3363,10 @@ iex "npm run build"
 $r = git checkout -b feat/deploy
 $dist = Join-Path $PWD dist; Remove-Item -Recurse -Force $dist
 EOF
+for c in '$out = git merge feat/x 2>&1' '$o = 1; git merge feat/x' 'return git merge feat/x' "iex 'git merge feat/x'" "\$a = Foo(${nl}  1)${nl}return .\\deploy.ps1"; do
+  TOOL=PowerShell expect_guard ask "$c" "$tmp/dec main"
+done
+TOOL=PowerShell expect_guard allow '$out = git merge --ff-only origin/main' "$tmp/dec main"
 # PowerShell ngang với Bash: thư mục rộng viết kiểu Windows, gci không lọc đưa cho Remove-Item, script deploy, npm.cmd, gh.exe.
 while IFS= read -r c; do [ -n "$c" ] && TOOL=PowerShell expect_guard ask "$c" "$tmp/dec feat"; done <<'EOF'
 Remove-Item -Recurse -Force C:\Users
