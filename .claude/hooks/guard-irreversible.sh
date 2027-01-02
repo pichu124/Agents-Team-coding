@@ -1411,6 +1411,23 @@ esac
 budget
 cmd_all="$cmd"
 [ -z "$bt" ] || { cmd="$cmd$nl$bt"; cmd0="$cmd0$nl$bt"; }
+# PowerShell: lệnh sau `$r =`, `return` và trong chuỗi của Invoke-Expression cũng chạy. ps_run <chuỗi> in các dòng có chúng, với
+# `;` trước lệnh để các luật dưới coi là đầu lệnh. Sau `=` là nháy, `$`, số thì chỉ là giá trị.
+ps_run() {
+  [ "$tool" = PowerShell ] || return 0
+  case "$1" in
+    *=* | *[rR][eE][tT][uU][rR][nN]* | *[iI][eE][xX]* | *-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN]*) ;;
+    *) return 0 ;;
+  esac
+  printf '%s\n' "$1" | LC_ALL=C sed -E \
+    -e "s/[\$][A-Za-z_{][][A-Za-z0-9_:.{}\$\"'-]*[[:space:]]*[+]?=[[:space:]]*([A-Za-z.&\\\\])/;\\1/g" \
+    -e "s/(^|[;{(])[[:space:]]*[rR][eE][tT][uU][rR][nN][[:space:]]+([A-Za-z.&\\\\])/\\1;\\2/g" \
+    -e "s/(^|[^A-Za-z0-9_-])([iI][eE][xX]|[iI][nN][vV][oO][kK][eE]-[eE][xX][pP][rR][eE][sS][sS][iI][oO][nN])[[:space:]]+(-[cC][oO][mM][mM][aA][nN][dD][[:space:]]+)?[(]?[\"']/\\1;/g" \
+    -e t -e d
+}
+# Lấy từ lệnh gốc: các dạng đã bỏ nháy trong cmd, cmd0 làm `$msg = "firebase deploy"` thành lệnh.
+PSA="$(ps_run "${joined:-$raw}")"
+[ -z "$PSA" ] || { cmd="$cmd$nl$PSA"; cmd0="$cmd0$nl$PSA"; }
 # Windows: `firebase.cmd`, `.\x\twine.exe`, `'C:\Program Files\nodejs\npm.cmd'` thành tên trần, để các luật dưới khỏi kể từng đuôi.
 # Thêm dạng này chứ không thay: đường dẫn trong nháy có thể là cả một lệnh (`ssh host "rm -rf / ; ./a/b.exe"`).
 case "$cmd" in
@@ -1638,7 +1655,7 @@ if [ -z "$hits" ]; then
     PowerShell:*\\[dD]eploy*)
       # Đổi \ thành / thì chữ trong danh sách file cũng thành lệnh: đòi đuôi .ps1…, bỏ dòng nối sau `,` hay `(`. `& '` thành `& "`,
       # `. .\x.ps1` và `$r = .\x.ps1` thành `.\x.ps1`.
-      dps="$(printf '%s\n' "${joined:-$raw}" | LC_ALL=C tr '\\' / | LC_ALL=C sed -E -e "s/&[[:space:]]*'/\& \"/g" \
+      dps="$(printf '%s\n' "${joined:-$raw}" "$PSA" | LC_ALL=C tr '\\' / | LC_ALL=C sed -E -e "s/&[[:space:]]*'/\& \"/g" \
         -e 's/(^|[;&|{(])[[:space:]]*[.][[:space:]]+/\1 /g' \
         -e "s/(^|[;&|{(])[[:space:]]*[$][A-Za-z_]+[[:space:]]*=[[:space:]]*([^\"'[:space:]])/\\1 \\2/g" | LC_ALL=C awk '!c { print } { c = /[,(][ \t\r]*$/ }')"
       ;;
